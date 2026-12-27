@@ -1,6 +1,6 @@
 import ePub, { Book, Rendition, EpubCFI } from "epubjs";
 import type { Highlight } from "../storage";
-import { capturePassageContext } from "../ai/context";
+import { capturePassageContext, type ReadingContext } from "../ai/context";
 import { speechSegments } from "../listening/segments";
 import { attachNoteMarker } from "./note-marker";
 import { readingChapterEnd, readingTocTarget } from "./reading-chapter";
@@ -468,7 +468,19 @@ async function openText(
       });
       doc.addEventListener("keydown", (event) => {
         markIframeActivity();
+        if (event.key === "F11") {
+          event.preventDefault();
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "F11" }));
+          return;
+        }
         if (event.key === "Escape") {
+          if (document.body.classList.contains("fullscreen")) {
+            opts.onDeselect?.();
+            const ev = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+            document.dispatchEvent(ev);
+            if (!ev.defaultPrevented) window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            return;
+          }
           opts.onSurfaceClick?.();
           opts.onDeselect?.();
         }
@@ -484,9 +496,14 @@ async function openText(
 
   /* ---------- 滚轮翻页 + 翻页动画 ---------- */
 
+  const atFirstPage = () => last.atStart || (last.sectionIndex === 0 && last.pageInSection <= 1);
+  const atLastPage = () => last.atEnd;
+
   let wheelLock = 0;
   const playTurn = (dir: number) => {
     if (gone) return;
+    if (dir < 0 && atFirstPage()) return;
+    if (dir > 0 && atLastPage()) return;
     const now = Date.now();
     if (now < wheelLock) return;
     wheelLock = now + 320;
@@ -662,6 +679,68 @@ async function openText(
     return false;
   };
 
+  const buildContextLoaders = (cfi: string, text: string, selectedRange: Range) => ({
+    loadPassage: () => capturePassageContext(selectedRange, true),
+    loadContext: async (signal: AbortSignal): Promise<ReadingContext> => {
+      const empty: ReadingContext = { before: [], after: [] };
+      const active = () => !gone && !signal.aborted;
+      const doc = selectedRange.startContainer.ownerDocument;
+      const index = new EpubCFI(cfi).spinePos;
+      if (!active()) return empty;
+      if (!doc?.body?.contains(selectedRange.startContainer)
+        || !doc.body.contains(selectedRange.endContainer) || !Number.isInteger(index)
+        || index < 0 || index >= spineLength || selectedRange.collapsed) throw new Error("无法定位 EPUB 选区");
+      const end = readingChapterEnd(index, selectedRange, doc, tocEntries(true), resolveTocTarget);
+      const prefix = doc.createRange();
+      prefix.selectNodeContents(doc.body);
+      prefix.setEnd(selectedRange.startContainer, selectedRange.startOffset);
+      const suffix = doc.createRange();
+      suffix.selectNodeContents(doc.body);
+      suffix.setStart(selectedRange.endContainer, selectedRange.endOffset);
+      if (end.marker) suffix.setEndBefore(end.marker);
+      const [preceding, following] = await Promise.all([
+        readingBlocks(prefix.cloneContents(), active),
+        readingBlocks(suffix.cloneContents(), active),
+      ]);
+      if (!active()) return empty;
+      const [before, after] = await Promise.all([
+        earlier.lookup(index, text, preceding, signal),
+        earlier.lookupFollowing(index, text, preceding, following, end, signal),
+      ]);
+      return active() ? { before, after } : empty;
+    },
+  });
+
+  const highlightClickHit = (h: Highlight, mark: any, event?: MouseEvent) => {
+    let rect: { left: number; top: number; width: number; height: number } | undefined;
+    const rects = Array.from((mark?.getClientRects?.() as DOMRectList | undefined) ?? []);
+    if (rects.length) {
+      let chosen = rects[0];
+      if (event && Number.isFinite(event.clientY)) {
+        let best = Infinity;
+        for (const r of rects) {
+          const cy = r.top + r.height / 2;
+          const dist = Math.abs(cy - event.clientY);
+          if (dist < best) { best = dist; chosen = r; }
+        }
+      }
+      rect = { left: chosen.left, top: chosen.top, width: chosen.width, height: chosen.height };
+    } else if (event && Number.isFinite(event.clientX)) {
+      rect = { left: event.clientX, top: event.clientY, width: 0, height: 0 };
+    }
+    let loaders: ReturnType<typeof buildContextLoaders> | undefined;
+    for (const c of ((rendition.getContents() as unknown as any[]) ?? [])) {
+      try {
+        const range = c.range?.(h.cfi) as Range | null;
+        if (range && !range.collapsed) {
+          loaders = buildContextLoaders(h.cfi, h.text, range.cloneRange());
+          break;
+        }
+      } catch { /* 章节未就绪 */ }
+    }
+    return { id: h.id, rect, ...(loaders ?? {}) };
+  };
+
   const paintHighlight = (h: Highlight) => {
     if (!h.cfi) return;
     const fill = HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"];
@@ -671,7 +750,13 @@ async function openText(
       const annotation = rendition.annotations.highlight(
         h.cfi,
         { id: h.id },
-        () => opts.onHighlightClick?.(h.id),
+        (event: MouseEvent) => {
+          const hasSelection = ((rendition.getContents() as unknown as any[]) ?? []).some((c) => {
+            const sel = c?.window?.getSelection?.();
+            return Boolean(sel && !sel.isCollapsed && String(sel).trim());
+          });
+          if (!hasSelection) opts.onHighlightClick?.(highlightClickHit(h, annotation.mark, event));
+        },
         "tv-highlight",
         { fill, "fill-opacity": typo.theme === "dark" ? "0.32" : "0.4", "mix-blend-mode": blend },
       ) as any;
@@ -679,7 +764,7 @@ async function openText(
         removeNoteMarker(h.cfi);
         if (!h.note?.trim() || !mark?.element) return;
         noteMarkers.set(h.cfi, attachNoteMarker(mark, h.id, {
-          click: () => opts.onHighlightClick?.(h.id),
+          click: () => opts.onHighlightClick?.({ id: h.id, openNote: true }),
           hover: rect => opts.onHighlightHover?.(rect ? { id: h.id, rect } : null),
         }));
       };
@@ -742,35 +827,7 @@ async function openText(
       opts.onSelect?.({
         cfi,
         text,
-        loadPassage: () => capturePassageContext(selectedRange, true),
-        loadContext: async signal => {
-          const empty = { before: [], after: [] };
-          const active = () => !gone && !signal.aborted;
-          const doc = selectedRange.startContainer.ownerDocument;
-          const index = new EpubCFI(cfi).spinePos;
-          if (!active()) return empty;
-          if (!doc?.body?.contains(selectedRange.startContainer)
-            || !doc.body.contains(selectedRange.endContainer) || !Number.isInteger(index)
-            || index < 0 || index >= spineLength || selectedRange.collapsed) throw new Error("无法定位 EPUB 选区");
-          const end = readingChapterEnd(index, selectedRange, doc, tocEntries(true), resolveTocTarget);
-          const prefix = doc.createRange();
-          prefix.selectNodeContents(doc.body);
-          prefix.setEnd(selectedRange.startContainer, selectedRange.startOffset);
-          const suffix = doc.createRange();
-          suffix.selectNodeContents(doc.body);
-          suffix.setStart(selectedRange.endContainer, selectedRange.endOffset);
-          if (end.marker) suffix.setEndBefore(end.marker);
-          const [preceding, following] = await Promise.all([
-            readingBlocks(prefix.cloneContents(), active),
-            readingBlocks(suffix.cloneContents(), active),
-          ]);
-          if (!active()) return empty;
-          const [before, after] = await Promise.all([
-            earlier.lookup(index, text, preceding, signal),
-            earlier.lookupFollowing(index, text, preceding, following, end, signal),
-          ]);
-          return active() ? { before, after } : empty;
-        },
+        ...buildContextLoaders(cfi, text, selectedRange),
         rect: { left: base0.left + r.left, top: base0.top + r.top, width: r.width, height: r.height },
       });
     } catch {
@@ -995,8 +1052,8 @@ async function openText(
   window.addEventListener("resize", onResize);
 
   return {
-    next: () => { jumpStack.length = 0; notifyNav(); void rendition.next(); },
-    prev: () => { jumpStack.length = 0; notifyNav(); void rendition.prev(); },
+    next: () => { if (atLastPage()) return; jumpStack.length = 0; notifyNav(); void rendition.next(); },
+    prev: () => { if (atFirstPage()) return; jumpStack.length = 0; notifyNav(); void rendition.prev(); },
     percent: () => last.percent || 0,
     atStart: () => last.atStart,
     atEnd: () => last.atEnd,

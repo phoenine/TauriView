@@ -76,7 +76,8 @@ export async function openDictionary(selection: ReadingAnchor): Promise<void> {
     render();
   } catch (error) {
     if (current !== revision) return;
-    body.className = "ai-body error"; body.textContent = `查词失败：${(error as Error).message}`;
+    body.className = "ai-body error";
+    body.textContent = `查词失败：${error instanceof Error ? error.message : String(error ?? "未知错误")}`;
   }
 }
 export function initDictionary(saveNote: (selection: ReadingAnchor, snapshot: DictionarySnapshot) => Promise<void>, openSettings: () => void): void {
@@ -98,7 +99,10 @@ export function initDictionary(saveNote: (selection: ReadingAnchor, snapshot: Di
       await persist(current, entry);
       if (token === revision) saved.add(index);
     } catch (error) {
-      if (token === revision) { body.className = "ai-body error"; body.textContent = `保存失败：${(error as Error).message}`; }
+      if (token === revision) {
+        body.className = "ai-body error";
+        body.textContent = `保存失败：${error instanceof Error ? error.message : String(error ?? "未知错误")}`;
+      }
     } finally { if (token === revision) { saving = false; sources.disabled = false; save.disabled = saved.has(index); save.textContent = saved.has(index) ? "已补充" : "补充到批注"; } }
   });
   document.addEventListener("mousedown", (event) => {

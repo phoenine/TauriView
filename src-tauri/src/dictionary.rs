@@ -175,6 +175,20 @@ fn validate_id(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return Err("无效的词典标识".into()); }
     Ok(())
 }
+fn dictionaries_resource_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
+    if cfg!(debug_assertions) {
+        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("resources")
+            .join("dictionaries");
+        if dev.join("manifest.json").is_file() {
+            return Ok(dev);
+        }
+    }
+    let resource_root = app.path().resource_dir().map_err(|e| e.to_string())?;
+    Ok(resource_root.join("dictionaries"))
+}
+
 fn ensure_loaded(app: &tauri::AppHandle, state: &DictionaryState) -> Result<()> {
     {
         let store = state.0.lock().map_err(|e| e.to_string())?;
@@ -183,9 +197,12 @@ fn ensure_loaded(app: &tauri::AppHandle, state: &DictionaryState) -> Result<()> 
         }
     }
     let root = root(app)?;
-    let resource_root = app.path().resource_dir().map_err(|e| e.to_string())?;
-    let manifest_path = resource_root.join("dictionaries/manifest.json");
-    let manifest: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(manifest_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let dict_resources = dictionaries_resource_dir(app)?;
+    let manifest_path = dict_resources.join("manifest.json");
+    let manifest: Vec<serde_json::Value> = serde_json::from_slice(
+        &fs::read(&manifest_path).map_err(|e| format!("无法读取词典清单 {}：{e}", manifest_path.display()))?,
+    )
+    .map_err(|e| format!("词典清单解析失败：{e}"))?;
     let prefs = preferences(&root);
     let mut store = state.0.lock().map_err(|e| e.to_string())?;
     if store.loaded {
@@ -197,7 +214,7 @@ fn ensure_loaded(app: &tauri::AppHandle, state: &DictionaryState) -> Result<()> 
         validate_id(id)?;
         let enabled = *prefs.get(id).unwrap_or(&true);
         let dir = root.join(id); fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let source_dir = resource_root.join(format!("dictionaries/{id}"));
+        let source_dir = dict_resources.join(id);
         let update = fs::read(source_dir.join(format!("{id}.ifo"))).ok() != fs::read(dir.join(format!("{id}.ifo"))).ok();
         if !update {
             if let Some(dict) = store.maps.get_mut(id) { dict.info.enabled = enabled; continue; }

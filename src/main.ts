@@ -3,7 +3,7 @@ import { exportToObsidian } from "./obsidian-export";
 import { renderNoteMarkdown } from "./note-markdown";
 import { isTauri } from "./platform";
 import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive } from "./listening/ui";
-import { initWindowChrome, setWindowTitle } from "./window-chrome";
+import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
 import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
 import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
@@ -849,11 +849,8 @@ async function deleteAnnotation(book: BookMeta, ann: Highlight): Promise<void> {
 
 function annIcon(color: string, isNote: boolean): HTMLElement {
   const ico = document.createElement("span");
-  ico.className = "ann-ico";
-  ico.style.background = isNote ? "#a9d94a" : (HIGHLIGHT_COLORS[color] ?? HIGHLIGHT_COLORS["1"]);
-  ico.innerHTML = isNote
-    ? '<svg viewBox="0 0 24 24"><path d="M4 4h16v11l-4 4H4zm2 2v11h9l3-3V6z"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"/></svg>';
+  ico.className = `ann-ico${isNote ? " has-note" : ""}`;
+  ico.style.setProperty("--dot-c", HIGHLIGHT_COLORS[color] ?? HIGHLIGHT_COLORS["1"]);
   return ico;
 }
 
@@ -866,7 +863,7 @@ async function renderAnnView(): Promise<void> {
     const empty = document.createElement("div");
     empty.className = "ann-empty";
     empty.textContent = annOnlyFav
-      ? "还没有收藏的批注：把鼠标移到某条批注上，点左侧的星标"
+      ? "还没有收藏的批注：把鼠标移到某条批注上，点右侧的星标"
       : annFilterKind === "note"
         ? "还没有写过笔记：选中正文后点铅笔图标即可"
         : "还没有批注：阅读时选中正文即可划线或写批注";
@@ -884,38 +881,44 @@ async function renderAnnView(): Promise<void> {
 
     const cover = document.createElement("div");
     cover.className = "ab-cover";
-    cover.textContent = book.title.slice(0, 12);
+    const coverFallback = document.createElement("span");
+    coverFallback.className = "ab-cover-text";
+    coverFallback.textContent = book.title.slice(0, 12);
+    cover.appendChild(coverFallback);
     void loadCachedCover(book.id).then((url) => {
       if (!url || !cover.isConnected) return;
-      cover.textContent = "";
       const img = document.createElement("img");
       img.alt = "";
       img.src = url;
-      cover.appendChild(img);
+      cover.replaceChildren(img);
     });
 
     const meta = document.createElement("div");
     meta.className = "ab-meta";
-    const title = document.createElement("div");
+    const titleRow = document.createElement("div");
+    titleRow.className = "ab-title-row";
+    const title = document.createElement("span");
     title.className = "ab-title";
     title.textContent = book.title;
+    titleRow.appendChild(title);
     if (book.author) {
       const au = document.createElement("span");
       au.className = "ab-author";
       au.textContent = book.author;
-      title.appendChild(au);
+      titleRow.appendChild(au);
     }
     const dates = document.createElement("div");
     dates.className = "ab-dates";
-    const at = progressAt(book.id);
-    dates.innerHTML = `添加日期：${fmtTime(book.addedAt)}<br>最后阅读：${at ? fmtTime(at) : "—"}`;
-    meta.append(title, dates);
+    const latestAnn = items.reduce((m, a) => Math.max(m, a.updatedAt ?? a.createdAt ?? 0), 0);
+    const latestAt = latestAnn || progressAt(book.id) || book.addedAt;
+    dates.textContent = `${items.length} 条批注 · 最近更新 ${fmtTime(latestAt)}`;
+    meta.append(titleRow, dates);
 
     const toggle = document.createElement("button");
     toggle.className = "ab-toggle";
     toggle.type = "button";
     toggle.title = "展开 / 收起";
-    toggle.textContent = "⌃";
+    toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 14.6 12 10l4.6 4.6 1.4-1.4-6-6-6 6z"/></svg>';
     toggle.addEventListener("click", (e) => {
       e.stopPropagation();
       if (annCollapsed.has(book.id)) annCollapsed.delete(book.id);
@@ -939,29 +942,19 @@ async function renderAnnView(): Promise<void> {
       const content = document.createElement("div");
       content.className = "ann-content";
 
+      const rowHead = document.createElement("div");
+      rowHead.className = "ann-row-head";
+
       const path = document.createElement("div");
       path.className = "ann-path";
       path.textContent = chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`;
-      const time = document.createElement("div");
+
+      const rowMeta = document.createElement("div");
+      rowMeta.className = "ann-row-meta";
+
+      const time = document.createElement("span");
       time.className = "ann-time";
       time.textContent = fmtTime(a.updatedAt ?? a.createdAt);
-      const text = document.createElement("div");
-      text.className = "ann-text";
-      text.textContent = a.text;
-      content.append(path, time, text);
-
-      if (a.note?.trim()) {
-        const note = document.createElement("div");
-        note.className = "ann-note";
-        const label = document.createElement("b");
-        label.textContent = "Note：";
-        const md = document.createElement("div");
-        renderNoteMarkdown(md, a.note.trim());
-        note.append(label, md);
-        content.appendChild(note);
-      }
-
-      row.appendChild(content);
 
       const actions = document.createElement("div");
       actions.className = "ann-actions";
@@ -987,7 +980,26 @@ async function renderAnnView(): Promise<void> {
       });
 
       actions.append(star, del);
-      row.appendChild(actions);
+      rowMeta.append(time, actions);
+      rowHead.append(path, rowMeta);
+
+      const text = document.createElement("div");
+      text.className = "ann-text";
+      text.textContent = a.text;
+      content.append(rowHead, text);
+
+      if (a.note?.trim()) {
+        const note = document.createElement("div");
+        note.className = "ann-note";
+        const label = document.createElement("b");
+        label.textContent = "批注笔记";
+        const md = document.createElement("div");
+        renderNoteMarkdown(md, a.note.trim());
+        note.append(label, md);
+        content.appendChild(note);
+      }
+
+      row.appendChild(content);
 
       row.addEventListener("click", () => {
         lastListView = "ann";
@@ -1088,6 +1100,7 @@ function setFilter(f: ShelfFilter): void {
 
 function showLibrary(): void {
   flushSession();
+  if (isFullscreen()) void exitFullscreen();
   ++readerSession;
   handle?.destroy();
   handle = null;
@@ -1110,6 +1123,7 @@ function showLibrary(): void {
 
 function closeReader(): void {
   flushSession();
+  if (isFullscreen()) void exitFullscreen();
   ++readerSession;
   handle?.destroy();
   handle = null;
@@ -1247,9 +1261,11 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
           (window as any).__pageMapMs = Math.round(performance.now() - openedAt);
           void upsertBook({ ...latest, pageMap: m });
         },
-        onRelocated: ({ cfi, percent, label, globalPage, totalPages }) => {
+        onRelocated: ({ cfi, percent, label, globalPage, totalPages, atStart, atEnd }) => {
           if (!active()) return;
           noteReadingActivity();
+          prevBtn.disabled = atStart;
+          nextBtn.disabled = atEnd;
           footLeft.textContent = totalPages > 0 ? `${globalPage}/${totalPages}` : "—";
           const ch = chapterPath(label);
           const bookTitle = (docTitle.textContent || meta.title || "").trim();
@@ -1283,6 +1299,8 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
           if (!active()) return;
           noteReadingActivity();
           readerLoading.hidden = true;
+          prevBtn.disabled = page <= 1;
+          nextBtn.disabled = page >= pageCount;
           footLeft.textContent = `${page}/${pageCount}`;
           footCenter.textContent = meta.title;
           footRight.textContent = `${(percent * 100).toFixed(2)}%`;
@@ -1655,6 +1673,10 @@ window.addEventListener("keydown", (e) => {
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA") return;
   if (e.key === "Escape") {
+    if (isFullscreen()) {
+      void exitFullscreen();
+      return;
+    }
     closeReader();
     return;
   }

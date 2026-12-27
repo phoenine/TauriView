@@ -103,8 +103,8 @@ export async function openPdf(container: HTMLElement, bytes: ArrayBuffer, opts: 
   window.addEventListener("resize", onResize);
 
   return {
-    next: () => void render(current + 1).catch(() => {}),
-    prev: () => void render(current - 1).catch(() => {}),
+    next: () => { if (current < total) void render(current + 1).catch(() => {}); },
+    prev: () => { if (current > 1) void render(current - 1).catch(() => {}); },
     goTo: (page: number) => void render(page).catch(() => {}),
     page: () => current,
     pageCount: () => total,

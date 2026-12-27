@@ -3,6 +3,7 @@ import { listDictionaries, setDictionaryEnabled, importNativeDictionary, importB
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kinds: Record<DictionaryKind, string> = { english: "英文", chinese: "汉语", idiom: "成语" };
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error ?? "未知错误"));
 let wired = false;
 export async function refreshDictionarySettings(): Promise<void> {
   const list = $("dictionaryPacks"), status = $("dictionaryPackStatus");
@@ -23,12 +24,12 @@ export async function refreshDictionarySettings(): Promise<void> {
       toggle.addEventListener("click", async () => {
         toggle.disabled = true;
         try { await setDictionaryEnabled(pack.id, !pack.enabled); await refreshDictionarySettings(); }
-        catch (error) { status.textContent = (error as Error).message; toggle.disabled = false; }
+        catch (error) { status.textContent = errorText(error); toggle.disabled = false; }
       });
       row.append(content, toggle); list.appendChild(row);
     }
     status.textContent = "词典查询完全离线。导入 StarDict 时，先解压词典包，再选择 .ifo 文件及配套文件。";
-  } catch (error) { status.textContent = `读取失败：${(error as Error).message}`; }
+  } catch (error) { status.textContent = `读取失败：${errorText(error)}`; }
 }
 export function initDictionarySettings(): void {
   if (wired) return; wired = true;
@@ -40,14 +41,14 @@ export function initDictionarySettings(): void {
     if (!path || Array.isArray(path)) return;
     button.disabled = true; status.textContent = "正在导入并校验词典…";
     try { await importNativeDictionary(path, $<HTMLSelectElement>("dictionaryImportKind").value as DictionaryKind); await refreshDictionarySettings(); }
-    catch (error) { status.textContent = `导入失败：${(error as Error).message}`; }
+    catch (error) { status.textContent = `导入失败：${errorText(error)}`; }
     finally { button.disabled = false; }
   });
   picker.addEventListener("change", async () => {
     if (!picker.files?.length) return;
     button.disabled = true; status.textContent = "正在导入并校验词典…";
     try { await importBrowserDictionary(picker.files, $<HTMLSelectElement>("dictionaryImportKind").value as DictionaryKind); await refreshDictionarySettings(); }
-    catch (error) { status.textContent = `导入失败：${(error as Error).message}`; }
+    catch (error) { status.textContent = `导入失败：${errorText(error)}`; }
     finally { picker.value = ""; button.disabled = false; }
   });
 }

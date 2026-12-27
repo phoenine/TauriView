@@ -487,6 +487,7 @@
     </section>
 
     <section id="readerView" hidden>
+          <div id="fsTopZone" class="fs-top-zone" aria-hidden="true"></div>
           <header id="readerBar">
             <div class="rb-group rb-left">
               <button id="backToShelf" class="icon-btn back" title="返回书架（Esc）">
@@ -594,6 +595,10 @@
       <button id="hlListen" class="hl-icon-btn" type="button" title="从这里听" aria-label="从这里听">
         <svg class="listen-icon" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3"/><path d="M2.5 20v-2a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v2zM15 5a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg>
       </button>
+      <span id="hlDeleteSep" class="hl-sep" hidden></span>
+      <button id="hlDelete" class="hl-icon-btn danger" type="button" title="删除高亮" aria-label="删除高亮" hidden>
+        <svg viewBox="0 0 24 24"><path d="M6 7h12l-1 13a1.5 1.5 0 0 1-1.5 1.4h-7A1.5 1.5 0 0 1 7 20L6 7zm3-3h6l1 2H8l1-2zM4 6h16v1.5H4V6z"/></svg>
+      </button>
     </div>
 
     <aside id="listenPlayer" class="listen-player" aria-label="听书播放器" hidden>
@@ -614,7 +619,7 @@
     </aside>
 
     <aside id="notePreview" class="note-preview" aria-label="批注预览" hidden>
-      <div class="note-preview-head"><strong>批注</strong><span class="note-preview-hint">点击高亮编辑</span></div>
+      <div class="note-preview-head"><strong>批注</strong><span class="note-preview-hint">点击编辑</span></div>
       <div id="notePreviewText" class="note-preview-text"></div>
     </aside>
 

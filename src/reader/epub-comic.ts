@@ -228,6 +228,9 @@ export async function openComic(
     const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
     if (Math.abs(d) < 8) return;
     e.preventDefault();
+    const delta = d > 0 ? (spread ? 2 : 1) : -(spread ? 2 : 1);
+    const nextIndex = Math.min(Math.max(index + delta, 0), Math.max(total - 1, 0));
+    if (nextIndex === index || (d > 0 && index + (spread ? 2 : 1) >= total)) return;
     const now = Date.now();
     if (now < wheelLock) return;
     wheelLock = now + 320;
@@ -238,7 +241,7 @@ export async function openComic(
       stage.classList.add(comicCls);
       window.setTimeout(() => stage.classList.remove(comicCls), 300);
     }
-    index = Math.min(Math.max(index + (d > 0 ? (spread ? 2 : 1) : -(spread ? 2 : 1)), 0), Math.max(total - 1, 0));
+    index = nextIndex;
     void paint();
   };
   stage.addEventListener("wheel", (e) => {

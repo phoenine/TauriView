@@ -5,8 +5,14 @@ const loaded = new Map<string, Promise<StarDictionary>>();
 let manifest: Promise<DictionaryInfo[]> | undefined;
 type Files = Record<string, Uint8Array>;
 interface Stored { id: string; kind: DictionaryKind; files: Files }
+function toError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  return new Error(typeof error === "string" && error.trim() ? error : String(error ?? "未知错误"));
+}
 async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core"); return invoke<T>(command, args);
+  const { invoke } = await import("@tauri-apps/api/core");
+  try { return await invoke<T>(command, args); }
+  catch (error) { throw toError(error); }
 }
 async function dbAction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {

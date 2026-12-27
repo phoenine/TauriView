@@ -101,6 +101,15 @@ export interface EpubLocateInfo {
   spread: boolean;
 }
 
+export interface HighlightClickHit {
+  id: string;
+  rect?: { left: number; top: number; width: number; height: number };
+  /** true = 点击批注小图标，直接进入笔记编辑框 */
+  openNote?: boolean;
+  loadPassage?: ReadingAnchor["loadPassage"];
+  loadContext?: ReadingAnchor["loadContext"];
+}
+
 export interface EpubOptions {
   startCfi?: string;
   cachedPagination?: EpubPagination;
@@ -120,8 +129,8 @@ export interface EpubOptions {
   singleColumn?: boolean;
   /** 用户选中文本，弹出工具栏；rect 为应用坐标系 */
   onSelect?(sel: Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { rect: { left: number; top: number; width: number; height: number } }): void;
-  /** 点击某条已有高亮 */
-  onHighlightClick?(id: string): void;
+  /** 点击某条已有高亮（默认弹出操作条，点批注图标时直接开编辑框） */
+  onHighlightClick?(hit: HighlightClickHit): void;
   /** 悬停高亮；坐标统一为应用视口坐标，null 表示移出。 */
   onHighlightHover?(hit: { id: string; rect: { left: number; top: number; width: number; height: number } } | null): void;
   /** 选区被清掉 / 在正文里点了别处：收起浮动色板 */

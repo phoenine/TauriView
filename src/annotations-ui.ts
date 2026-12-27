@@ -14,7 +14,7 @@ import {
   newId,
   listBooks,
 } from "./storage";
-import { HIGHLIGHT_COLORS } from "./reader/theme";
+import { HIGHLIGHT_COLORS, type HighlightClickHit } from "./reader/theme";
 import { renderNoteMarkdown } from "./note-markdown";
 import type { ReadingAnchor } from "./ai/context";
 import { initReadingAi, openReadingAi, closeReadingAi } from "./ai/ui";
@@ -136,6 +136,8 @@ let favOnly = false;
 let sortDesc = true;
 type PendingSelection = Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext">;
 let pending: PendingSelection | null = null;
+/** 浮动工具栏当前对应的已有高亮 id（点击已有高亮时有值，新选区时为 null） */
+let activeHighlightId: string | null = null;
 let editing: string | null = null;
 let dirtyHl = false;
 let dirtyBm = false;
@@ -174,6 +176,7 @@ export function annClear(): void {
   dirtyHl = false;
   dirtyBm = false;
   pending = null;
+  activeHighlightId = null;
   editing = null;
   hideBar();
   hideNote();
@@ -218,25 +221,61 @@ export function annDismissPopups(): void {
   closeDictionary();
 }
 
-/* ---------------- 选中文字 → 浮动色板 ---------------- */
+/* ---------------- 选中文字 / 点击已有高亮 → 浮动工具栏 ---------------- */
+
+function showBarAt(rect: { left: number; top: number; width: number; height: number }, currentColor?: string): void {
+  const isExisting = activeHighlightId !== null;
+  const delSep = document.getElementById("hlDeleteSep");
+  const delBtn = document.getElementById("hlDelete");
+  if (delSep) delSep.hidden = !isExisting;
+  if (delBtn) delBtn.hidden = !isExisting;
+
+  const existing = isExisting ? highlights.find((x) => x.id === activeHighlightId) : undefined;
+  const noteBtn = document.getElementById("hlNote");
+  if (noteBtn) noteBtn.title = existing?.note ? "编辑批注" : "添加批注";
+
+  hlBar.querySelectorAll<HTMLButtonElement>(".hl-dot").forEach((dot) => {
+    dot.classList.toggle("active", Boolean(currentColor && dot.dataset.color === currentColor));
+  });
+
+  hlBar.hidden = false;
+  const barW = hlBar.offsetWidth || (isExisting ? 296 : 260);
+  const left = Math.min(Math.max(rect.left + rect.width / 2, barW / 2 + 8), window.innerWidth - barW / 2 - 8);
+  const top = Math.max(rect.top - 10, 52);
+  hlBar.style.left = `${left}px`;
+  hlBar.style.top = `${top}px`;
+}
 
 export function annOnSelect(sel: PendingSelection & { rect: { left: number; top: number; width: number; height: number } }): void {
   if (!sel.cfi || !sel.text) return;
   hidePreview();
   pending = { cfi: sel.cfi, text: sel.text, passage: sel.passage, loadPassage: sel.loadPassage, loadContext: sel.loadContext };
+  activeHighlightId = null;
   editing = null;
-
-  const barW = hlBar.offsetWidth || 260;
-  const left = Math.min(Math.max(sel.rect.left + sel.rect.width / 2, barW / 2 + 8), window.innerWidth - barW / 2 - 8);
-  const top = Math.max(sel.rect.top - 10, 52);
-  hlBar.style.left = `${left}px`;
-  hlBar.style.top = `${top}px`;
-  hlBar.hidden = false;
+  showBarAt(sel.rect);
 }
 
-export function annOnClick(id: string): void {
-  const h = highlights.find((x) => x.id === id);
-  if (h) openNote(h);
+export function annOnClick(hit: string | HighlightClickHit): void {
+  const payload: HighlightClickHit = typeof hit === "string" ? { id: hit } : hit;
+  const h = highlights.find((x) => x.id === payload.id);
+  if (!h) return;
+  if (payload.openNote || !payload.rect) {
+    openNote(h);
+    return;
+  }
+  hidePreview();
+  closeReadingAi();
+  closeDictionary();
+  if (!noteBox.hidden) hideNote();
+  editing = null;
+  activeHighlightId = h.id;
+  pending = {
+    cfi: h.cfi,
+    text: h.text,
+    loadPassage: payload.loadPassage,
+    loadContext: payload.loadContext,
+  };
+  showBarAt(payload.rect, h.color);
 }
 
 export function annHideBar(): void {
@@ -248,6 +287,7 @@ export function annHideBar(): void {
 
 function hideBar(): void {
   hlBar.hidden = true;
+  activeHighlightId = null;
 }
 
 function hideNote(): void {
@@ -538,6 +578,11 @@ function bookmarkRow(b: Bookmark): HTMLElement {
 function wireOnce(): void {
   if (wired) return;
   wired = true;
+  notePreview.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const h = previewId ? highlights.find((x) => x.id === previewId) : undefined;
+    if (h) openNote(h);
+  });
   notePreview.addEventListener("mouseenter", () => {
     window.clearTimeout(previewHideTimer);
     previewHideTimer = undefined;
@@ -557,7 +602,22 @@ function wireOnce(): void {
   hlBar.querySelectorAll<HTMLButtonElement>(".hl-dot").forEach((dot) => {
     dot.addEventListener("click", (e) => {
       e.stopPropagation();
-      createHighlight(dot.dataset.color || "1");
+      const color = dot.dataset.color || "1";
+      if (activeHighlightId) {
+        const h = highlights.find((x) => x.id === activeHighlightId);
+        if (h && h.color !== color) {
+          h.color = color;
+          h.updatedAt = Date.now();
+          ctx?.handle()?.addHighlight(h);
+          dirtyHl = true;
+          persistHighlights();
+          if (!panel.hidden) render();
+        }
+        hideBar();
+        pending = null;
+        return;
+      }
+      createHighlight(color);
       hideBar();
       clearSelection();
     });
@@ -565,6 +625,11 @@ function wireOnce(): void {
 
   $<HTMLElement>("#hlNote").addEventListener("click", (e) => {
     e.stopPropagation();
+    if (activeHighlightId) {
+      const h = highlights.find((x) => x.id === activeHighlightId);
+      if (h) openNote(h);
+      return;
+    }
     if (!pending) return;
     const h = createHighlight("1");
     if (!h) return;
@@ -581,6 +646,22 @@ function wireOnce(): void {
     clearSelection();
     noteBox.hidden = false;
     noteInput.focus();
+  });
+
+  document.getElementById("hlDelete")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!activeHighlightId) return;
+    const h = highlights.find((x) => x.id === activeHighlightId);
+    if (h) {
+      highlights = highlights.filter((x) => x.id !== h.id);
+      ctx?.handle()?.removeHighlight(h);
+      dirtyHl = true;
+      persistHighlights();
+      renderCount();
+      if (!panel.hidden) render();
+    }
+    pending = null;
+    hideBar();
   });
 
   noteInput.addEventListener("keydown", (e) => {

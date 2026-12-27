@@ -145,7 +145,7 @@ function mainContext(overrides = {}) {
   const nodes = Object.fromEntries([
     "viewer", "libraryView", "annView", "settingsView", "topline", "readerView", "docTitle", "footLeft",
     "footCenter", "footRight", "tocPanel", "settingsPop", "moreMenu", "insightView",
-    "backToText", "footnotePop", "footnoteText",
+    "backToText", "footnotePop", "footnoteText", "prevBtn", "nextBtn",
     "readerLoading", "readerLoadingText", "toast", "toastText",
   ].map((key) => [key, element()]));
   const context = vm.createContext({
@@ -159,6 +159,7 @@ function mainContext(overrides = {}) {
     listBooks: () => ["a", "b"].map((id) => ({ id, kind: "pdf", title: id })),
     getProgress: () => ({}), getBytes: async () => new ArrayBuffer(0),
     annClear() {}, annLoadFor: async () => [], setProgressBar() {}, beginSession() {}, flushSession() {}, noteReadingActivity() {},
+    isFullscreen: () => false, exitFullscreen: async () => {},
     setWindowTitle: async () => {}, refreshTocCache() {}, persistTocMap: async () => {},
     renderShelf() {}, renderAnnView: async () => {}, setProgress: async () => {},
     alert(message) { throw new Error(`Unexpected alert: ${message}`); },

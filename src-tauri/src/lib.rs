@@ -24,6 +24,46 @@ fn validate_book_id(id: &str) -> Result<(), String> {
 #[derive(Default)]
 struct PendingFile(Mutex<Option<String>>);
 
+/// 进入全屏前窗口是否处于最大化状态，退出全屏时按原状态还原。
+#[derive(Default)]
+struct FullscreenRestore(Mutex<bool>);
+
+#[tauri::command]
+fn set_fullscreen_mode(
+    window: tauri::WebviewWindow,
+    restore: tauri::State<'_, FullscreenRestore>,
+    fullscreen: bool,
+) -> Result<bool, String> {
+    if fullscreen {
+        let was_max = window.is_maximized().unwrap_or(false);
+        if let Ok(mut guard) = restore.0.lock() {
+            *guard = was_max;
+        }
+        // Windows 无边框窗口在最大化态直接 set_fullscreen(true) 时，
+        // 系统容易按工作区裁切、底部任务栏不会被盖住；先取消最大化并关闭窗口阴影再进入全屏。
+        if was_max {
+            let _ = window.unmaximize();
+        }
+        let _ = window.set_shadow(false);
+        window.set_fullscreen(true).map_err(|e| e.to_string())?;
+        let _ = window.set_focus();
+        Ok(true)
+    } else {
+        window.set_fullscreen(false).map_err(|e| e.to_string())?;
+        let _ = window.set_shadow(true);
+        let should_max = restore
+            .0
+            .lock()
+            .ok()
+            .map(|mut g| std::mem::replace(&mut *g, false))
+            .unwrap_or(false);
+        if should_max {
+            let _ = window.maximize();
+        }
+        Ok(false)
+    }
+}
+
 fn first_book_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter().find(|a| {
         let lower = a.to_ascii_lowercase();
@@ -442,6 +482,7 @@ pub fn run() {
         .manage(dictionary::DictionaryState::default())
         .manage(tts::TtsState::default())
         .manage(PendingFile::default())
+        .manage(FullscreenRestore::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         // 第二次启动改为把已有窗口提到前台：WebView2 的 profile 只能被一个进程用，
@@ -473,7 +514,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![library_dir, import_book, list_fonts, start_ai_request, cancel_ai_request, take_pending_file,
+        .invoke_handler(tauri::generate_handler![library_dir, import_book, list_fonts, start_ai_request, cancel_ai_request, take_pending_file, set_fullscreen_mode,
             obsidian::export_obsidian, obsidian::validate_obsidian_vault,
             dictionary::list_dictionaries, dictionary::lookup_dictionary, dictionary::import_dictionary, dictionary::set_dictionary_enabled,
             tts::tts_request])
