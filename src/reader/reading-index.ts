@@ -274,7 +274,10 @@ export class EarlierReadingIndex {
   private remember(section: number, blocks: ReadingBlock[]): ReadingBlock[] {
     this.hot.delete(section);
     this.hot.set(section, blocks);
-    if (this.hot.size > CACHE_SECTIONS) this.hot.delete(this.hot.keys().next().value);
+    if (this.hot.size > CACHE_SECTIONS) {
+      const oldest = this.hot.keys().next().value;
+      if (oldest !== undefined) this.hot.delete(oldest);
+    }
     return blocks;
   }
 

@@ -129,20 +129,35 @@
               </div>
             </button>
 
-            <!-- 今日阅读：每日分钟目标 + 进度环 -->
+            <!-- 今日阅读：每日分钟目标 + 进度环 + 本周打卡 -->
             <aside class="goal-card" id="goalCard">
-              <div class="goal-title">今日阅读</div>
-              <div class="goal-ring" id="goalRing">
-                <svg viewBox="0 0 120 120" aria-hidden="true">
-                  <circle class="ring-bg" cx="60" cy="60" r="52" />
-                  <circle class="ring-fg" id="goalArc" cx="60" cy="60" r="52" />
-                </svg>
-                <div class="goal-center">
-                  <span class="goal-value" id="goalValue">0</span>
-                  <span class="goal-unit" id="goalUnit">分钟</span>
+              <div class="goal-head">
+                <div class="goal-title">今日阅读</div>
+                <span class="goal-badge" id="goalBadge"></span>
+              </div>
+              <div class="goal-body">
+                <div class="goal-ring" id="goalRing">
+                  <svg viewBox="0 0 120 120" aria-hidden="true">
+                    <circle class="ring-bg" cx="60" cy="60" r="52" />
+                    <circle class="ring-fg" id="goalArc" cx="60" cy="60" r="52" />
+                  </svg>
+                  <div class="goal-center">
+                    <span class="goal-value" id="goalValue">0</span>
+                    <span class="goal-unit" id="goalUnit">分钟</span>
+                  </div>
+                </div>
+                <div class="goal-detail">
+                  <div class="goal-sub" id="goalSub"></div>
+                  <div class="goal-week-wrap" id="goalWeekWrap">
+                    <div class="goal-week-label">本周阅读记录</div>
+                    <div class="goal-week" id="goalWeek"></div>
+                  </div>
                 </div>
               </div>
-              <div class="goal-sub" id="goalSub"></div>
+              <div class="goal-foot">
+                <span id="goalMonth"></span>
+                <span class="goal-link">阅读见解 →</span>
+              </div>
             </aside>
             </div>
           </section>
@@ -172,7 +187,6 @@
         <button class="mb-btn danger" id="multiRemove" type="button">移除</button>
         <button class="mb-btn primary" id="multiDone" type="button">完成</button>
       </div>
-    </section>
 
     <section id="insightView" hidden>
       <div class="in-toolbar">
@@ -354,7 +368,7 @@
               <button id="setObsidianBrowse" class="sp-btn" type="button">选择文件夹</button>
               <button id="setObsidianSave" class="sp-btn export-save" type="button">保存</button>
             </div>
-            <p id="setObsidianStatus" class="export-settings-status" role="status">默认使用 Reading 仓库，可随时更改。</p>
+            <p id="setObsidianStatus" class="export-settings-status" role="status">请先选择或填写 Obsidian 仓库文件夹，设置后即可在批注页一键导出。</p>
           </div>
           <div class="export-template-info">
             <h4>沿用你的笔记模板</h4>
@@ -600,7 +614,7 @@
     </aside>
 
     <aside id="notePreview" class="note-preview" aria-label="批注预览" hidden>
-      <div class="note-preview-head"><strong>批注</strong></div>
+      <div class="note-preview-head"><strong>批注</strong><span class="note-preview-hint">点击高亮编辑</span></div>
       <div id="notePreviewText" class="note-preview-text"></div>
     </aside>
 
@@ -622,7 +636,7 @@
     <div id="noteBox" class="note-box" hidden>
       <div class="note-quote" id="noteQuote"></div>
       <textarea id="noteInput" placeholder="写点什么…" aria-label="笔记内容" aria-describedby="noteMarkdownHint"></textarea>
-      <div id="noteMarkdownHint" class="note-markdown-hint">支持 Markdown：**加粗**、*斜体*、- 无序列表、1. 有序列表</div>
+      <div id="noteMarkdownHint" class="note-markdown-hint">支持 Markdown：**加粗**、*斜体*、- 列表、1. 编号 · Ctrl+Enter 保存</div>
       <div class="note-actions">
         <button id="noteDelete" class="btn danger">删除</button>
         <span class="spacer"></span>

@@ -7,10 +7,9 @@ export interface ExportGroup {
 }
 
 const VAULT_KEY = "tauriview.obsidian-vault";
-const DEFAULT_VAULT = "C:\\Users\\spark\\Reading";
 
 export function getObsidianVault(): string {
-  return localStorage.getItem(VAULT_KEY) ?? DEFAULT_VAULT;
+  return localStorage.getItem(VAULT_KEY) ?? "";
 }
 
 export async function saveObsidianVault(value: string): Promise<string> {

@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/ai.test.cjs tests/dictionary.test.cjs tests/obsidian-export.test.cjs tests/stats.test.cjs tests/regressions.test.cjs",
     "tauri": "tauri",
     "build:desktop": "tauri build --bundles nsis && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fix-installer-integrity.ps1",
     "fix:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fix-installer-integrity.ps1",

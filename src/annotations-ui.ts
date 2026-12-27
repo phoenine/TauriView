@@ -14,7 +14,7 @@ import {
   newId,
   listBooks,
 } from "./storage";
-import { HIGHLIGHT_COLORS } from "./reader/epub";
+import { HIGHLIGHT_COLORS } from "./reader/theme";
 import { renderNoteMarkdown } from "./note-markdown";
 import type { ReadingAnchor } from "./ai/context";
 import { initReadingAi, openReadingAi, closeReadingAi } from "./ai/ui";
@@ -33,6 +33,7 @@ export interface AnnCtx {
   listenFrom?(cfi: string): void;
   openAiSettings(): void;
   openDictionarySettings(): void;
+  onPanelOpen?(): void;
   bookId(): string | null;
   handle(): AnnHandle | null;
   percent(): number;
@@ -71,11 +72,13 @@ function leavePreview(): void {
 
 /** 悬停只预览已有备注；留出短延时，避免经过高亮时打断阅读。 */
 export function annOnHover(hit: { id: string; rect: { left: number; top: number; width: number; height: number } } | null): void {
-  const h = hit && highlights.find((item) => item.id === hit.id);
-  if (!h?.note?.trim() || !noteBox.hidden || !hlBar.hidden) {
+  const h = hit ? highlights.find((item) => item.id === hit.id) : undefined;
+  const note = h?.note;
+  if (!hit || !h || !note?.trim() || !noteBox.hidden || !hlBar.hidden) {
     leavePreview();
     return;
   }
+  const rect = hit.rect;
   window.clearTimeout(previewHideTimer);
   previewHideTimer = undefined;
   if (previewId === h.id && (previewShowTimer !== undefined || !notePreview.hidden)) return;
@@ -84,14 +87,14 @@ export function annOnHover(hit: { id: string; rect: { left: number; top: number;
   previewShowTimer = window.setTimeout(() => {
     previewShowTimer = undefined;
     if (previewId !== h.id || !noteBox.hidden || !hlBar.hidden) return;
-    renderNoteMarkdown(notePreviewText, h.note);
+    renderNoteMarkdown(notePreviewText, note);
     notePreview.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
     notePreview.hidden = false;
     const width = notePreview.offsetWidth;
     const height = notePreview.offsetHeight;
-    const left = Math.max(12, Math.min(hit.rect.left, window.innerWidth - width - 12));
-    const below = hit.rect.top + hit.rect.height + 8;
-    const top = below + height <= window.innerHeight - 12 ? below : hit.rect.top - height - 8;
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const below = rect.top + rect.height + 8;
+    const top = below + height <= window.innerHeight - 12 ? below : rect.top - height - 8;
     notePreview.style.left = `${left}px`;
     notePreview.style.top = `${Math.max(12, Math.min(top, window.innerHeight - height - 12))}px`;
   }, 300);
@@ -191,8 +194,28 @@ export function annOpen(next?: Filter): void {
   if (scope === "marks") favOnly = false;
   filterLabel.textContent = FILTER_TEXT[filter];
   syncFilterMenu();
+  ctx?.onPanelOpen?.();
   panel.hidden = false;
   render();
+}
+
+export function annClosePanel(): void {
+  panel.hidden = true;
+  filterMenu.hidden = true;
+}
+
+/** 自动关闭阅读内所有标注/查词/AI 浮层与弹窗（点击正文或切页时调用） */
+export function annDismissPopups(): void {
+  hideBar();
+  hidePreview();
+  if (!noteBox.hidden) {
+    hideNote();
+    editing = null;
+  }
+  panel.hidden = true;
+  filterMenu.hidden = true;
+  closeReadingAi();
+  closeDictionary();
 }
 
 /* ---------------- 选中文字 → 浮动色板 ---------------- */
@@ -305,10 +328,15 @@ function toggleBookmarkHere(): void {
 
 function openNote(h: Highlight): void {
   hidePreview();
+  closeReadingAi();
+  closeDictionary();
   editing = h.id;
   pending = null;
+  noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
   noteQuote.textContent = h.text;
+  noteQuote.scrollTop = 0;
   noteInput.value = h.note ?? "";
+  noteInput.scrollTop = 0;
   $<HTMLElement>("#noteDelete").hidden = false;
   noteBox.hidden = false;
   noteInput.focus();
@@ -540,14 +568,26 @@ function wireOnce(): void {
     if (!pending) return;
     const h = createHighlight("1");
     if (!h) return;
+    closeReadingAi();
+    closeDictionary();
     editing = h.id;
+    noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
     noteQuote.textContent = h.text;
+    noteQuote.scrollTop = 0;
     noteInput.value = "";
+    noteInput.scrollTop = 0;
     $<HTMLElement>("#noteDelete").hidden = false;
     hideBar();
     clearSelection();
     noteBox.hidden = false;
     noteInput.focus();
+  });
+
+  noteInput.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      $<HTMLElement>("#noteSave").click();
+    }
   });
 
   $<HTMLElement>("#noteSave").addEventListener("click", () => {
@@ -657,6 +697,7 @@ function wireOnce(): void {
     if (!pending || !bookId) return;
     const meta = listBooks().find((b) => b.id === bookId);
     if (!meta) return;
+    if (!noteBox.hidden) { hideNote(); editing = null; }
     openReadingAi({
       ...pending, bookId, title: meta.title, author: meta.author,
       chapter: ctx?.chapterPath(ctx?.handle()?.currentLabel()) || "",
@@ -670,6 +711,7 @@ function wireOnce(): void {
     if (!pending || !bookId) return;
     const meta = listBooks().find((b) => b.id === bookId);
     if (!meta) return;
+    if (!noteBox.hidden) { hideNote(); editing = null; }
     void openDictionary({ ...pending, bookId, title: meta.title, author: meta.author,
       chapter: ctx?.chapterPath(ctx?.handle()?.currentLabel()) || "", percent: ctx?.percent() ?? 0 });
     hideBar(); clearSelection();
@@ -686,7 +728,15 @@ function wireOnce(): void {
     const t = e.target as Node | null;
     if (t && !notePreview.contains(t)) hidePreview();
     if (!hlBar.hidden && t && !hlBar.contains(t)) hideBar();
+    if (!noteBox.hidden && t && !noteBox.contains(t)) {
+      hideNote();
+      editing = null;
+    }
     if (!filterMenu.hidden && t && !filterMenu.contains(t) && !(t instanceof Element && t.closest("#marksFilter"))) {
+      filterMenu.hidden = true;
+    }
+    if (!panel.hidden && t && !panel.contains(t) && !(t instanceof Element && t.closest("#annBtn, #bmBtn, #moreMenu"))) {
+      panel.hidden = true;
       filterMenu.hidden = true;
     }
   });
@@ -699,12 +749,19 @@ function wireOnce(): void {
       hidePreview();
       const boxOpen = !noteBox.hidden;
       const barOpen = !hlBar.hidden;
-      if (!boxOpen && !barOpen && !previewOpen) return;
+      const panelOpen = !panel.hidden;
+      if (!boxOpen && !barOpen && !previewOpen && !panelOpen) return;
       e.stopPropagation();
       hideBar();
       if (boxOpen) {
         hideNote();
         editing = null;
+        e.preventDefault();
+        return;
+      }
+      if (panelOpen) {
+        panel.hidden = true;
+        filterMenu.hidden = true;
         e.preventDefault();
       }
     },

@@ -48,17 +48,27 @@ export async function openPdf(container: HTMLElement, bytes: ArrayBuffer, opts: 
     if (destroyed || version !== renderVersion) return;
     const viewport = page.getViewport({ scale: 1 });
 
-    // 以容器宽度为基准缩放，最宽 1100px，避免漫画页无限拉伸
+    // 以容器宽度为基准缩放，最宽 1100px，避免漫画页无限拉伸；同时乘以 DPR 保证高分屏清晰
     const targetWidth = Math.min(scroller.clientWidth - 36, 1100);
     const scale = targetWidth > 0 ? targetWidth / viewport.width : 1.2;
     const scaled = page.getViewport({ scale });
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssWidth = Math.floor(scaled.width);
+    const cssHeight = Math.floor(scaled.height);
 
     const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(scaled.width);
-    canvas.height = Math.floor(scaled.height);
+    canvas.width = Math.floor(scaled.width * dpr);
+    canvas.height = Math.floor(scaled.height * dpr);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
 
     const ctx = canvas.getContext("2d", { alpha: false })!;
-    const task = page.render({ canvasContext: ctx, viewport: scaled, canvas });
+    const task = page.render({
+      canvasContext: ctx,
+      viewport: scaled,
+      canvas,
+      ...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
+    });
     renderTask = task;
     try {
       await task.promise;
@@ -78,13 +88,24 @@ export async function openPdf(container: HTMLElement, bytes: ArrayBuffer, opts: 
 
   await render(current);
 
-  const onResize = () => { void render(current); };
+  let resizeTimer: number | undefined;
+  const onResize = () => {
+    if (resizeTimer !== undefined) window.clearTimeout?.(resizeTimer);
+    if (typeof window.setTimeout === "function") {
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = undefined;
+        void render(current).catch(() => {});
+      }, 150);
+    } else {
+      void render(current).catch(() => {});
+    }
+  };
   window.addEventListener("resize", onResize);
 
   return {
-    next: () => void render(current + 1),
-    prev: () => void render(current - 1),
-    goTo: (page: number) => void render(page),
+    next: () => void render(current + 1).catch(() => {}),
+    prev: () => void render(current - 1).catch(() => {}),
+    goTo: (page: number) => void render(page).catch(() => {}),
     page: () => current,
     pageCount: () => total,
     percent: () => (total > 1 ? (current - 1) / (total - 1) : 1),
@@ -92,6 +113,7 @@ export async function openPdf(container: HTMLElement, bytes: ArrayBuffer, opts: 
       destroyed = true;
       ++renderVersion;
       renderTask?.cancel();
+      if (resizeTimer !== undefined) window.clearTimeout?.(resizeTimer);
       window.removeEventListener("resize", onResize);
       try { void doc.destroy(); } catch { /* 已销毁 */ }
     },

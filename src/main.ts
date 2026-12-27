@@ -1,11 +1,23 @@
 import "./styles.css";
 import { exportToObsidian } from "./obsidian-export";
-import { initObsidianSettings } from "./obsidian-settings";
 import { renderNoteMarkdown } from "./note-markdown";
-import { initDictionarySettings, refreshDictionarySettings } from "./dictionary/settings";
-import { loadAiConfig, saveAiConfig, requestReadingAi } from "./ai/client";
 import { isTauri } from "./platform";
-import { initListeningUI, listenFrom, refreshListeningSettings } from "./listening/ui";
+import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive } from "./listening/ui";
+import { initWindowChrome, setWindowTitle } from "./window-chrome";
+import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
+import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
+import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
+import { initSearchUI } from "./search-ui";
+import {
+  initSettingsUI,
+  showSettings,
+  toggleSettings,
+  syncSettings,
+  applyChrome,
+  applyPrefsToChrome,
+  typo,
+  prefs,
+} from "./settings-ui";
 import {
   BookMeta,
   initStorage,
@@ -26,27 +38,15 @@ import {
   newId,
   fileSignature,
 } from "./storage";
+import { HIGHLIGHT_COLORS, type EpubHandle } from "./reader/theme";
+import type { PdfHandle } from "./reader/pdf";
 import {
-  openEpub,
-  extractEpubCover,
-  measureEpubPages,
-  EpubHandle,
-  Typography,
-  TocEntry,
-  SearchHit,
-  DEFAULT_TYPO,
-  READER_THEMES,
-  HIGHLIGHT_COLORS,
-} from "./reader/epub";
-import { openPdf, extractPdfCover, PdfHandle } from "./reader/pdf";
-import {
-  addReadingMs,
+  createReadingTracker,
   dayKey,
+  formatReadingDuration,
+  initStats,
   loadSeconds,
-  maxStreakRange,
-  maxWeekStreakRange,
   streakDays,
-  streakWeeks,
 } from "./stats";
 import {
   AnnHandle,
@@ -58,95 +58,24 @@ import {
   annOnHover,
   annHideBar,
   annOpen,
+  annClosePanel,
+  annDismissPopups,
   annCurrentFilter,
 } from "./annotations-ui";
 
+// 按需懒加载 EPUB / PDF 阅读引擎，避免冷启动时解析全部重型依赖。
+const openEpub: typeof import("./reader/epub").openEpub = async (...args) =>
+  (await import("./reader/epub")).openEpub(...args);
+const extractEpubCover: typeof import("./reader/epub-cover").extractEpubCover = async (...args) =>
+  (await import("./reader/epub-cover")).extractEpubCover(...args);
+const measureEpubPages: typeof import("./reader/epub").measureEpubPages = async (...args) =>
+  (await import("./reader/epub")).measureEpubPages(...args);
+const openPdf: typeof import("./reader/pdf").openPdf = async (...args) =>
+  (await import("./reader/pdf")).openPdf(...args);
+const extractPdfCover: typeof import("./reader/pdf").extractPdfCover = async (...args) =>
+  (await import("./reader/pdf")).extractPdfCover(...args);
+
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
-
-/** 窗口标题跟随当前书；浏览器模式忽略 */
-
-/* ---------------- 自绘标题栏：窗口控制 ---------------- */
-
-async function tauriWindow(): Promise<any | null> {
-  if (!isTauri) return null;
-  try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    return getCurrentWindow();
-  } catch {
-    return null;
-  }
-}
-
-$<HTMLElement>("#winMin").addEventListener("click", async () => {
-  const w = await tauriWindow();
-  try {
-    await w?.minimize();
-  } catch {
-    /* 浏览器模式忽略 */
-  }
-});
-
-$<HTMLElement>("#winMax").addEventListener("click", async () => {
-  const w = await tauriWindow();
-  try {
-    await w?.toggleMaximize();
-  } catch {
-    /* 浏览器模式忽略 */
-  }
-});
-
-$<HTMLElement>("#winClose").addEventListener("click", async () => {
-  const w = await tauriWindow();
-  try {
-    await w?.close();
-  } catch {
-    /* 浏览器模式忽略 */
-  }
-});
-
-// 双击标题栏空白处 = 最大化 / 还原
-$<HTMLElement>("#titlebar").addEventListener("dblclick", async (e) => {
-  if ((e.target as Element)?.closest(".tb-controls")) return;
-  const w = await tauriWindow();
-  try {
-    await w?.toggleMaximize();
-  } catch {
-    /* 忽略 */
-  }
-});
-
-// 8 个缩放热区：无边框窗口要自己转发给系统
-for (const handle of Array.from(document.querySelectorAll<HTMLElement>(".rz"))) {
-  handle.addEventListener("mousedown", async (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const w = await tauriWindow();
-    try {
-      await w?.startResizeDragging(handle.dataset.rz);
-    } catch {
-      /* 浏览器模式忽略 */
-    }
-  });
-}
-
-const APP_NAME = "TauriView";
-
-/**
- * 窗口标题永远带软件名：切到设置 / 批注 / 见解时只显示 "TauriView"，
- * 读书时显示 "书名 — TauriView"。自绘标题栏里的文字同步更新。
- */
-async function setWindowTitle(title: string): Promise<void> {
-  const text = !title || title === APP_NAME ? APP_NAME : `${title} — ${APP_NAME}`;
-  const label = document.querySelector("#winTitle");
-  if (label) label.textContent = text;
-  if (!isTauri) return;
-  try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    await getCurrentWindow().setTitle(text);
-  } catch {
-    /* 标题设置失败不影响阅读 */
-  }
-}
 
 const grid = $<HTMLElement>("#grid");
 const bookCount = $<HTMLElement>("#bookCount");
@@ -160,6 +89,8 @@ const heroSub = $<HTMLElement>("#heroSub");
 const emptyState = $<HTMLElement>("#emptyState");
 const libraryView = $<HTMLElement>("#libraryView");
 const readerView = $<HTMLElement>("#readerView");
+const settingsView = $<HTMLElement>("#settingsView");
+const insightView = $<HTMLElement>("#insightView");
 const viewTitle = $<HTMLElement>("#viewTitle");
 const topline = $<HTMLElement>("#topbar");
 
@@ -180,59 +111,111 @@ const prevBtn = $<HTMLButtonElement>("#prev");
 const nextBtn = $<HTMLButtonElement>("#next");
 const backBtn = $<HTMLButtonElement>("#backToShelf");
 const filePicker = $<HTMLInputElement>("#filePicker");
+const tocPanel = $<HTMLElement>("#tocPanel");
+const settingsPop = $<HTMLElement>("#settingsPop");
+const searchPanel = $<HTMLElement>("#searchPanel");
+const moreMenu = $<HTMLElement>("#moreMenu");
 
 let currentId: string | null = null;
 let handle: EpubHandle | PdfHandle | null = null;
 
-/* ---------------- 阅读时长（给阅读见解用） ---------------- */
+/* ---------------- 阅读时长（给今日阅读与阅读见解用） ---------------- */
 
-let sessionStart = 0;
+const readingTracker = createReadingTracker({
+  isListening: () => isListeningActive(),
+  onUpdate: () => {
+    if (!libraryView.hidden && shelfView === "home") renderGoal();
+    refreshInsightIfVisible();
+  },
+});
 
 function beginSession(): void {
-  sessionStart = Date.now();
+  readingTracker.start();
 }
 
 function flushSession(): void {
-  if (!sessionStart) return;
-  addReadingMs(Date.now() - sessionStart);
-  sessionStart = 0;
+  readingTracker.stop();
 }
 
-window.addEventListener("visibilitychange", () => {
-  if (document.hidden) flushSession();
-  else if (currentId) beginSession();
+function flushActiveSession(): void {
+  readingTracker.flush(true);
+}
+
+function noteReadingActivity(): void {
+  readingTracker.activity();
+}
+
+let lastActivityMark = 0;
+function noteWindowActivity(): void {
+  if (!currentId || readerView.hidden) return;
+  const now = Date.now();
+  if (now - lastActivityMark < 1000) return;
+  lastActivityMark = now;
+  readingTracker.activity();
+}
+
+document.addEventListener("visibilitychange", () => {
+  readingTracker.visibilityChange();
+  if (!document.hidden) {
+    if (!libraryView.hidden && shelfView === "home") renderGoal();
+    refreshInsightIfVisible();
+  }
 });
-window.addEventListener("beforeunload", flushSession);
+window.addEventListener("focus", () => {
+  readingTracker.focusChange(true);
+  if (!libraryView.hidden && shelfView === "home") renderGoal();
+});
+window.addEventListener("blur", () => readingTracker.focusChange(false));
+window.addEventListener("pagehide", flushActiveSession);
+window.addEventListener("beforeunload", flushActiveSession);
+for (const ev of ["pointerdown", "keydown", "wheel"] as const) {
+  window.addEventListener(ev, noteWindowActivity, { passive: true, capture: true });
+}
+window.addEventListener("scroll", noteWindowActivity, { passive: true, capture: true });
+
 let readerSession = 0;
 /** 最近一次定位的百分比，新建标注时记进去 */
 let lastPercent = 0;
-
-/* ---------------- 阅读设置（全局，跨书生效） ---------------- */
-
-const TYPO_KEY = "tauriview.typography";
-
-function loadTypo(): Typography {
-  try {
-    const raw = localStorage.getItem(TYPO_KEY);
-    if (!raw) return { ...DEFAULT_TYPO };
-    const merged = { ...DEFAULT_TYPO, ...JSON.parse(raw) } as Typography;
-    // 早期版本存的是 system/serif/sans/kai 这类 key，统一归到「系统默认」
-    if (["system", "serif", "sans", "kai"].includes(merged.font)) merged.font = "";
-    return merged;
-  } catch {
-    return { ...DEFAULT_TYPO };
-  }
-}
-
-let typo: Typography = loadTypo();
 
 /** 只有 EPUB 文字书支持标注；PDF/漫画没有文字层 */
 function annHandle(): AnnHandle | null {
   const h = handle as Partial<AnnHandle> | null;
   return h && typeof h.addHighlight === "function" ? (h as AnnHandle) : null;
 }
-/** 封面 objectURL 缓存，避免每次重排都重新读盘 */
+
+/** 封面 objectURL 缓存，避免每次重排都重新读盘；in-flight 去重防并发泄漏 */
 const coverCache = new Map<string, string>();
+const coverPending = new Map<string, Promise<string | undefined>>();
+
+function loadCachedCover(id: string): Promise<string | undefined> {
+  const hit = coverCache.get(id);
+  if (hit) return Promise.resolve(hit);
+  let req = coverPending.get(id);
+  if (!req) {
+    req = getCoverUrl(id).then(
+      (url) => {
+        coverPending.delete(id);
+        if (url) coverCache.set(id, url);
+        return url;
+      },
+      () => {
+        coverPending.delete(id);
+        return undefined;
+      },
+    );
+    coverPending.set(id, req);
+  }
+  return req;
+}
+
+function revokeCover(id: string): void {
+  const old = coverCache.get(id);
+  if (old) {
+    URL.revokeObjectURL(old);
+    coverCache.delete(id);
+  }
+  coverPending.delete(id);
+}
 
 /* ---------------- 书架 ---------------- */
 
@@ -275,9 +258,8 @@ function mountCoverImage(container: HTMLElement, id: string): void {
     apply(cached);
     return;
   }
-  void getCoverUrl(id).then((url) => {
-    if (!url) return;
-    coverCache.set(id, url);
+  void loadCachedCover(id).then((url) => {
+    if (!url || !container.isConnected) return;
     apply(url);
   });
 }
@@ -304,7 +286,7 @@ async function backfillCovers(): Promise<void> {
       const cover = await extractEpubCover(buf);
       if (!cover) continue;
       await putCover(b.id, cover);
-      coverCache.delete(b.id);
+      revokeCover(b.id);
       renderShelf();
     } catch {
       /* 单本失败不影响其他 */
@@ -354,7 +336,6 @@ const filterLabel = $<HTMLElement>("#filterLabel");
 const shelfHead = $<HTMLElement>("#shelfHeading").parentElement as HTMLElement;
 const libActions = $<HTMLElement>("#libActions");
 const homeActions = $<HTMLElement>("#homeActions");
-const libMenu = $<HTMLElement>("#libMenu");
 const libSearchWrap = $<HTMLElement>("#libSearchWrap");
 const libSearchInput = $<HTMLInputElement>("#libSearchInput");
 const multiBar = $<HTMLElement>("#multiBar");
@@ -471,7 +452,7 @@ function buildCard(b: BookMeta): HTMLElement {
     if (prefs.confirmRemove && !window.confirm(`从书架移除《${b.title}》？本机副本会被删除。`)) return;
     if (currentId === b.id) closeReader();
     await removeBook(b.id);
-    coverCache.delete(b.id);
+    revokeCover(b.id);
     selectedIds.delete(b.id);
     renderShelf();
   });
@@ -519,30 +500,47 @@ function buildCard(b: BookMeta): HTMLElement {
 }
 
 /**
- * 首页书架只展示一排：以第一张卡片的 offsetTop 为基准，
- * 把不在同一排的卡片摘掉，并算出被隐藏的数量。
+ * 首页书架按视口高度自适应展示 1～2 排：
+ * 宽屏/全屏时保留 2 排填满首屏空间，矮窗口保留 1 排，并按行尾对齐避免残缺行。
  */
-function trimToFirstRow(): void {
+function trimHomeRows(): void {
   const cards = Array.from(grid.children) as HTMLElement[];
   if (!cards.length) {
     moreBooks.hidden = true;
     return;
   }
-  const top = cards[0].offsetTop;
+  const maxRows = window.innerHeight >= 800 ? 2 : 1;
+  const rowTops: number[] = [];
   let keep = 0;
-  while (keep < cards.length && cards[keep].offsetTop === top) keep++;
+  for (let i = 0; i < cards.length; i++) {
+    const top = cards[i].offsetTop;
+    const prevTop = rowTops[rowTops.length - 1];
+    if (prevTop === undefined || Math.abs(top - prevTop) > 2) {
+      if (rowTops.length >= maxRows) break;
+      rowTops.push(top);
+    }
+    keep++;
+  }
   for (let i = keep; i < cards.length; i++) cards[i].remove();
   const hidden = cards.length - keep;
   moreBooks.hidden = hidden <= 0;
-  moreBooks.textContent = "查看更多 →";
+  moreBooks.textContent = hidden > 0 ? `查看全部 ${cards.length} 本 →` : "查看更多 →";
 }
+
+let homeResizeTimer: number | undefined;
+window.addEventListener("resize", () => {
+  if (libraryView.hidden || shelfView !== "home") return;
+  window.clearTimeout(homeResizeTimer);
+  homeResizeTimer = window.setTimeout(() => {
+    if (!libraryView.hidden && shelfView === "home") renderShelf();
+  }, 150);
+});
 
 function syncMultiBar(): void {
   multiBar.hidden = !multiMode;
   multiCount.textContent = `已选 ${selectedIds.size} 本`;
   $<HTMLElement>("#libMultiBtn").classList.toggle("on", multiMode);
 }
-
 
 /* ---------- 首页：今日阅读 + 每日目标 ---------- */
 
@@ -551,55 +549,107 @@ const goalArc = document.getElementById("goalArc") as unknown as SVGCircleElemen
 const goalValue = $<HTMLElement>("#goalValue");
 const goalUnit = $<HTMLElement>("#goalUnit");
 const goalSub = $<HTMLElement>("#goalSub");
-
+const goalBadge = document.getElementById("goalBadge");
+const goalWeek = document.getElementById("goalWeek");
+const goalMonth = document.getElementById("goalMonth");
 const RING_LEN = 2 * Math.PI * 52; // 与 CSS 里的 dasharray 对应
+const WEEK_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 
 /** 今日 / 本周 / 连续达标都从同一份按日账本算 */
 function renderGoal(): void {
   const log = loadSeconds();
-  const todaySec = log[dayKey()] ?? 0;
-  const todayMin = Math.round(todaySec / 60);
+  const now = new Date();
+  const todayKey = dayKey(now);
+  const todaySec = log[todayKey] ?? 0;
+  const todayMin = Math.floor(todaySec / 60);
+  const subMinute = todaySec > 0 && todaySec < 60;
   const goal = prefs.dailyGoal;
 
   goalCard.classList.toggle("no-goal", goal <= 0);
+  goalCard.classList.toggle("empty", todaySec <= 0);
+  goalArc.style.strokeDasharray = String(RING_LEN);
+  goalCard.title = todaySec > 0
+    ? `今日已读 ${formatReadingDuration(todaySec)} · 点击查看阅读见解`
+    : "今日暂无阅读记录 · 点击查看阅读见解";
+  if (goalBadge) goalBadge.textContent = goal > 0 ? `目标 ${goal} 分钟` : "未设目标";
 
-  // 达标日集合：拿到目标后才有意义
+  // 本月累计时长
+  if (goalMonth) {
+    const monthPrefix = todayKey.slice(0, 7);
+    let monthSec = 0;
+    for (const [k, v] of Object.entries(log)) if (k.startsWith(monthPrefix)) monthSec += v;
+    goalMonth.textContent = monthSec >= 3600
+      ? `本月累计 ${(monthSec / 3600).toFixed(1)} 小时`
+      : monthSec > 0
+        ? `本月累计 ${formatReadingDuration(monthSec)}`
+        : "本月刚开始记录";
+  }
+
   const met = new Set<string>();
   if (goal > 0) {
     for (const [k, v] of Object.entries(log)) if (v >= goal * 60) met.add(k);
   }
 
+  // 本周（周一起算）每日状态与达标天数
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  let weekMet = 0;
+  const weekNodes: HTMLElement[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+    const k = dayKey(d);
+    const sec = log[k] ?? 0;
+    const isToday = k === todayKey;
+    const ok = goal > 0 ? met.has(k) : sec >= 60;
+    if (ok) weekMet++;
+    if (goalWeek) {
+      const cell = document.createElement("div");
+      cell.className = `goal-day${ok ? " ok" : ""}${isToday ? " today" : ""}${!ok && sec > 0 ? " partial" : ""}`;
+      cell.title = `${d.getMonth() + 1}月${d.getDate()}日 · ${sec > 0 ? formatReadingDuration(sec) : "未阅读"}`;
+      const dot = document.createElement("span");
+      dot.className = "goal-day-dot";
+      dot.textContent = ok ? "✓" : WEEK_LABELS[i];
+      const lbl = document.createElement("span");
+      lbl.className = "goal-day-lbl";
+      lbl.textContent = WEEK_LABELS[i];
+      cell.append(dot, lbl);
+      weekNodes.push(cell);
+    }
+  }
+  if (goalWeek) goalWeek.replaceChildren(...weekNodes);
+
   if (goal <= 0) {
-    goalValue.textContent = String(todayMin);
-    goalUnit.textContent = "分钟";
-    goalSub.textContent = todayMin > 0 ? "在设置里设定每日目标" : "今天还没开始读";
+    goalValue.textContent = String(subMinute ? todaySec : todayMin);
+    goalUnit.textContent = subMinute ? "秒" : "分钟";
+    goalSub.textContent = todaySec > 0 ? "在设置里设定每日目标" : "今天还没开始读";
     goalCard.classList.remove("done");
     goalArc.style.strokeDashoffset = String(RING_LEN);
     return;
   }
 
-  const ratio = Math.min(1, todaySec / (goal * 60));
+  const rawRatio = Math.min(1, todaySec / (goal * 60));
+  const visualRatio = todaySec > 0 ? Math.max(rawRatio, 0.02) : 0;
   const done = todaySec >= goal * 60;
-  goalArc.style.strokeDashoffset = String(RING_LEN * (1 - ratio));
-  // 环里放两行：大号分钟数 + 小号「/ 目标 分钟」，避免长文本在 120px 的环里折行
-  goalValue.textContent = String(todayMin);
-  goalUnit.textContent = `/ ${goal} 分钟`;
+  goalArc.style.strokeDashoffset = String(RING_LEN * (1 - visualRatio));
+  // 环里放两行：大号数值 + 小号单位；不足 1 分钟直接显示秒数，避免刚读完仍显示 0
+  goalValue.textContent = String(subMinute ? todaySec : todayMin);
+  goalUnit.textContent = subMinute ? `秒 / ${goal} 分钟` : `/ ${goal} 分钟`;
   goalCard.classList.toggle("done", done);
 
   const streak = streakDays(met);
-  // 本周（周一起算）达标天数
-  const now = new Date();
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
-  let weekMet = 0;
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    if (met.has(dayKey(d))) weekMet++;
-  }
 
   const bits: string[] = [];
-  if (done) bits.push("今日已达标");
-  bits.push(streak > 0 ? `连续达标 ${streak} 天` : "还没有达标记录");
-  bits.push(`本周 ${weekMet}/7`);
+  if (done) {
+    bits.push("今日已达标");
+    if (streak > 0) bits.push(`连续 ${streak} 天`);
+    bits.push(`本周 ${weekMet}/7`);
+  } else if (todaySec > 0) {
+    const remainMin = Math.max(1, Math.ceil((goal * 60 - todaySec) / 60));
+    bits.push(`还差 ${remainMin} 分钟`);
+    bits.push(streak > 0 ? `连续 ${streak} 天` : `本周 ${weekMet}/7`);
+  } else {
+    bits.push(streak > 0 ? `连续达标 ${streak} 天` : "还没有达标记录");
+    bits.push(`本周 ${weekMet}/7`);
+  }
   goalSub.textContent = bits.join(" · ");
 }
 
@@ -614,11 +664,9 @@ function renderShelf(): void {
   else renderGoal();
 
   viewTitle.textContent = inBooks ? "全部图书" : "最近阅读";
-  // 首页不再显示页面标题：「继续阅读」本身就是页面级标题
   viewTitle.hidden = !inBooks;
   shelfHeading.textContent = inBooks ? FILTER_LABEL[shelfFilter] : "我的书架";
   bookCount.textContent = `${books.length} 本`;
-  // 全部图书视图里分类名由下拉承担，标题行只留数量会重复，直接收起
   shelfHead.hidden = inBooks && !libQuery.trim();
 
   grid.innerHTML = "";
@@ -640,8 +688,7 @@ function renderShelf(): void {
 
   if (groupMode === "none") {
     for (const b of books) grid.appendChild(buildCard(b));
-    // 首页书架只留第一排，其余交给「查看更多」跳全部图书
-    if (!inBooks) trimToFirstRow();
+    if (!inBooks) trimHomeRows();
   } else {
     const groups = new Map<string, BookMeta[]>();
     for (const b of books) {
@@ -663,7 +710,6 @@ function renderShelf(): void {
 
   syncMultiBar();
 }
-
 
 /* ---------------- 批注视图（仿 Aquile 的批注列表） ---------------- */
 
@@ -725,23 +771,24 @@ interface AnnGroup {
 }
 
 async function collectAnnGroups(): Promise<AnnGroup[]> {
-  const out: AnnGroup[] = [];
-  for (const b of listBooks()) {
-    if (annFilterBook && b.id !== annFilterBook) continue;
-    let items = await loadAnnotations(b.id);
-    // 「只显示收藏夹」筛的是这条批注本身，不是书
-    if (annOnlyFav) items = items.filter((a) => a.fav);
-    if (annFilterKind === "note") items = items.filter((a) => !!a.note?.trim());
-    if (annFilterKind === "hl") items = items.filter((a) => !a.note?.trim());
-    if (!items.length) continue;
-    items.sort((x, y) => y.createdAt - x.createdAt);
-    out.push({ book: b, items });
-  }
+  const candidates = listBooks().filter((b) => !annFilterBook || b.id === annFilterBook);
+  const loaded = await Promise.all(
+    candidates.map(async (b) => {
+      let items = await loadAnnotations(b.id);
+      // 「只显示收藏夹」筛的是这条批注本身，不是书
+      if (annOnlyFav) items = items.filter((a) => a.fav);
+      if (annFilterKind === "note") items = items.filter((a) => !!a.note?.trim());
+      if (annFilterKind === "hl") items = items.filter((a) => !a.note?.trim());
+      if (!items.length) return null;
+      items.sort((x, y) => y.createdAt - x.createdAt);
+      return { book: b, items } as AnnGroup;
+    }),
+  );
+  const out = loaded.filter((g): g is AnnGroup => g !== null);
   out.sort((a, b) => (b.items[0]?.createdAt ?? 0) - (a.items[0]?.createdAt ?? 0));
   return out;
 }
 
-/** 图书筛选下拉的数据源（自绘菜单，见 syncAnnBookMenu） */
 let annBookChoices: Array<{ id: string; title: string }> = [];
 
 function syncAnnBookSelect(groups: AnnGroup[]): void {
@@ -778,7 +825,6 @@ async function toggleAnnFav(book: BookMeta, ann: Highlight): Promise<void> {
   const hit = list.find((a) => a.id === ann.id);
   if (!hit) return;
   hit.fav = !hit.fav;
-  hit.updatedAt = hit.updatedAt;
   await saveAnnotations(book.id, list);
   void renderAnnView();
 }
@@ -839,8 +885,8 @@ async function renderAnnView(): Promise<void> {
     const cover = document.createElement("div");
     cover.className = "ab-cover";
     cover.textContent = book.title.slice(0, 12);
-    void getCoverUrl(book.id).then((url) => {
-      if (!url) return;
+    void loadCachedCover(book.id).then((url) => {
+      if (!url || !cover.isConnected) return;
       cover.textContent = "";
       const img = document.createElement("img");
       img.alt = "";
@@ -909,9 +955,6 @@ async function renderAnnView(): Promise<void> {
         note.className = "ann-note";
         const label = document.createElement("b");
         label.textContent = "Note：";
-        // 注意：这里不能用 content 命名——外层 .ann-content 也叫 content，
-        // 内层同名变量会遮蔽它，content.appendChild(note) 就变成把 note 塞进自己的子孙节点，
-        // 直接抛 HierarchyRequestError，整页批注渲染中断。
         const md = document.createElement("div");
         renderNoteMarkdown(md, a.note.trim());
         note.append(label, md);
@@ -961,8 +1004,7 @@ async function renderAnnView(): Promise<void> {
 function showAnnView(): void {
   topline.hidden = false;
   shelfView = "home";
-  $<HTMLElement>("#railHome").classList.remove("active");
-  $<HTMLElement>("#railBooks").classList.remove("active");
+  for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
   $<HTMLElement>("#railNotes").classList.add("active");
   libraryView.hidden = true;
   settingsView.hidden = true;
@@ -1021,7 +1063,6 @@ function showShelfView(view: ShelfView): void {
   insightView.hidden = true;
   libraryView.hidden = false;
   for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
-  $<HTMLElement>("#railNotes").classList.remove("active");
   $<HTMLElement>("#railHome").classList.toggle("active", view === "home");
   $<HTMLElement>("#railBooks").classList.toggle("active", view === "books");
   libActions.hidden = view !== "books";
@@ -1043,58 +1084,6 @@ function setFilter(f: ShelfFilter): void {
   renderShelf();
 }
 
-/* ---------------- 小菜单（分组 / 分类 共用） ---------------- */
-
-let menuAnchor: HTMLElement | null = null;
-
-function closeLibMenu(): void {
-  menuAnchor?.setAttribute("aria-expanded", "false");
-  menuAnchor = null;
-  libMenu.hidden = true;
-}
-
-function openLibMenu(
-  anchor: HTMLElement,
-  entries: Array<{ label: string; on: boolean; run: () => void }>,
-  opts: { wide?: boolean } = {},
-): void {
-  // 再点同一个按钮就收起
-  if (menuAnchor === anchor && !libMenu.hidden) {
-    closeLibMenu();
-    return;
-  }
-  closeLibMenu();
-  libMenu.innerHTML = "";
-  for (const entry of entries) {
-    const item = document.createElement("button");
-    item.className = `lib-menu-item${entry.on ? " on" : ""}`;
-    item.type = "button";
-    const label = document.createElement("span");
-    label.textContent = entry.label;
-    item.appendChild(label);
-    if (entry.on) {
-      const tick = document.createElement("span");
-      tick.className = "tick";
-      tick.textContent = "✓";
-      item.appendChild(tick);
-    }
-    item.addEventListener("click", () => {
-      closeLibMenu();
-      entry.run();
-    });
-    libMenu.appendChild(item);
-  }
-  const r = anchor.getBoundingClientRect();
-  libMenu.classList.toggle("wide", !!opts.wide);
-  libMenu.style.minWidth = opts.wide ? "300px" : `${Math.max(172, Math.round(r.width))}px`;
-  libMenu.hidden = false;
-  menuAnchor = anchor;
-  anchor.setAttribute("aria-expanded", "true");
-  const w = libMenu.offsetWidth;
-  libMenu.style.top = `${Math.round(r.bottom + 6)}px`;
-  libMenu.style.left = `${Math.round(Math.min(r.left, window.innerWidth - w - 10))}px`;
-}
-
 /* ---------------- 视图切换 ---------------- */
 
 function showLibrary(): void {
@@ -1103,11 +1092,12 @@ function showLibrary(): void {
   handle?.destroy();
   handle = null;
   viewer.replaceChildren();
-  tocCache = [];
+  refreshTocCache();
   currentId = null;
   annClear();
   tocPanel.hidden = true;
   settingsPop.hidden = true;
+  $<HTMLElement>("#searchPanel").hidden = true;
   readerView.hidden = true;
   libraryView.hidden = false;
   topline.hidden = false;
@@ -1124,12 +1114,13 @@ function closeReader(): void {
   handle?.destroy();
   handle = null;
   viewer.replaceChildren();
-  tocCache = [];
+  refreshTocCache();
   currentId = null;
   annClear();
   tocPanel.hidden = true;
   settingsPop.hidden = true;
   moreMenu.hidden = true;
+  $<HTMLElement>("#searchPanel").hidden = true;
   backToText.hidden = true;
   footnotePop.hidden = true;
   readerView.hidden = true;
@@ -1154,7 +1145,7 @@ function closeReader(): void {
 let lastOpenAt = 0;
 let lastOpenId = "";
 
-async function openBook(id: string, startCfi?: string): Promise<void> {
+async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBuffer): Promise<void> {
   const now = Date.now();
   if (id === lastOpenId && now - lastOpenAt < 500) return;
   lastOpenAt = now;
@@ -1168,7 +1159,7 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
   handle?.destroy();
   handle = null;
   annClear();
-  tocCache = [];
+  refreshTocCache();
   currentId = id;
   beginSession();
 
@@ -1178,10 +1169,8 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
   insightView.hidden = true;
   topline.hidden = true;
   readerView.hidden = false;
-  // 打开阶段提示：大文件读字节/解析要好一会儿，先把占位显示出来
   readerLoading.hidden = false;
   readerLoadingText.textContent = `正在打开《${meta.title}》…`;
-  // 阅读态：侧栏收起，整窗给页面（Aquile 的做法）
   document.body.classList.add("reading");
   void setWindowTitle(meta.title);
   docTitle.textContent = meta.title;
@@ -1200,7 +1189,7 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
   const from = startCfi ?? prog.loc;
 
   try {
-    const bytes = await getBytes(meta);
+    const bytes = prefetchedBytes ?? (await getBytes(meta));
     if (!active()) return;
     if (!bytes) throw new Error("读不到文件；如果它被移动或删除，请重新导入。");
     let opened: EpubHandle | PdfHandle;
@@ -1215,26 +1204,28 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
         startCfi: from,
         readingIndex: { bookId: id, signature: pageMapSig },
         highlights: saved,
-        onSelect: (selection) => { if (active()) annOnSelect(selection); },
-        onHighlightClick: (highlightId) => { if (active()) annOnClick(highlightId); },
+        onSelect: (selection) => { if (active()) { noteReadingActivity(); annOnSelect(selection); } },
+        onHighlightClick: (highlightId) => { if (active()) { noteReadingActivity(); annOnClick(highlightId); } },
         onHighlightHover: (hit) => { if (active()) annOnHover(hit); },
         onDeselect: () => { if (active()) annHideBar(); },
+        onSurfaceClick: () => { if (active()) { noteReadingActivity(); closeReaderPopups(); } },
+        onActivity: () => { if (active()) noteReadingActivity(); },
         cachedPagination: meta.pagination,
         cachedPageMap: meta.pageMap,
         pageMapSig,
         typography: typo,
-      transition: prefs.transition,
-      singleColumn: prefs.spread === "single",
-      onNavBack: (canBack: boolean) => {
-        if (!active()) return;
-        backToText.hidden = !canBack;
-      },
-      onFootnote: ({ text }: { text: string; href: string }) => {
-        if (!active()) return;
-        footnoteText.textContent = text.length > 800 ? `${text.slice(0, 800)}…` : text;
-        footnoteText.scrollTop = 0;
-        footnotePop.hidden = false;
-      },
+        transition: prefs.transition,
+        singleColumn: prefs.spread === "single",
+        onNavBack: (canBack: boolean) => {
+          if (!active()) return;
+          backToText.hidden = !canBack;
+        },
+        onFootnote: ({ text }: { text: string; href: string }) => {
+          if (!active()) return;
+          footnoteText.textContent = text.length > 800 ? `${text.slice(0, 800)}…` : text;
+          footnoteText.scrollTop = 0;
+          footnotePop.hidden = false;
+        },
         onFirstPaint: () => {
           if (!active()) return;
           readerLoading.hidden = true;
@@ -1244,7 +1235,6 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
           if (!active()) return;
           const latest = listBooks().find((b) => b.id === id);
           if (!latest) return;
-          // 用户手动改过书名就保留，别被 EPUB 元数据盖回去
           const nextTitle = latest.titleEdited ? latest.title : title || meta.title;
           await upsertBook({ ...latest, title: nextTitle, author: author || meta.author });
           if (!active()) return;
@@ -1259,19 +1249,23 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
         },
         onRelocated: ({ cfi, percent, label, globalPage, totalPages }) => {
           if (!active()) return;
+          noteReadingActivity();
           footLeft.textContent = totalPages > 0 ? `${globalPage}/${totalPages}` : "—";
-          footCenter.textContent = chapterPath(label);
+          const ch = chapterPath(label);
+          const bookTitle = (docTitle.textContent || meta.title || "").trim();
+          const shortTitle = bookTitle.replace(/[（(][^（()）]{4,}[）)]$/, "").trim() || bookTitle;
+          footCenter.textContent = ch && shortTitle && !ch.includes(shortTitle) ? `${shortTitle} · ${ch}` : (ch || shortTitle);
           footCenter.title = footCenter.textContent;
           footRight.textContent = `${(percent * 100).toFixed(2)}%`;
           setProgressBar(percent);
           lastPercent = percent;
+          footnotePop.hidden = true;
           annHideBar();
           void setProgress(id, cfi, percent);
         },
         onPagination: (p) => {
           if (!active()) return;
           refreshTocCache();
-          // 分页结果合并进书库元数据（library.json / localStorage 一起落盘）
           window.clearTimeout(persistTimer);
           persistTimer = window.setTimeout(() => {
             if (!active()) return;
@@ -1287,6 +1281,8 @@ async function openBook(id: string, startCfi?: string): Promise<void> {
         startPage: Number.isFinite(parsed) ? parsed : 1,
         onRendered: ({ page, pageCount, percent }) => {
           if (!active()) return;
+          noteReadingActivity();
+          readerLoading.hidden = true;
           footLeft.textContent = `${page}/${pageCount}`;
           footCenter.textContent = meta.title;
           footRight.textContent = `${(percent * 100).toFixed(2)}%`;
@@ -1345,7 +1341,6 @@ async function importBytes(name: string, bytes: ArrayBuffer, originalPath?: stri
   showToast(`正在导入《${name.replace(/\.(epub|pdf)$/i, "")}》…`);
   const filePath = await putBytes(id, bytes, kind);
 
-  // 封面：EPUB 取内嵌封面，PDF 渲染第一页
   try {
     const cover = kind === "epub" ? await extractEpubCover(bytes) : await extractPdfCover(bytes);
     if (cover) await putCover(id, cover);
@@ -1364,7 +1359,7 @@ async function importBytes(name: string, bytes: ArrayBuffer, originalPath?: stri
   });
   renderShelf();
   hideToast();
-  await openBook(id);
+  await openBook(id, undefined, bytes);
 }
 
 async function pickNative(): Promise<void> {
@@ -1413,7 +1408,6 @@ function enqueueImport(src: string): Promise<void> {
  * 前端只读复制后的副本 —— 所以 fs scope 不需要放开任意路径。
  */
 async function importNativePath(src: string): Promise<void> {
-  // 同一本书再次双击：不再复制一份，直接打开书库里已有的那本
   const known = findBySource(src);
   if (known) {
     hideToast();
@@ -1441,8 +1435,6 @@ async function importNativePath(src: string): Promise<void> {
     return;
   }
 
-  // 老版本导入的书没有 sourcePath，靠 Rust 按文件内容认出它：
-  // 认领这条记录并补上来源路径，不要再生成第二本。
   const duplicate = info.duplicateId ? listBooks().find((b) => b.id === info.duplicateId) : undefined;
   if (duplicate) {
     await upsertBook({ ...duplicate, sourcePath: src });
@@ -1452,14 +1444,15 @@ async function importNativePath(src: string): Promise<void> {
     return;
   }
 
-  // Rust 可能在书库里复用了已有文件；此时元数据也要用那个 id
   const bookId = info.duplicateId ?? id;
 
-  // 抽封面：读复制后的文件（scope 允许）
+  // 抽封面：读复制后的文件（scope 允许），并复用字节交给 openBook，避免二次读盘
+  let prefetchedBytes: ArrayBuffer | undefined;
   try {
     const fs: any = await import("@tauri-apps/plugin-fs");
     const bytes: Uint8Array = await fs.readFile(info.path);
     const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    prefetchedBytes = buf;
     const cover = kind === "epub" ? await extractEpubCover(buf) : await extractPdfCover(buf);
     if (cover) await putCover(bookId, cover);
   } catch {
@@ -1479,7 +1472,7 @@ async function importNativePath(src: string): Promise<void> {
   });
   renderShelf();
   hideToast();
-  await openBook(bookId);
+  await openBook(bookId, undefined, prefetchedBytes);
 }
 
 filePicker.addEventListener("change", async () => {
@@ -1500,6 +1493,7 @@ moreBooks.addEventListener("click", () => showShelfView("books"));
 
 $<HTMLElement>("#railHome").addEventListener("click", () => showShelfView("home"));
 $<HTMLElement>("#railBooks").addEventListener("click", () => showShelfView("books"));
+$<HTMLElement>("#railAbout").addEventListener("click", () => showSettings("about"));
 
 filterBtn.addEventListener("click", () => {
   openLibMenu(
@@ -1616,24 +1610,15 @@ async function batchRemove(): Promise<void> {
   if (!window.confirm(`从书架移除选中的 ${selectedIds.size} 本？只删本机副本，原文件不动。`)) return;
   for (const id of [...selectedIds]) {
     await removeBook(id);
-    coverCache.delete(id);
+    revokeCover(id);
   }
   selectedIds.clear();
   renderShelf();
 }
 
-// 点空白处 / Esc 收起菜单与筛选面板
-document.addEventListener("mousedown", (e) => {
-  const t = e.target as Element | null;
-  if (!libMenu.hidden) {
-    const inside = !!t?.closest("#libMenu, #libGroupBtn, #libSortBtn");
-    if (!inside) closeLibMenu();
-  }
-});
-
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!libMenu.hidden) {
+  if (isLibMenuOpen()) {
     closeLibMenu();
     return;
   }
@@ -1661,7 +1646,6 @@ $<HTMLElement>("#footnoteClose").addEventListener("click", (e) => {
   e.stopPropagation();
   footnotePop.hidden = true;
 });
-// 翻页 / 继续阅读时收起脚注浮层
 for (const btn of [nextBtn, prevBtn]) {
   btn.addEventListener("click", () => { footnotePop.hidden = true; });
 }
@@ -1688,481 +1672,82 @@ function annPanelVisible(): boolean {
   return !$<HTMLElement>("#annPanel").hidden;
 }
 
-/* ---------------- 页脚：章节路径 / 外壳配色 ---------------- */
-
-type TocCrumb = { href: string; label: string; crumbs: string[] };
-let tocCache: TocCrumb[] = [];
-
-/** 目录是树，把每条拍平成「父 › 子」的路径，给页脚中栏用 */
-function refreshTocCache(): void {
-  const h = handle as Partial<EpubHandle> | null;
-  const entries: TocEntry[] = h && typeof h.toc === "function" ? h.toc() : [];
-  const stack: string[] = [];
-  tocCache = entries.map((e) => {
-    stack.length = e.level;
-    stack[e.level] = e.label || "";
-    return { href: e.href, label: e.label ?? "", crumbs: stack.slice(0, e.level + 1).filter(Boolean) };
-  });
+/** 互斥收起阅读页其他侧卡 / 菜单，避免多个浮层叠在一起 */
+function closeReaderSheets(except?: HTMLElement): void {
+  if (except !== tocPanel) tocPanel.hidden = true;
+  if (except !== settingsPop) settingsPop.hidden = true;
+  if (except !== moreMenu) moreMenu.hidden = true;
+  if (except !== searchPanel) searchPanel.hidden = true;
+  if (except !== $<HTMLElement>("#annPanel")) annClosePanel();
 }
 
-/** 把当前书的目录映射写回元数据，批注列表里才能显示章节路径 */
-async function persistTocMap(): Promise<void> {
-  if (!currentId || !tocCache.length) return;
-  const meta = listBooks().find((b) => b.id === currentId);
-  if (!meta) return;
-  const map: Record<string, string> = {};
-  for (const t of tocCache) {
-    const file = (t.href || "").split("#")[0];
-    if (!file) continue;
-    let key = file;
-    try {
-      key = decodeURIComponent(file);
-    } catch {
-      /* 保留原样 */
-    }
-    map[key] = t.crumbs.length ? t.crumbs.join(" › ") : t.label;
-  }
-  const prev = meta.tocMap ?? {};
-  const keys = Object.keys(map);
-  if (keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === map[k])) return;
-  await upsertBook({ ...meta, tocMap: map });
-}
-
-function chapterPath(label?: string): string {
-  if (!label) return "";
-  if (!tocCache.length) refreshTocCache();
-  let clean = label;
-  try {
-    clean = decodeURIComponent(label);
-  } catch {
-    /* 保留原样 */
-  }
-  const file = clean.split("#")[0].split("/").pop() ?? clean;
-  const hit = tocCache.find((t) => {
-    let href = t.href;
-    try {
-      href = decodeURIComponent(t.href);
-    } catch {
-      /* 保留原样 */
-    }
-    return href.split("#")[0].endsWith(file);
-  });
-  if (hit && hit.crumbs.length) return hit.crumbs.join(" › ");
-  return file.replace(/\.x?html?$/i, "");
-}
-
-/** 页脚、翻页按钮、目录卡、标注卡都跟随纸色主题 */
-function applyChrome(): void {
-  const th = READER_THEMES[typo.theme];
-  const dark = typo.theme === "dark";
-  readerView.style.setProperty("--foot-fg", th.fg);
-  readerView.style.setProperty("--page-btn-fg", th.fg);
-  readerView.style.setProperty("--page-btn-bg", dark ? "rgba(255, 255, 255, .10)" : "rgba(0, 0, 0, .10)");
-  readerView.style.setProperty("--page-btn-border", dark ? "rgba(255, 255, 255, .10)" : "rgba(0, 0, 0, .10)");
-
-  // 浮层跟随阅读纸色：暖白、护眼米色、深灰。
-  const root = document.documentElement.style;
-  const sheet = dark
-    ? { bg: "#23262c", fg: "#e7eaf0", sub: "#9aa4b4", time: "#7f8899", line: "rgba(255,255,255,.08)", hover: "rgba(255,255,255,.07)", danger: "#ffaaa4", shadow: "0 12px 32px rgba(0,0,0,.38)" }
-    : typo.theme === "sepia"
-      ? { bg: "#f7efdf", fg: "#493e2e", sub: "#74654e", time: "#8b7a62", line: "rgba(94,72,40,.14)", hover: "rgba(98,75,43,.07)", danger: "#9c392b", shadow: "0 12px 32px rgba(74,55,28,.18)" }
-      : { bg: "#faf8f3", fg: "#14161a", sub: "#6b6b6b", time: "#8d8d8d", line: "rgba(0,0,0,.06)", hover: "rgba(0,0,0,.05)", danger: "#b42318", shadow: "0 12px 32px rgba(39,32,20,.16)" };
-  root.setProperty("--sheet-bg", sheet.bg);
-  root.setProperty("--sheet-fg", sheet.fg);
-  root.setProperty("--sheet-sub", sheet.sub);
-  root.setProperty("--sheet-time", sheet.time);
-  root.setProperty("--sheet-line", sheet.line);
-  root.setProperty("--sheet-hover", sheet.hover);
-  root.setProperty("--sheet-danger", sheet.danger);
-  root.setProperty("--sheet-shadow", sheet.shadow);
-  root.setProperty("--sheet-scheme", dark ? "dark" : "light");
-}
-
-/* ---------------- 全文搜索 ---------------- */
-
-const searchPanel = $<HTMLElement>("#searchPanel");
-const searchInput = $<HTMLInputElement>("#searchInput");
-const searchList = $<HTMLElement>("#searchList");
-const searchStatus = $<HTMLElement>("#searchStatus");
-const caseToggle = $<HTMLButtonElement>("#caseToggle");
-const wordToggle = $<HTMLButtonElement>("#wordToggle");
-const searchScope = $<HTMLSelectElement>("#searchScope");
-
-let searchCase = false;
-let searchWord = false;
-let searchHits: SearchHit[] = [];
-let searchQuery = "";
-let searchCursor = -1;
-let searchTimer: number | undefined;
-let searching = false;
-
-function sectionIndexNow(): number | undefined {
-  const cfi = (handle as Partial<EpubHandle> | null)?.cfi?.() ?? "";
-  const m = /^epubcfi\(\/(\d+)\/(\d+)/.exec(cfi);
-  return m ? Math.max(0, parseInt(m[2], 10) / 2 - 1) : undefined;
-}
-
-function renderSearchResults(): void {
-  searchList.innerHTML = "";
-  if (!searchQuery) return;
-  if (!searchHits.length) {
-    const li = document.createElement("li");
-    li.className = "sp-empty";
-    li.textContent = "没有找到匹配的内容";
-    searchList.appendChild(li);
-    return;
-  }
-  searchHits.forEach((hit, i) => {
-    const li = document.createElement("li");
-    // 片段里的【命中】段落成 <mark>
-    const parts = hit.snippet.split(/【|】/);
-    parts.forEach((seg, idx) => {
-      if (idx % 2 === 1) {
-        const mark = document.createElement("mark");
-        mark.textContent = seg;
-        li.appendChild(mark);
-      } else if (seg) {
-        li.appendChild(document.createTextNode(seg));
-      }
-    });
-    const where = document.createElement("span");
-    where.className = "sp-where";
-    where.textContent = hit.label || `第 ${hit.sectionIndex + 1} 节`;
-    li.appendChild(where);
-    li.addEventListener("click", () => {
-      searchCursor = i;
-      void (handle as Partial<EpubHandle> | null)?.revealHit?.(hit, searchQuery);
-    });
-    searchList.appendChild(li);
-  });
-}
-
-async function runSearch(): Promise<void> {
-  const q = searchInput.value.trim();
-  searchQuery = q;
-  searchHits = [];
-  searchCursor = -1;
-  searchList.innerHTML = "";
-  if (!q) {
-    searchStatus.textContent = "";
-    return;
-  }
-  const h = handle as Partial<EpubHandle> | null;
-  if (!h || typeof h.search !== "function") {
-    searchStatus.textContent = "先打开一本书";
-    return;
-  }
-  if (searching) return;
-  searching = true;
-  searchStatus.textContent = "搜索中…";
-  try {
-    const hits = await h.search(q, (done, total) => {
-      searchStatus.textContent = `建索引 ${done}/${total}`;
-    }, {
-      caseSensitive: searchCase,
-      wholeWord: searchWord,
-      scopeIndex: searchScope.value === "chapter" ? sectionIndexNow() : undefined,
-    });
-    searchHits = hits;
-    searchStatus.textContent = hits.length ? `${hits.length} 处` : "没有结果";
-    renderSearchResults();
-    if (hits.length) {
-      searchCursor = 0;
-      void h.revealHit?.(hits[0], q);
-    }
-  } catch {
-    searchStatus.textContent = "搜索失败";
-  } finally {
-    searching = false;
-  }
-}
-
-function gotoNextHit(): void {
-  if (!searchHits.length) return;
-  searchCursor = (searchCursor + 1) % searchHits.length;
-  const hit = searchHits[searchCursor];
-  void (handle as Partial<EpubHandle> | null)?.revealHit?.(hit, searchQuery);
-  const li = searchList.children[searchCursor] as HTMLElement | undefined;
-  li?.scrollIntoView({ block: "nearest" });
-}
-
-/**
- * 浮层贴到触发按钮下方：右边对齐按钮右缘，顶部对齐工具栏底边 + 间距。
- * 用工具栏底边而不是按钮底边，免得按钮在栏内垂直居中时浮层压到栏上。
- */
-function placeUnder(panel: HTMLElement, btn: HTMLElement, gap = 8): void {
-  const bar = (btn.closest("#readerBar") ?? btn).getBoundingClientRect();
-  // 右边对齐「整组图标」的右缘，而不是单个按钮：
-  // 搜索键是右组第一个，若按它对齐，浮层右边缘会离窗口边 140px 左右，看着很空
-  const anchor = (btn.closest(".rb-group") as HTMLElement | null) ?? btn;
-  const r = anchor.getBoundingClientRect();
-  panel.style.top = `${Math.round(bar.bottom + gap)}px`;
-  panel.style.bottom = "auto";
-  if (panel.classList.contains("side-left")) {
-    panel.style.left = "12px";
-    panel.style.right = "auto";
-  } else {
-    panel.style.left = "auto";
-    panel.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
-  }
-}
-
-function toggleSearch(): void {
-  if (!searchPanel.hidden) {
-    searchPanel.hidden = true;
-    return;
-  }
-  searchPanel.hidden = false;
-  placeUnder(searchPanel, $<HTMLElement>("#searchBtn"));
-  searchInput.focus();
-  searchInput.select();
-}
-
-$<HTMLElement>("#searchBtn").addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleSearch();
-});
-
-$<HTMLElement>("#searchClose").addEventListener("click", () => {
-  searchPanel.hidden = true;
-});
-
-const SEARCH_SIDE_KEY = "tauriview.searchSide";
-if (localStorage.getItem(SEARCH_SIDE_KEY) === "left") searchPanel.classList.add("side-left");
-
-$<HTMLElement>("#searchSide").addEventListener("click", (e) => {
-  e.stopPropagation();
-  const toLeft = !searchPanel.classList.contains("side-left");
-  searchPanel.classList.toggle("side-left", toLeft);
-  try {
-    localStorage.setItem(SEARCH_SIDE_KEY, toLeft ? "left" : "right");
-  } catch {
-    /* 存不下就只在本次生效 */
-  }
-  placeUnder(searchPanel, $<HTMLElement>("#searchBtn"));
-});
-
-searchInput.addEventListener("input", () => {
-  window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => void runSearch(), 280);
-});
-
-searchInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    if (searchHits.length) gotoNextHit();
-    else void runSearch();
-  } else if (e.key === "Escape") {
-    searchPanel.hidden = true;
-  }
-});
-
-$<HTMLElement>("#searchNext").addEventListener("click", () => {
-  if (searchHits.length) gotoNextHit();
-  else void runSearch();
-});
-
-caseToggle.addEventListener("click", () => {
-  searchCase = !searchCase;
-  caseToggle.classList.toggle("on", searchCase);
-  void runSearch();
-});
-
-wordToggle.addEventListener("click", () => {
-  searchWord = !searchWord;
-  wordToggle.classList.toggle("on", searchWord);
-  void runSearch();
-});
-
-searchScope.addEventListener("change", () => void runSearch());
-
-/* ---------------- 目录 ---------------- */
-
-const tocPanel = $<HTMLElement>("#tocPanel");
-const tocList = $<HTMLElement>("#tocList");
-const tocBtn = $<HTMLButtonElement>("#tocBtn");
-const settingsPop = $<HTMLElement>("#settingsPop");
-const fontSelect = $<HTMLSelectElement>("#fontSelect");
-const fsVal = $<HTMLElement>("#fsVal");
-const railSettings = $<HTMLButtonElement>("#railSettings");
-
-interface TocNode {
-  label: string;
-  href: string;
-  level: number;
-  children: TocNode[];
-}
-
-/** 把 level 拍平的目录还原成树，章节可以就地展开 */
-function buildTocTree(entries: TocEntry[]): TocNode[] {
-  const roots: TocNode[] = [];
-  const stack: TocNode[] = [];
-  for (const e of entries) {
-    const node: TocNode = { label: e.label || e.href, href: e.href, level: e.level, children: [] };
-    while (stack.length && stack[stack.length - 1].level >= e.level) stack.pop();
-    if (stack.length) stack[stack.length - 1].children.push(node);
-    else roots.push(node);
-    stack.push(node);
-  }
-  return roots;
-}
-
-const CARET_SVG = '<svg viewBox="0 0 24 24"><path d="M9 4.5 16.5 12 9 19.5l-1.4-1.4L13.7 12 7.6 5.9z"/></svg>';
-/** 当前所在章节（取自页脚中栏的章节名），用于高亮 */
-let currentChapter = "";
-const openNodes = new Set<string>();
-
-function renderTocNode(node: TocNode, ul: HTMLElement): void {
-  const li = document.createElement("li");
-
-  const row = document.createElement("div");
-  row.className = "toc-row";
-  const isCurrent = !!currentChapter && node.label && currentChapter.includes(node.label);
-  if (isCurrent) row.classList.add("current");
-
-  const caret = document.createElement("span");
-  caret.className = "toc-caret" + (node.children.length ? "" : " empty");
-  if (node.children.length) {
-    caret.innerHTML = CARET_SVG;
-    if (openNodes.has(node.href)) caret.classList.add("open");
-    caret.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const open = openNodes.has(node.href);
-      if (open) openNodes.delete(node.href);
-      else openNodes.add(node.href);
-      caret.classList.toggle("open", !open);
-      childBox.hidden = open;
-    });
-  }
-  row.appendChild(caret);
-
-  const label = document.createElement("span");
-  label.className = "toc-label";
-  label.textContent = node.label || node.href;
-  row.appendChild(label);
-
-  row.addEventListener("click", () => {
-    (handle as Partial<EpubHandle> | null)?.display?.(node.href);
-    tocPanel.hidden = true;
-  });
-
-  li.appendChild(row);
-
-  const childBox = document.createElement("ul");
-  childBox.hidden = node.children.length > 0 && !openNodes.has(node.href);
-  if (!node.children.length) childBox.hidden = true;
-  for (const child of node.children) renderTocNode(child, childBox);
-  li.appendChild(childBox);
-
-  ul.appendChild(li);
-}
-
-function renderToc(): void {
-  const h = handle as Partial<EpubHandle> | null;
-  const entries: TocEntry[] = h && typeof h.toc === "function" ? h.toc() : [];
-  tocCache = [];
-  tocList.innerHTML = "";
-  currentChapter = footCenter.textContent ?? "";
-
-  if (!entries.length) {
-    const li = document.createElement("li");
-    li.className = "toc-row";
-    li.textContent = handle ? "这本书没有目录" : "先打开一本书";
-    tocList.appendChild(li);
-    return;
-  }
-
-  // 展开当前章的祖先，其余保持折叠（和 Aquile 一样只给箭头）
-  const tree = buildTocTree(entries);
-  const walk = (nodes: TocNode[], trail: TocNode[]): boolean => {
-    for (const n of nodes) {
-      const next = [...trail, n];
-      if (currentChapter && n.label && currentChapter === n.label) {
-        for (const p of trail) openNodes.add(p.href);
-        return true;
-      }
-      if (walk(n.children, next)) return true;
-    }
-    return false;
-  };
-  walk(tree, []);
-
-  for (const node of tree) renderTocNode(node, tocList);
-
-  // 打开时把当前章滚到中间，别让人自己找
-  const cur = tocList.querySelector<HTMLElement>(".toc-row.current");
-  const box = tocPanel.querySelector<HTMLElement>(".toc-scroll");
-  if (cur && box) {
-    const b = box.getBoundingClientRect();
-    const r = cur.getBoundingClientRect();
-    box.scrollTop += r.top - b.top - (box.clientHeight - r.height) / 2;
-  }
-}
-
-tocBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  tocPanel.hidden = !tocPanel.hidden;
-  if (!tocPanel.hidden) renderToc();
-});
-
-$<HTMLElement>("#tocClose").addEventListener("click", () => {
+/** 点击正文空白处（包括 EPUB iframe 内）或按 Esc 时自动收起所有阅读浮层 */
+function closeReaderPopups(): void {
   tocPanel.hidden = true;
-});
+  settingsPop.hidden = true;
+  moreMenu.hidden = true;
+  searchPanel.hidden = true;
+  footnotePop.hidden = true;
+  closeListeningMenu();
+  annDismissPopups();
+}
 
-// 点目录外面关闭（Aquile 没有关闭按钮，靠这个）
 document.addEventListener("mousedown", (e) => {
   const t = e.target as Node | null;
-  if (tocPanel.hidden || !t) return;
-  if (tocPanel.contains(t)) return;
-  if (t instanceof Element && t.closest("#tocBtn, #moreMenu")) return;
-  tocPanel.hidden = true;
+  if (!t) return;
+  if (!searchPanel.hidden && !searchPanel.contains(t) && !(t instanceof Element && t.closest("#searchBtn"))) {
+    searchPanel.hidden = true;
+  }
+  if (!footnotePop.hidden && !footnotePop.contains(t)) {
+    footnotePop.hidden = true;
+  }
+  if (!moreMenu.hidden && !moreMenu.contains(t) && !(t instanceof Element && t.closest("#moreBtn"))) {
+    moreMenu.hidden = true;
+  }
 });
 
-/* ---------------- 全屏 / 更多菜单 ---------------- */
-
-const moreMenu = $<HTMLElement>("#moreMenu");
-let isFull = false;
-
-async function toggleFullscreen(): Promise<void> {
-  if (isTauri) {
-    try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      const win = getCurrentWindow();
-      isFull = !(await win.isFullscreen());
-      await win.setFullscreen(isFull);
+// 阅读态按 Esc 优先逐层收起打开的浮层/菜单，全部收起后再退回书架
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "Escape" || readerView.hidden) return;
+    if (!renameWrap.hidden) {
+      closeRename();
+      e.preventDefault();
+      e.stopPropagation();
       return;
-    } catch {
-      /* 权限或平台不支持就退到浏览器全屏 */
     }
-  }
-  try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
-      isFull = false;
-    } else {
-      await document.documentElement.requestFullscreen();
-      isFull = true;
+    const closers: Array<[HTMLElement, () => void]> = [
+      [moreMenu, () => { moreMenu.hidden = true; }],
+      [settingsPop, () => { settingsPop.hidden = true; }],
+      [tocPanel, () => { tocPanel.hidden = true; }],
+      [searchPanel, () => { searchPanel.hidden = true; }],
+      [footnotePop, () => { footnotePop.hidden = true; }],
+    ];
+    for (const [el, close] of closers) {
+      if (!el.hidden) {
+        close();
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
     }
-  } catch {
-    /* 用户环境不允许全屏 */
-  }
-}
+  },
+  true,
+);
 
-$<HTMLElement>("#fullBtn").addEventListener("click", (e) => {
-  e.stopPropagation();
-  void toggleFullscreen();
-});
+/* ---------------- 更多菜单 / 编辑书名 ---------------- */
 
 function toggleMore(): void {
-  moreMenu.hidden = !moreMenu.hidden;
+  const next = moreMenu.hidden;
+  if (next) closeReaderSheets(moreMenu);
+  moreMenu.hidden = !next;
 }
 
 $<HTMLElement>("#moreBtn").addEventListener("click", (e) => {
   e.stopPropagation();
   toggleMore();
 });
-
-/* ---------------- 编辑书名 ---------------- */
 
 const renameWrap = $<HTMLElement>("#renameWrap");
 const renameInput = $<HTMLInputElement>("#renameInput");
@@ -2216,8 +1801,7 @@ moreMenu.addEventListener("click", (e) => {
   const act = (e.target as HTMLElement).closest("button")?.dataset.act;
   moreMenu.hidden = true;
   if (act === "toc") {
-    tocPanel.hidden = !tocPanel.hidden;
-    if (!tocPanel.hidden) renderToc();
+    toggleToc();
   } else if (act === "ann") {
     $<HTMLElement>("#annBtn").click();
   } else if (act === "typo") {
@@ -2225,647 +1809,6 @@ moreMenu.addEventListener("click", (e) => {
   } else if (act === "rename") {
     openRename();
   }
-});
-
-document.addEventListener("mousedown", (e) => {
-  const t = e.target as Node | null;
-  if (!moreMenu.hidden && t && !moreMenu.contains(t) && !(t instanceof Element && t.closest("#moreBtn"))) {
-    moreMenu.hidden = true;
-  }
-});
-
-/* ---------------- 阅读设置 ---------------- */
-
-/** 浏览器模式没有本机字体表，给几个通用族兜底 */
-const FALLBACK_FONTS = ["Segoe UI", "Microsoft YaHei", "SimSun", "SimHei", "KaiTi", "Georgia", "Arial"];
-let fontList: string[] | null = null;
-
-async function ensureFontList(): Promise<string[]> {
-  if (fontList) return fontList;
-  let names: string[] = [];
-  if (isTauri) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      names = await invoke<string[]>("list_fonts");
-    } catch {
-      names = [];
-    }
-  }
-  fontList = names.length ? names : FALLBACK_FONTS;
-  return fontList;
-}
-
-/** 把字体列表铺进下拉框（第一项永远是「系统默认」） */
-function renderFontOptions(): void {
-  if (fontSelect.dataset.filled === "1" || !fontList) return;
-  const head = document.createElement("option");
-  head.value = "";
-  head.textContent = "系统默认";
-  fontSelect.replaceChildren(head);
-  for (const name of fontList) {
-    const o = document.createElement("option");
-    o.value = name;
-    o.textContent = name;
-    fontSelect.appendChild(o);
-  }
-  fontSelect.dataset.filled = "1";
-}
-
-/** 回填当前字体；旧配置里的字体栈不在列表时临时插一项，避免选中态丢失 */
-function syncFontSelect(): void {
-  renderFontOptions();
-  const current = typo.font || "";
-  if (current && !Array.from(fontSelect.options).some((o) => o.value === current)) {
-    const o = document.createElement("option");
-    o.value = current;
-    o.textContent = current.length > 22 ? `${current.slice(0, 22)}…` : current;
-    fontSelect.appendChild(o);
-  }
-  fontSelect.value = current;
-}
-
-async function fillFontSelect(): Promise<void> {
-  if (!fontList) {
-    fontList = await ensureFontList();
-    fontSelect.dataset.filled = "";
-  }
-  syncFontSelect();
-}
-
-fontSelect.addEventListener("change", () => {
-  applyTypo({ ...typo, font: fontSelect.value });
-});
-
-function syncSettings(): void {
-  fsVal.textContent = `${typo.fontSize}%`;
-  settingsPop.querySelectorAll<HTMLElement>("[data-lh]").forEach((b) => {
-    b.classList.toggle("on", Number(b.dataset.lh) === typo.lineHeight);
-  });
-  settingsPop.querySelectorAll<HTMLElement>("[data-theme]").forEach((b) => {
-    b.classList.toggle("on", b.dataset.theme === typo.theme);
-  });
-  syncFontSelect();
-}
-
-function applyTypo(next: Typography): void {
-  typo = next;
-  try {
-    localStorage.setItem(TYPO_KEY, JSON.stringify(typo));
-  } catch {
-    /* 存不下就只在本次生效 */
-  }
-  syncSettings();
-  applyChrome();
-  const h = handle as Partial<EpubHandle> | null;
-  if (h && typeof h.setTypography === "function") h.setTypography(typo);
-}
-
-
-
-/* ---------- 设置页：AI 配置 ---------- */
-
-const setAiBase = $<HTMLInputElement>("#setAiBase");
-const setAiKey = $<HTMLInputElement>("#setAiKey");
-const setAiModel = $<HTMLInputElement>("#setAiModel");
-const setAiStatus = $<HTMLElement>("#setAiStatus");
-
-function loadAiForm(): void {
-  const cfg = loadAiConfig();
-  setAiBase.value = cfg.base; setAiKey.value = cfg.key; setAiModel.value = cfg.model;
-}
-
-function saveAiForm(): boolean {
-  try {
-    const persisted = saveAiConfig({ base: setAiBase.value, key: setAiKey.value, model: setAiModel.value });
-    setAiStatus.textContent = persisted ? "已保存" : "仅在本次运行生效";
-    setAiStatus.style.color = "";
-    return true;
-  } catch (error) {
-    setAiStatus.textContent = (error as Error).message;
-    setAiStatus.style.color = "#ff8a8a";
-    return false;
-  }
-}
-
-async function testAi(): Promise<void> {
-  if (!saveAiForm()) return;
-  const button = $<HTMLButtonElement>("#setAiTest");
-  button.disabled = true;
-  setAiStatus.textContent = "测试中…";
-  setAiStatus.style.color = "";
-  try {
-    await requestReadingAi(loadAiConfig(), [{ role: "user", content: "只回复：连接成功" }], new AbortController().signal);
-    setAiStatus.textContent = "连接成功";
-    setAiStatus.style.color = "#7fe6dd";
-  } catch (error) {
-    setAiStatus.textContent = (error as Error).message;
-    setAiStatus.style.color = "#ff8a8a";
-  } finally { button.disabled = false; }
-}
-
-for (const input of [setAiBase, setAiKey, setAiModel]) {
-  input.addEventListener("change", saveAiForm);
-  input.addEventListener("blur", saveAiForm);
-}
-$<HTMLElement>("#setAiTest").addEventListener("click", () => void testAi());
-
-
-/* ---------------- 阅读见解 ---------------- */
-
-const insightView = $<HTMLElement>("#insightView");
-const inSummary = $<HTMLElement>("#inSummary");
-const inStreaks = $<HTMLElement>("#inStreaks");
-const inRecords = $<HTMLElement>("#inRecords");
-const inChart = $<HTMLElement>("#inChart");
-const inYearBtn = $<HTMLButtonElement>("#inYearBtn");
-const inYearLabel = $<HTMLElement>("#inYearLabel");
-const inScopeBtn = $<HTMLButtonElement>("#inScopeBtn");
-const inScopeLabel = $<HTMLElement>("#inScopeLabel");
-const inMetricBtn = $<HTMLButtonElement>("#inMetricBtn");
-const inMetricLabel = $<HTMLElement>("#inMetricLabel");
-
-type InsightMetric = "days" | "books" | "hours";
-
-const METRIC_LABEL: Record<InsightMetric, string> = {
-  days: "几天阅读",
-  books: "读书",
-  hours: "阅读时间（HRS）",
-};
-
-let insightYear = new Date().getFullYear();
-/** null = 整年，1-12 = 只看某个月 */
-let insightMonth: number | null = null;
-let insightMetric: InsightMetric = "days";
-
-function monthLabel(m: number | null): string {
-  return m === null ? "全部" : `${m}月`;
-}
-
-/** 有阅读活动的日期：时长账本 ≥60 秒，或该书有进度时间（兼容升级前的记录） */
-function activityDays(): Set<string> {
-  const days = new Set<string>();
-  for (const [k, v] of Object.entries(loadSeconds())) if (v >= 60) days.add(k);
-  for (const b of listBooks()) {
-    const at = progressAt(b.id);
-    if (at) days.add(dayKey(new Date(at)));
-  }
-  return days;
-}
-
-/** 日期键是否落在当前「年 + 可选月份」范围内 */
-function inPeriod(key: string): boolean {
-  if (!key.startsWith(String(insightYear))) return false;
-  if (insightMonth === null) return true;
-  return key.slice(5, 7) === String(insightMonth).padStart(2, "0");
-}
-
-/** 中国大陆习惯：2026年10月24日 */
-function fmtDay(key: string): string {
-  const [y, m, d] = key.split("-");
-  return `${y}年${Number(m)}月${Number(d)}日`;
-}
-
-/** 连胜区间：同一天只写一次；同年时后半段省略年份 */
-function fmtRange(start?: string, end?: string): string {
-  if (!start || !end) return "还没有记录";
-  if (start === end) return fmtDay(start);
-  const [sy] = start.split("-");
-  const [ey, em] = end.split("-");
-  if (sy === ey) {
-    const [, , d] = end.split("-");
-    return `${fmtDay(start)} - ${Number(em)}月${Number(d)}日`;
-  }
-  return `${fmtDay(start)} - ${fmtDay(end)}`;
-}
-
-function card(label: string, value: string, foot = ""): HTMLElement {
-  const el = document.createElement("div");
-  el.className = "in-card";
-  const l = document.createElement("div");
-  l.className = "in-card-label";
-  l.textContent = label;
-  const v = document.createElement("div");
-  v.className = "in-card-value";
-  v.textContent = value;
-  el.append(l, v);
-  if (foot) {
-    const f = document.createElement("div");
-    f.className = "in-card-foot";
-    f.textContent = foot;
-    el.appendChild(f);
-  }
-  return el;
-}
-
-function renderInsightChart(days: Set<string>): void {
-  const log = loadSeconds();
-  const books = listBooks();
-  const months = Array.from({ length: 12 }, (_, i) => `${insightYear}-${String(i + 1).padStart(2, "0")}`);
-  const booksInMonth = (m: string): number =>
-    books.filter((b) => {
-      const at = progressAt(b.id);
-      return at > 0 && dayKey(new Date(at)).startsWith(m);
-    }).length;
-  const secondsInMonth = (m: string): number => {
-    let sec = 0;
-    for (const [k, v] of Object.entries(log)) if (k.startsWith(m)) sec += v;
-    return sec;
-  };
-
-  const values = months.map((m) => {
-    switch (insightMetric) {
-      case "days":
-        return [...days].filter((d) => d.startsWith(m)).length;
-      case "books":
-        return booksInMonth(m);
-      case "hours":
-        return secondsInMonth(m) / 3600;
-    }
-  });
-
-  const decimals = insightMetric === "hours";
-  const fmt = (v: number): string => (decimals ? v.toFixed(1) : String(Math.round(v)));
-  const max = Math.max(decimals ? 0.1 : 1, ...values);
-  const rawStep = max / 5;
-  const step = decimals ? Math.max(0.1, Math.round(rawStep * 10) / 10) : Math.max(1, Math.round(rawStep));
-  const top = Math.ceil(max / step) * step;
-
-  inChart.replaceChildren();
-
-  const plot = document.createElement("div");
-  plot.className = "in-plot";
-
-  const yAxis = document.createElement("div");
-  yAxis.className = "in-plot-y";
-  const grid = document.createElement("div");
-  grid.className = "in-grid";
-  for (let t = top; t >= -0.0001; t -= step) {
-    const y = document.createElement("span");
-    y.textContent = fmt(t);
-    yAxis.appendChild(y);
-    const line = document.createElement("i");
-    line.style.bottom = `${(t / top) * 100}%`;
-    grid.appendChild(line);
-  }
-
-  const cols = document.createElement("div");
-  cols.className = "in-cols";
-  values.forEach((v, i) => {
-    const col = document.createElement("div");
-    col.className = "in-bar-col";
-    const val = document.createElement("div");
-    val.className = "in-bar-val";
-    val.textContent = v ? fmt(v) : "";
-    const bar = document.createElement("div");
-    bar.className = `in-bar${insightMonth === i + 1 ? " on" : ""}`;
-    bar.style.height = `${Math.round((v / top) * 100)}%`;
-    bar.title = `${i + 1}月 · ${METRIC_LABEL[insightMetric]} ${fmt(v)}`;
-    col.append(val, bar);
-    cols.appendChild(col);
-  });
-
-  plot.append(grid, yAxis, cols);
-  inChart.appendChild(plot);
-
-  const axis = document.createElement("div");
-  axis.className = "in-xaxis";
-  for (let m = 1; m <= 12; m++) {
-    const sp = document.createElement("span");
-    sp.textContent = `${m}月`;
-    axis.appendChild(sp);
-  }
-  inChart.appendChild(axis);
-}
-
-function renderInsight(): void {
-  const all = activityDays();
-  const days = new Set([...all].filter(inPeriod));
-  const log = loadSeconds();
-  let seconds = 0;
-  for (const [k, v] of Object.entries(log)) if (inPeriod(k)) seconds += v;
-
-  // 读书 = 这一期里有阅读记录的书（按进度时间落在范围内判断）
-  const active = listBooks().filter((b) => {
-    const at = progressAt(b.id);
-    return at > 0 && inPeriod(dayKey(new Date(at)));
-  });
-
-  const hours = (seconds / 3600).toFixed(1);
-  const perDay = days.size ? (seconds / 60 / days.size).toFixed(1) : "0";
-
-  inSummary.replaceChildren(
-    card("读书", String(active.length)),
-    card("几天阅读", String(days.size)),
-    card("阅读时间（HRS）", hours),
-    card("每日平均阅读时间（分钟）", perDay),
-  );
-
-  inStreaks.replaceChildren(card("连续几天", String(streakDays(all))), card("连续几周", String(streakWeeks(all))));
-
-  const dayBest = maxStreakRange(all);
-  const weekBest = maxWeekStreakRange(all);
-  inRecords.replaceChildren(
-    card(
-      "每日连胜记录",
-      String(dayBest.length),
-      fmtRange(dayBest.start, dayBest.end),
-    ),
-    card(
-      "每周连胜记录",
-      String(weekBest.length),
-      fmtRange(weekBest.start, weekBest.end),
-    ),
-  );
-
-  renderInsightChart(days);
-}
-
-function showInsightView(): void {
-  libraryView.hidden = true;
-  annView.hidden = true;
-  settingsView.hidden = true;
-  readerView.hidden = true;
-  insightView.hidden = false;
-  topline.hidden = false;
-  libActions.hidden = true;
-  homeActions.hidden = true;
-  filterBar.hidden = true;
-  viewTitle.hidden = false;
-  viewTitle.textContent = "阅读见解";
-  void setWindowTitle("TauriView");
-  for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
-  $<HTMLElement>("#railStats").classList.add("active");
-  inYearLabel.textContent = String(insightYear);
-  inScopeLabel.textContent = monthLabel(insightMonth);
-  inMetricLabel.textContent = METRIC_LABEL[insightMetric];
-  renderInsight();
-}
-
-/** 年份下拉：数据里出现过的年份 + 今年，倒序 */
-function insightYears(): number[] {
-  const years = new Set<number>([new Date().getFullYear()]);
-  for (const k of activityDays()) years.add(Number(k.slice(0, 4)));
-  return [...years].filter((y) => Number.isFinite(y)).sort((a, b) => b - a);
-}
-
-inYearBtn.addEventListener("click", () => {
-  const years = insightYears();
-  openLibMenu(
-    inYearBtn,
-    years.map((y) => ({
-      label: String(y),
-      on: insightYear === y,
-      run: () => {
-        insightYear = y;
-        inYearLabel.textContent = String(y);
-        renderInsight();
-      },
-    })),
-  );
-});
-
-inScopeBtn.addEventListener("click", () => {
-  const months: Array<number | null> = [null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-  openLibMenu(
-    inScopeBtn,
-    months.map((m) => ({
-      label: monthLabel(m),
-      on: insightMonth === m,
-      run: () => {
-        insightMonth = m;
-        inScopeLabel.textContent = monthLabel(m);
-        renderInsight();
-      },
-    })),
-  );
-});
-
-inMetricBtn.addEventListener("click", () => {
-  openLibMenu(
-    inMetricBtn,
-    (Object.keys(METRIC_LABEL) as InsightMetric[]).map((k) => ({
-      label: METRIC_LABEL[k],
-      on: insightMetric === k,
-      run: () => {
-        insightMetric = k;
-        inMetricLabel.textContent = METRIC_LABEL[k];
-        renderInsight();
-      },
-    })),
-    { wide: true },
-  );
-});
-
-/* ---------------- 设置页 ---------------- */
-
-interface Prefs {
-  transition: "slide" | "fade" | "none";
-  spread: "auto" | "single";
-  unifiedMargin: boolean;
-  startView: "home" | "books";
-  confirmRemove: boolean;
-  /** 每日阅读目标（分钟），0 = 关闭 */
-  dailyGoal: number;
-}
-
-const PREFS_KEY = "tauriview.prefs";
-
-function loadPrefs(): Prefs {
-  const base: Prefs = {
-    transition: "slide",
-    spread: "auto",
-    unifiedMargin: true,
-    startView: "home",
-    confirmRemove: false,
-    dailyGoal: 0,
-  };
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    return raw ? { ...base, ...(JSON.parse(raw) as Partial<Prefs>) } : base;
-  } catch {
-    return base;
-  }
-}
-
-let prefs: Prefs = loadPrefs();
-
-function savePrefs(): void {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    /* 存不下就只在本次生效 */
-  }
-}
-
-function applyPrefsToChrome(): void {
-  document.body.classList.toggle("narrow-margin", !prefs.unifiedMargin);
-}
-
-const settingsView = $<HTMLElement>("#settingsView");
-const setFontSize = $<HTMLSelectElement>("#setFontSize");
-const setLineHeight = $<HTMLSelectElement>("#setLineHeight");
-const setFont = $<HTMLSelectElement>("#setFont");
-const setTheme = $<HTMLSelectElement>("#setTheme");
-const setTransition = $<HTMLSelectElement>("#setTransition");
-const setSpread = $<HTMLSelectElement>("#setSpread");
-const setStartView = $<HTMLSelectElement>("#setStartView");
-const setGoal = $<HTMLSelectElement>("#setGoal");
-
-function opt(value: string, label: string): HTMLOptionElement {
-  const o = document.createElement("option");
-  o.value = value;
-  o.textContent = label;
-  return o;
-}
-
-let settingsPageReady = false;
-initObsidianSettings();
-
-async function buildSettingsPage(): Promise<void> {
-  if (settingsPageReady) return;
-  settingsPageReady = true;
-
-  for (const v of [80, 90, 100, 110, 120, 130, 140, 160]) setFontSize.appendChild(opt(String(v), `${v}%`));
-  for (const v of [1.4, 1.55, 1.7, 1.85, 2]) setLineHeight.appendChild(opt(String(v), v.toFixed(2)));
-
-  const fonts = await ensureFontList();
-  setFont.appendChild(opt("", "系统默认"));
-  for (const name of fonts) setFont.appendChild(opt(name, name));
-
-  loadAiForm();
-  syncSettingsPage();
-}
-
-function syncSettingsPage(): void {
-  setFontSize.value = String(typo.fontSize);
-  setLineHeight.value = String(typo.lineHeight);
-  const cur = typo.font || "";
-  if (!Array.from(setFont.options).some((o) => o.value === cur)) setFont.appendChild(opt(cur, cur || "系统默认"));
-  setFont.value = cur;
-  setTheme.value = typo.theme;
-  setTransition.value = prefs.transition;
-  setSpread.value = prefs.spread;
-  setStartView.value = prefs.startView;
-  setGoal.value = String(prefs.dailyGoal);
-  for (const sw of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-switch"))) {
-    const key = sw.dataset.pref as "unifiedMargin" | "confirmRemove";
-    sw.setAttribute("aria-pressed", String(!!prefs[key]));
-  }
-}
-
-function showSettings(pane = "reading"): void {
-  libraryView.hidden = true;
-  annView.hidden = true;
-  readerView.hidden = true;
-  insightView.hidden = true;
-  settingsView.hidden = false;
-  // 设置页自带「设置」标题，顶栏那条再去显示就重复了
-  topline.hidden = true;
-  libActions.hidden = true;
-  homeActions.hidden = true;
-  filterBar.hidden = true;
-  viewTitle.textContent = "设置";
-  void setWindowTitle("TauriView");
-  for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
-  railSettings.classList.add("active");
-  document.body.classList.remove("reading");
-  selectSettingsPane(pane);
-  void buildSettingsPage();
-}
-
-function selectSettingsPane(pane: string): void {
-  if (pane === "dictionary") { initDictionarySettings(); void refreshDictionarySettings(); }
-  for (const item of Array.from(settingsView.querySelectorAll<HTMLElement>(".sn-item"))) {
-    item.classList.toggle("on", item.dataset.pane === pane);
-  }
-  for (const p of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-pane"))) {
-    p.hidden = p.dataset.pane !== pane;
-  }
-  if (pane === "listening") void refreshListeningSettings();
-}
-
-for (const item of Array.from(settingsView.querySelectorAll<HTMLElement>(".sn-item"))) {
-  item.addEventListener("click", () => selectSettingsPane(item.dataset.pane ?? "reading"));
-}
-
-setFontSize.addEventListener("change", () => applyTypo({ ...typo, fontSize: Number(setFontSize.value) }));
-setLineHeight.addEventListener("change", () => applyTypo({ ...typo, lineHeight: Number(setLineHeight.value) }));
-setFont.addEventListener("change", () => applyTypo({ ...typo, font: setFont.value }));
-setTheme.addEventListener("change", () => {
-  applyTypo({ ...typo, theme: setTheme.value as Typography["theme"] });
-  syncSettingsPage();
-});
-setTransition.addEventListener("change", () => {
-  prefs.transition = setTransition.value as Prefs["transition"];
-  savePrefs();
-  syncSettingsPage();
-});
-setSpread.addEventListener("change", () => {
-  prefs.spread = setSpread.value as Prefs["spread"];
-  savePrefs();
-  syncSettingsPage();
-});
-setStartView.addEventListener("change", () => {
-  prefs.startView = setStartView.value as Prefs["startView"];
-  savePrefs();
-});
-setGoal.addEventListener("change", () => {
-  prefs.dailyGoal = Number(setGoal.value) || 0;
-  savePrefs();
-  renderGoal();
-});
-
-for (const sw of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-switch"))) {
-  sw.addEventListener("click", () => {
-    const key = sw.dataset.pref as "unifiedMargin" | "confirmRemove";
-    prefs[key] = !prefs[key];
-    savePrefs();
-    applyPrefsToChrome();
-    syncSettingsPage();
-  });
-}
-
-function toggleSettings(from?: HTMLElement): void {
-  settingsPop.hidden = !settingsPop.hidden;
-  if (settingsPop.hidden) return;
-  syncSettings();
-  void fillFontSelect();
-  // 阅读态的齿轮在工具栏上，贴着它弹；书架态仍用 CSS 的左下角定位
-  if (document.body.classList.contains("reading")) {
-    placeUnder(settingsPop, from ?? $<HTMLElement>("#readerSettings"));
-  } else {
-    settingsPop.style.top = "";
-    settingsPop.style.right = "";
-    settingsPop.style.left = "";
-    settingsPop.style.bottom = "";
-  }
-}
-
-railSettings.addEventListener("click", (e) => {
-  e.stopPropagation();
-  settingsPop.hidden = true;
-  if (document.body.classList.contains("reading")) toggleSettings(railSettings);
-  else showSettings("reading");
-});
-
-$<HTMLElement>("#readerSettings").addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleSettings($<HTMLElement>("#readerSettings"));
-});
-
-settingsPop.addEventListener("click", (e) => {
-  e.stopPropagation();
-  const t = e.target as HTMLElement;
-  if (t.dataset.act === "fs-") applyTypo({ ...typo, fontSize: Math.max(80, typo.fontSize - 10) });
-  else if (t.dataset.act === "fs+") applyTypo({ ...typo, fontSize: Math.min(180, typo.fontSize + 10) });
-  else if (t.dataset.lh) applyTypo({ ...typo, lineHeight: Number(t.dataset.lh) });
-  else if (t.dataset.theme) applyTypo({ ...typo, theme: t.dataset.theme as Typography["theme"] });
-});
-
-document.addEventListener("mousedown", (e) => {
-  const t = e.target as Node | null;
-  const settingsBtn = t instanceof Element ? t.closest("#railSettings, #readerSettings") : null;
-  if (!settingsPop.hidden && t && !settingsPop.contains(t) && !settingsBtn) settingsPop.hidden = true;
 });
 
 /* ---------------- 启动 ---------------- */
@@ -2882,20 +1825,39 @@ async function refreshAvailability(): Promise<void> {
     const path: any = await import("@tauri-apps/api/path");
     const base: string = await path.appDataDir();
     const dir = `${base.replace(/[\\/]+$/, "")}/books`;
-    for (const b of books) {
-      try {
-        fileOk.set(b.id, await fs.exists(`${dir}/${b.id}.${b.kind}`));
-      } catch {
-        fileOk.set(b.id, false);
-      }
-    }
+    await Promise.all(
+      books.map(async (b) => {
+        try {
+          fileOk.set(b.id, await fs.exists(`${dir}/${b.id}.${b.kind}`));
+        } catch {
+          fileOk.set(b.id, false);
+        }
+      }),
+    );
   } catch {
     for (const b of books) fileOk.set(b.id, true);
   }
 }
 
 async function boot(): Promise<void> {
+  initWindowChrome({ onBeforeClose: flushActiveSession });
+  initTocUI({
+    bookId: () => currentId,
+    handle: () => handle as Partial<EpubHandle> | null,
+    onOpen: () => closeReaderSheets(tocPanel),
+  });
+  initSearchUI({
+    handle: () => handle as Partial<EpubHandle> | null,
+    onOpen: () => closeReaderSheets(searchPanel),
+  });
+  initSettingsUI({
+    handle: () => handle as Partial<EpubHandle> | null,
+    onPopoverOpen: () => closeReaderSheets(settingsPop),
+    onGoalChange: () => renderGoal(),
+  });
+
   await initStorage();
+  await initStats();
   await refreshAvailability();
   applyPrefsToChrome();
   renderShelf();
@@ -2907,6 +1869,7 @@ async function boot(): Promise<void> {
     listenFrom: (cfi) => { void listenFrom(cfi); },
     openDictionarySettings: () => { closeReader(); showSettings("dictionary"); },
     openAiSettings: () => { closeReader(); showSettings("ai"); },
+    onPanelOpen: () => closeReaderSheets($<HTMLElement>("#annPanel")),
     bookId: () => currentId,
     handle: annHandle,
     percent: () => lastPercent,
@@ -2914,17 +1877,15 @@ async function boot(): Promise<void> {
   });
   initListeningUI({
     current: () => {
-      const book = listBooks().find(b => b.id === currentId);
+      const book = listBooks().find((b) => b.id === currentId);
       return book && handle ? { book, reader: handle as EpubHandle } : null;
     },
     locate: async (id, cfi) => {
-      if (currentId === id && !readerView.hidden && handle && 'display' in handle) handle.display(cfi);
+      if (currentId === id && !readerView.hidden && handle && "display" in handle) handle.display(cfi);
       else await openBook(id, cfi);
     },
     settings: () => { closeReader(); showSettings("listening"); },
   });
-  // 标注按钮 = 全部；书签按钮 = 只看书签（Aquile 的两个入口）
-  // 标注按钮：面板已开且当前就是标注 → 收起；否则切到标注
   $<HTMLElement>("#annBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     if (annPanelVisible() && annCurrentFilter() !== "bm") {
@@ -2933,7 +1894,6 @@ async function boot(): Promise<void> {
       annOpen("all");
     }
   });
-  // 书签按钮：已开且就是书签 → 收起；否则切到书签（不与标注混排）
   $<HTMLElement>("#bmBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     if (annPanelVisible() && annCurrentFilter() === "bm") {
@@ -2952,8 +1912,6 @@ async function boot(): Promise<void> {
   if (isTauri) {
     try {
       const { listen } = await import("@tauri-apps/api/event");
-      // 先装监听再取 pending：否则启动瞬间的二次双击可能只把路径留在 PendingFile 里，
-      // 事件已经发完，前端再也收不到。
       await listen("open-file", async () => {
         try {
           const { invoke } = await import("@tauri-apps/api/core");

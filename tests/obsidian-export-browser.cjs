@@ -43,7 +43,7 @@ const server = spawn(process.execPath, ['--input-type=module', '-e',
     await page.locator('#annExportSettings').click();
     await expect(page.locator('.sp-pane[data-pane="export"]')).toBeVisible();
     const input = page.getByLabel('Obsidian 仓库文件夹', { exact: true });
-    await expect(input).toHaveValue('C:\\Users\\spark\\Reading');
+    await expect(input).toHaveValue('');
     await input.fill('relative');
     await page.locator('#setObsidianSave').click();
     await expect(page.locator('#setObsidianStatus')).toContainText('完整的文件夹路径');

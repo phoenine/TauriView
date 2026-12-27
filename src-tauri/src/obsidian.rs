@@ -132,9 +132,7 @@ fn load_template(vault: &Path, name: &str, fallback: &str) -> Result<String, Str
 /// appended: the template is the schema, the export just fills values in.
 fn apply_template(template: &str, fields: &[(&str, String)]) -> String {
     let (head, body) = frontmatter(template).unwrap();
-    let mut rendered = String::from("---
-");
-    let mut seen = std::collections::HashSet::new();
+    let mut rendered = String::from("---\n");
     let mut replacing = false;
     for line in head.lines() {
         let top_level = !line.starts_with(char::is_whitespace);
@@ -142,7 +140,6 @@ fn apply_template(template: &str, fields: &[(&str, String)]) -> String {
             if let Some((key, _)) = line.split_once(':') {
                 if let Some((_, value)) = fields.iter().find(|(name, _)| *name == key) {
                     rendered.push_str(&format!("{key}: {value}\n"));
-                    seen.insert(key.to_string());
                     replacing = true;
                     continue;
                 }
@@ -175,16 +172,20 @@ struct BookNote { path: PathBuf, text: String }
 struct Pending { path: PathBuf, text: String, book: bool }
 
 #[tauri::command]
-pub fn validate_obsidian_vault(vault: String) -> Result<(), String> {
-    if !Path::new(&vault).join(".obsidian").is_dir() {
-        return Err("请选择包含 .obsidian 文件夹的 Obsidian 仓库根目录".into());
-    }
-    Ok(())
+pub async fn validate_obsidian_vault(vault: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !Path::new(&vault).join(".obsidian").is_dir() {
+            return Err("请选择包含 .obsidian 文件夹的 Obsidian 仓库根目录".into());
+        }
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn export_obsidian(vault: String, groups: Vec<ExportBook>) -> Result<ExportResult, String> {
-    export(Path::new(&vault), groups)
+pub async fn export_obsidian(vault: String, groups: Vec<ExportBook>) -> Result<ExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || export(Path::new(&vault), groups))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn export(vault: &Path, groups: Vec<ExportBook>) -> Result<ExportResult, String> {

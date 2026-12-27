@@ -1,12 +1,14 @@
 /**
- * 阅读统计：只做两件事
- *  1. 把每次阅读的时长累加到「日期 → 秒」的账本里（localStorage）
- *  2. 提供按天/按周/按月的整理工具，给「阅读见解」页用
- *
- * 这个账本从第一次运行这一版开始记，所以历史时长是 0 而不是猜出来的。
+ * 阅读统计：
+ *  1. 把每次阅读的时长累加到「日期 → 秒」的账本里（localStorage 同步热写 + Tauri 磁盘 stats.json 持久化）
+ *  2. 提供按周期自动落盘、空闲暂停、休眠防跳变、跨午夜拆分、听书保活的会话计时器
+ *  3. 提供按天/按周/按月的整理工具，给首页「今日阅读」与「阅读见解」页用
  */
 
+import { loadReadingStats, saveReadingStats } from "./storage";
+
 const SECONDS_KEY = "tauriview.readseconds";
+const MAX_DIRECT_MS = 12 * 60 * 60 * 1000;
 
 const pad = (n: number): string => String(n).padStart(2, "0");
 
@@ -17,31 +19,347 @@ export function dayKey(date: Date = new Date()): string {
 
 export type SecondsLog = Record<string, number>;
 
-export function loadSeconds(): SecondsLog {
+function sanitizeLog(raw: unknown): SecondsLog {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: SecondsLog = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+    const sec = Math.floor(Number(v));
+    if (Number.isFinite(sec) && sec > 0) out[k] = sec;
+  }
+  return out;
+}
+
+function readLocalSeconds(): SecondsLog {
   try {
     const raw = localStorage.getItem(SECONDS_KEY);
-    const parsed = raw ? (JSON.parse(raw) as SecondsLog) : {};
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return raw ? sanitizeLog(JSON.parse(raw)) : {};
   } catch {
     return {};
   }
 }
 
-function saveSeconds(log: SecondsLog): void {
+let cachedLog: SecondsLog | null = null;
+let diskSyncTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function loadSeconds(): SecondsLog {
+  const local = readLocalSeconds();
+  if (!cachedLog) return local;
+  const merged: SecondsLog = { ...cachedLog };
+  for (const [k, v] of Object.entries(local)) {
+    merged[k] = Math.max(merged[k] ?? 0, v);
+  }
+  return merged;
+}
+
+function persistDiskSoon(snapshot: SecondsLog): void {
+  if (typeof setTimeout === "function") {
+    if (diskSyncTimer !== undefined) clearTimeout(diskSyncTimer);
+    diskSyncTimer = setTimeout(() => {
+      diskSyncTimer = undefined;
+      void saveReadingStats(snapshot).catch(() => { /* 磁盘写入失败时仍保留 localStorage */ });
+    }, 300);
+    return;
+  }
+  void saveReadingStats(snapshot).catch(() => {});
+}
+
+function saveSeconds(log: SecondsLog, immediateDisk = false): void {
+  const clean = sanitizeLog(log);
+  cachedLog = { ...clean };
   try {
-    localStorage.setItem(SECONDS_KEY, JSON.stringify(log));
+    localStorage.setItem(SECONDS_KEY, JSON.stringify(clean));
   } catch {
-    /* 存不下就只在本次生效 */
+    /* localStorage 不可用时仍保留内存与磁盘同步 */
+  }
+  if (immediateDisk) {
+    if (diskSyncTimer !== undefined) {
+      clearTimeout(diskSyncTimer);
+      diskSyncTimer = undefined;
+    }
+    void saveReadingStats(clean).catch(() => {});
+  } else {
+    persistDiskSoon(clean);
   }
 }
 
-/** 累加一次阅读时长；太短的（误触）与离谱的（挂机）都丢掉 */
-export function addReadingMs(ms: number, at: Date = new Date()): void {
-  if (!Number.isFinite(ms) || ms < 3000 || ms > 3 * 60 * 60 * 1000) return;
+/** 启动时合并本地 localStorage 与磁盘 stats.json（按天取较大值，避免数据丢失） */
+export async function initStats(): Promise<void> {
+  const local = readLocalSeconds();
+  const disk = sanitizeLog(await loadReadingStats().catch(() => ({})));
+  const merged: SecondsLog = { ...disk };
+  for (const [k, v] of Object.entries(local)) {
+    merged[k] = Math.max(merged[k] ?? 0, v);
+  }
+  cachedLog = { ...merged };
+  let localDiff = false;
+  let diskDiff = false;
+  for (const [k, v] of Object.entries(merged)) {
+    if ((local[k] ?? 0) !== v) localDiff = true;
+    if ((disk[k] ?? 0) !== v) diskDiff = true;
+  }
+  if (localDiff) {
+    try {
+      localStorage.setItem(SECONDS_KEY, JSON.stringify(merged));
+    } catch { /* 忽略 */ }
+  }
+  if (diskDiff) {
+    void saveReadingStats(merged).catch(() => {});
+  }
+}
+
+/** 累加一次阅读时长（毫秒）；跨午夜按本地日期自动拆分 */
+export function addReadingRange(startMs: number, endMs: number, immediateDisk = false): number {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return 0;
+  const totalMs = endMs - startMs;
+  if (totalMs < 1000 || totalMs > MAX_DIRECT_MS) return 0;
+
   const log = loadSeconds();
-  const key = dayKey(at);
-  log[key] = (log[key] ?? 0) + Math.round(ms / 1000);
-  saveSeconds(log);
+  let cursor = startMs;
+  let addedSec = 0;
+
+  while (cursor < endMs) {
+    const startDate = new Date(cursor);
+    const nextMidnight = new Date(
+      startDate.getFullYear(),
+      startDate.getMonth(),
+      startDate.getDate() + 1,
+    ).getTime();
+    const segEnd = Math.min(endMs, nextMidnight);
+    const segSec = Math.round((segEnd - cursor) / 1000);
+    if (segSec > 0) {
+      const key = dayKey(startDate);
+      log[key] = (log[key] ?? 0) + segSec;
+      addedSec += segSec;
+    }
+    cursor = segEnd;
+  }
+
+  if (addedSec > 0) saveSeconds(log, immediateDisk);
+  return addedSec;
+}
+
+/** 兼容单次毫秒累加入口 */
+export function addReadingMs(ms: number, at: Date = new Date()): void {
+  if (!Number.isFinite(ms) || ms < 1000 || ms > MAX_DIRECT_MS) return;
+  const endMs = at.getTime();
+  addReadingRange(endMs - ms, endMs);
+}
+
+/** 格式化阅读时长，用于提示文案 */
+export function formatReadingDuration(totalSec: number): string {
+  const sec = Math.max(0, Math.floor(totalSec));
+  if (sec < 60) return `${sec} 秒`;
+  const totalMin = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  if (totalMin < 60) return remSec > 0 ? `${totalMin} 分 ${remSec} 秒` : `${totalMin} 分钟`;
+  const hours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  return remMin > 0 ? `${hours} 小时 ${remMin} 分钟` : `${hours} 小时`;
+}
+
+export interface ReadingTrackerOptions {
+  now?: () => number;
+  isHidden?: () => boolean;
+  hasFocus?: () => boolean;
+  isListening?: () => boolean;
+  idleFocusedMs?: number;
+  idleUnfocusedMs?: number;
+  flushIntervalMs?: number;
+  sleepGapMs?: number;
+  onAdd?: (startMs: number, endMs: number, immediateDisk?: boolean) => void;
+  onUpdate?: () => void;
+  setIntervalFn?: (fn: () => void, ms: number) => unknown;
+  clearIntervalFn?: (id: unknown) => void;
+}
+
+export interface ReadingTracker {
+  start(): void;
+  stop(): void;
+  flush(immediateDisk?: boolean): void;
+  activity(): void;
+  visibilityChange(): void;
+  focusChange(focused: boolean): void;
+  tick(): void;
+  isActive(): boolean;
+}
+
+/**
+ * 阅读会话计时器：
+ *  - 每 15 秒自动落盘，直接关窗/断电/崩溃不会丢掉整次阅读
+ *  - 有交互（翻页/滚轮/点击/按键/划线）或正在听书时持续计时；长时间无交互自动暂停，不会像旧逻辑那样超 3 小时把整段清零
+ *  - 识别系统休眠导致的时钟大跳变，只结算休眠前最后一段，既不丢数据也不虚增挂机时长
+ */
+export function createReadingTracker(opts: ReadingTrackerOptions = {}): ReadingTracker {
+  const now = opts.now ?? (() => Date.now());
+  const isHidden = opts.isHidden ?? (() => (typeof document !== "undefined" ? document.hidden : false));
+  const hasFocus = opts.hasFocus ?? (() => (typeof document !== "undefined" ? document.hasFocus() : true));
+  const isListening = opts.isListening ?? (() => false);
+  const idleFocusedMs = opts.idleFocusedMs ?? 5 * 60 * 1000;
+  const idleUnfocusedMs = opts.idleUnfocusedMs ?? 2 * 60 * 1000;
+  const flushIntervalMs = opts.flushIntervalMs ?? 15 * 1000;
+  const sleepGapMs = opts.sleepGapMs ?? Math.max(flushIntervalMs * 4, 60 * 1000);
+  const onAdd = opts.onAdd ?? addReadingRange;
+  const setIntervalFn = opts.setIntervalFn ?? ((fn, ms) => globalThis.setInterval(fn, ms));
+  const clearIntervalFn = opts.clearIntervalFn ?? ((id) => globalThis.clearInterval(id as ReturnType<typeof setInterval>));
+
+  let active = false;
+  let sliceStart = 0;
+  let lastActivity = 0;
+  let carryMs = 0;
+  let timer: unknown = null;
+
+  const idleLimit = (): number => {
+    if (isListening()) return Infinity;
+    return hasFocus() ? idleFocusedMs : idleUnfocusedMs;
+  };
+
+  const shouldRun = (): boolean => active && (!isHidden() || isListening());
+
+  const stopTimer = (): void => {
+    if (timer !== null) {
+      clearIntervalFn(timer);
+      timer = null;
+    }
+  };
+
+  const commit = (ts: number, immediateDisk = false): void => {
+    if (!sliceStart) return;
+    if (ts < sliceStart) {
+      // 系统时间被往前回调：丢弃异常负差值并重置起点
+      sliceStart = shouldRun() ? ts : 0;
+      lastActivity = ts;
+      return;
+    }
+
+    const listening = isListening();
+    if (listening) lastActivity = Math.max(lastActivity, ts);
+
+    const rawDelta = ts - sliceStart;
+    const limit = idleLimit();
+    let effectiveEnd: number;
+    let sleepJumped = false;
+
+    if (flushIntervalMs > 0 && rawDelta > sleepGapMs && !listening) {
+      // 周期心跳本应每 15s 触发一次；超过 sleepGapMs 说明进程被休眠挂起，只计入挂起前最多一个心跳周期
+      effectiveEnd = Math.min(sliceStart + flushIntervalMs, lastActivity + limit);
+      sleepJumped = true;
+    } else {
+      effectiveEnd = Number.isFinite(limit) ? Math.min(ts, lastActivity + limit) : ts;
+    }
+
+    if (effectiveEnd > sliceStart) {
+      const totalMs = (effectiveEnd - sliceStart) + carryMs;
+      const wholeSec = Math.floor(totalMs / 1000);
+      carryMs = totalMs - wholeSec * 1000;
+      if (wholeSec > 0) {
+        const creditedMs = wholeSec * 1000;
+        onAdd(effectiveEnd - creditedMs, effectiveEnd, immediateDisk);
+        opts.onUpdate?.();
+      }
+    }
+
+    if (!shouldRun() || sleepJumped || (Number.isFinite(limit) && ts >= lastActivity + limit)) {
+      sliceStart = 0;
+    } else {
+      sliceStart = ts;
+    }
+  };
+
+  const start = (): void => {
+    const t = now();
+    if (active) commit(t);
+    active = true;
+    lastActivity = t;
+    carryMs = 0;
+    sliceStart = shouldRun() ? t : 0;
+    stopTimer();
+    if (flushIntervalMs > 0) {
+      timer = setIntervalFn(() => tick(), flushIntervalMs);
+    }
+  };
+
+  const stop = (): void => {
+    if (!active) return;
+    commit(now(), true);
+    active = false;
+    sliceStart = 0;
+    carryMs = 0;
+    stopTimer();
+  };
+
+  const flush = (immediateDisk = true): void => {
+    if (!active) return;
+    commit(now(), immediateDisk);
+  };
+
+  const activity = (): void => {
+    if (!active) return;
+    const t = now();
+    if (sliceStart > 0) {
+      const limit = idleLimit();
+      const timedOut = Number.isFinite(limit) && t >= lastActivity + limit;
+      const jumped = flushIntervalMs > 0 && (t - sliceStart) > sleepGapMs;
+      if (timedOut || jumped) {
+        commit(t);
+        lastActivity = t;
+        sliceStart = shouldRun() ? t : 0;
+      } else {
+        lastActivity = t;
+      }
+      return;
+    }
+    lastActivity = t;
+    if (shouldRun()) sliceStart = t;
+  };
+
+  const visibilityChange = (): void => {
+    if (!active) return;
+    const t = now();
+    if (isHidden() && !isListening()) {
+      commit(t, true);
+    } else if (!isHidden()) {
+      if (sliceStart === 0) {
+        lastActivity = t;
+        sliceStart = t;
+      } else {
+        activity();
+      }
+    }
+  };
+
+  const focusChange = (focused: boolean): void => {
+    if (!active) return;
+    const t = now();
+    if (focused) {
+      activity();
+    } else if (!hasFocus()) {
+      // 真正切到其他应用（而非点击书内 iframe）：先落盘已读部分，避免随后从任务栏直接关闭丢数据
+      commit(t);
+    }
+  };
+
+  const tick = (): void => {
+    if (!active) return;
+    const t = now();
+    if (isListening() && sliceStart === 0) {
+      lastActivity = t;
+      sliceStart = t;
+      return;
+    }
+    commit(t);
+  };
+
+  return {
+    start,
+    stop,
+    flush,
+    activity,
+    visibilityChange,
+    focusChange,
+    tick,
+    isActive: () => active,
+  };
 }
 
 /** 从「有阅读活动」的日期集合里算连续天数（今天没读则从昨天往前算） */

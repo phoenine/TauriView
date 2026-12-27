@@ -158,7 +158,7 @@ function mainContext(overrides = {}) {
     window: { setTimeout, clearTimeout },
     listBooks: () => ["a", "b"].map((id) => ({ id, kind: "pdf", title: id })),
     getProgress: () => ({}), getBytes: async () => new ArrayBuffer(0),
-    annClear() {}, annLoadFor: async () => [], setProgressBar() {}, beginSession() {}, flushSession() {},
+    annClear() {}, annLoadFor: async () => [], setProgressBar() {}, beginSession() {}, flushSession() {}, noteReadingActivity() {},
     setWindowTitle: async () => {}, refreshTocCache() {}, persistTocMap: async () => {},
     renderShelf() {}, renderAnnView: async () => {}, setProgress: async () => {},
     alert(message) { throw new Error(`Unexpected alert: ${message}`); },

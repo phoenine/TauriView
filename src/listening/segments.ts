@@ -9,7 +9,7 @@ export function speechSegments(doc: Document, cfi: (range: Range) => string, com
       ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
   } });
   const groups: { block: Element; spans: { node: Text; start: number }[]; text: string }[] = [];
-  let node: Node;
+  let node: Node | null;
   while ((node = walker.nextNode())) {
     const text = node as Text;
     const block = text.parentElement?.closest('p,li,h1,h2,h3,h4,h5,h6,blockquote,div,td,pre') || body;
@@ -20,7 +20,7 @@ export function speechSegments(doc: Document, cfi: (range: Range) => string, com
   const result: SpeechSegment[] = [];
   for (const group of groups) {
     const point = (offset: number) => {
-      const span = [...group.spans].reverse().find(s => s.start <= offset);
+      const span = [...group.spans].reverse().find(s => s.start <= offset) ?? group.spans[0];
       const range = doc.createRange(); range.setStart(span.node, offset - span.start); range.collapse(true);
       return cfi(range);
     };

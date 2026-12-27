@@ -4,15 +4,29 @@ use tauri::Manager;
 
 struct Config { python: String, model: String }
 
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+
+fn open_capped_log(path: &std::path::Path) -> Result<fs::File, String> {
+    let oversize = fs::metadata(path).map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false);
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if oversize { opts.truncate(true); } else { opts.append(true); }
+    opts.open(path).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn kill_process_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = Command::new("taskkill.exe").args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x08000000).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
 struct Setup(Child);
 impl Drop for Setup {
     fn drop(&mut self) {
         if self.0.try_wait().ok().flatten().is_none() {
-            #[cfg(windows)] {
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("taskkill.exe").args(["/PID", &self.0.id().to_string(), "/T", "/F"])
-                    .creation_flags(0x08000000).stdout(Stdio::null()).stderr(Stdio::null()).status();
-            }
+            #[cfg(windows)]
+            kill_process_tree(self.0.id());
             let _ = self.0.kill(); let _ = self.0.wait();
         }
     }
@@ -20,7 +34,14 @@ impl Drop for Setup {
 
 struct Worker { child: Child, input: ChildStdin, replies: mpsc::Receiver<Result<Value, String>>, sequence: u64 }
 impl Drop for Worker {
-    fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            #[cfg(windows)]
+            kill_process_tree(self.child.id());
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
 }
 impl Worker {
     fn request(&mut self, request: Value) -> Result<Value, String> {
@@ -37,9 +58,23 @@ impl Worker {
 }
 
 #[derive(Default, Clone)]
-pub struct TtsState { worker: Arc<Mutex<Option<Worker>>>, setup: Arc<Mutex<Option<Setup>>> }
+pub struct TtsState {
+    worker: Arc<Mutex<Option<Worker>>>,
+    worker_pid: Arc<Mutex<Option<u32>>>,
+    setup: Arc<Mutex<Option<Setup>>>,
+}
 impl TtsState {
     pub fn stop(&self) {
+        // 先按 PID 立即终止子进程树，打断可能阻塞在 recv_timeout(30s) 的请求，
+        // 避免关闭听书或退出软件时被 worker 锁卡住。
+        if let Ok(mut pid) = self.worker_pid.lock() {
+            if let Some(id) = pid.take() {
+                #[cfg(windows)]
+                kill_process_tree(id);
+                #[cfg(not(windows))]
+                let _ = id;
+            }
+        }
         if let Ok(mut worker) = self.worker.lock() { worker.take(); }
         if let Ok(mut setup) = self.setup.lock() { setup.take(); }
     }
@@ -80,7 +115,7 @@ fn configuration(root: &std::path::Path, state: &TtsState) -> Result<Value, Stri
 fn spawn(app: &tauri::AppHandle, root: &std::path::Path, config: &Config) -> Result<Worker, String> {
     if !PathBuf::from(&config.python).is_file() { return Err("本地语音组件尚未准备，请在听书设置中点击「下载并准备」。".into()); }
     let script = resource(app, "worker.py")?;
-    let log = fs::OpenOptions::new().create(true).append(true).open(root.join("worker.log")).map_err(|e| e.to_string())?;
+    let log = open_capped_log(&root.join("worker.log"))?;
     let mut command = Command::new(&config.python);
     command.arg("-u").arg(script).arg("--root").arg(root).arg("--model").arg(&config.model)
         .env("PYTHONUTF8", "1").env("PYTHONNOUSERSITE", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log);
@@ -114,7 +149,7 @@ pub async fn tts_request(app: tauri::AppHandle, state: tauri::State<'_, TtsState
                 let mut setup = state.setup.lock().map_err(|e| e.to_string())?;
                 if setup.is_none() {
                     fs::write(root.join("setup-status.json"), br#"{"status":"installing","message":"Preparing voice components..."}"#).map_err(|e| e.to_string())?;
-                    let log = fs::OpenOptions::new().create(true).append(true).open(root.join("setup.log")).map_err(|e| e.to_string())?;
+                    let log = open_capped_log(&root.join("setup.log"))?;
                     let mut command = Command::new("powershell.exe");
                     command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
                         .arg(resource(&app, "setup.ps1")?).arg("-Root").arg(&root).stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
@@ -130,9 +165,16 @@ pub async fn tts_request(app: tauri::AppHandle, state: tauri::State<'_, TtsState
             return Ok(json!({ "ok": true }));
         }
         let mut worker = state.worker.lock().map_err(|e| e.to_string())?;
-        if worker.is_none() { *worker = Some(spawn(&app, &root, &config(&root)?)?); }
+        if worker.is_none() {
+            let spawned = spawn(&app, &root, &config(&root)?)?;
+            if let Ok(mut pid) = state.worker_pid.lock() { *pid = Some(spawned.child.id()); }
+            *worker = Some(spawned);
+        }
         let reply = worker.as_mut().unwrap().request(request);
-        if reply.is_err() { worker.take(); }
+        if reply.is_err() {
+            worker.take();
+            if let Ok(mut pid) = state.worker_pid.lock() { pid.take(); }
+        }
         reply
     }).await.map_err(|e| e.to_string())?
 }

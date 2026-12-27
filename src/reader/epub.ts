@@ -1,212 +1,53 @@
 import ePub, { Book, Rendition, EpubCFI } from "epubjs";
 import type { Highlight } from "../storage";
-import { capturePassageContext, type ReadingAnchor } from "../ai/context";
+import { capturePassageContext } from "../ai/context";
 import { speechSegments } from "../listening/segments";
-import type { SpeechChapter } from "../listening/types";
 import { attachNoteMarker } from "./note-marker";
 import { readingChapterEnd, readingTocTarget } from "./reading-chapter";
 import { EarlierReadingIndex, readingBlocks } from "./reading-index";
+import { openComic } from "./epub-comic";
+import {
+  DEFAULT_TYPO,
+  HIGHLIGHT_COLORS,
+  READER_THEMES,
+  SPREAD_MIN_WIDTH,
+  resolveFont,
+  signatureOf,
+  turnAnimClass,
+  type EpubHandle,
+  type EpubLocateInfo,
+  type EpubOptions,
+  type EpubPagination,
+  type SearchHit,
+  type TocEntry,
+  type Typography,
+} from "./theme";
 
-/** 阅读主题 */
-export type ReaderTheme = "light" | "sepia" | "dark";
-
-export type FontKey = "system" | "serif" | "sans" | "kai";
-
-/** 字体族：中英文各给几个能落地的选择，避免依赖没装的花体 */
-export const FONT_STACKS: Record<FontKey, string> = {
-  system: '"Segoe UI", "Microsoft YaHei", Georgia, serif',
-  serif: 'Georgia, "Source Han Serif SC", "Noto Serif SC", SimSun, serif',
-  sans: '"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif',
-  kai: 'KaiTi, STKaiti, "Kaiti SC", "Microsoft YaHei", serif',
-};
-
-export interface Typography {
-  /** 字号百分比，100 = 16px */
-  fontSize: number;
-  /** 行高倍数 */
-  lineHeight: number;
-  theme: ReaderTheme;
-  /** 字体：具体的 CSS 字体族，或旧版的 system/serif/sans/kai */
-  font: string;
-}
-
-export const DEFAULT_TYPO: Typography = { fontSize: 100, lineHeight: 1.7, theme: "light", font: FONT_STACKS.system };
-
-/** 把「字体名」或旧 key 解析成可用的 font-family 值 */
-export function resolveFont(font?: string): string {
-  if (!font) return FONT_STACKS.system;
-  if (font in FONT_STACKS) return FONT_STACKS[font as FontKey];
-  const name = font.trim();
-  if (!name) return FONT_STACKS.system;
-  // 已经带引号或含逗号就当现成的字体栈
-  if (name.includes(",") || name.startsWith('"') || name.startsWith("'")) return name;
-  return `"${name}", ${FONT_STACKS.system}`;
-}
-
-export const READER_THEMES: Record<ReaderTheme, { bg: string; fg: string; link: string }> = {
-  light: { bg: "#fbf9f4", fg: "#1d1d1f", link: "#2b6cb0" },
-  sepia: { bg: "#f4ecd8", fg: "#4a3f2f", link: "#8a5a2b" },
-  dark: { bg: "#1b1d22", fg: "#d7dbe3", link: "#6aa9ff" },
-};
-
-export interface SearchHit {
-  sectionIndex: number;
-  href: string;
-  label: string;
-  snippet: string;
-  /** 在该章节文本中第几次出现（用于定位与高亮） */
-  ordinal: number;
-}
-
-export interface TocEntry {
-  label: string;
-  href: string;
-  level: number;
-}
-
-/** 高亮颜色：id → 填充色（与界面色板一致） */
-/** 翻页动画类：按设置返回 slide / fade / null（不播） */
-export function turnAnimClass(dir: number, mode: "slide" | "fade" | "none" = "slide"): string | null {
-  if (mode === "none") return null;
-  if (mode === "fade") return "turn-fade";
-  return dir > 0 ? "turn-next" : "turn-prev";
-}
-
-export const HIGHLIGHT_COLORS: Record<string, string> = {
-  "1": "#fdd835", // 黄
-  "2": "#7ed957", // 绿
-  "3": "#4da3ff", // 蓝
-  "4": "#ff8ab4", // 粉
-  "5": "#c08bff", // 紫
-};
-
-/**
- * 阅读引擎，两条路线：
- *  - 文字书：epub.js 分栏排版，宽窗口双栏跨页；页码靠「签名 → 每章页数」缓存
- *  - 图片书（漫画）：自排单页/双页，按需取图
- *
- * 漫画取图策略（方案 C）：
- *  1. 页数 = spine 长度，打开瞬间就确定，不需要先解析全书
- *  2. 图片路径「章节 → zip 内路径」懒解析：先解析当前跨页，其余后台补
- *  3. blob 只在需要时创建，LRU 保留最近 8 张（约 5 MB），不再为全书建 blob
- *  4. 解析结果（路径表）持久化，二次打开直接命中
- */
-
-export interface EpubPagination {
-  signature: string;
-  perSpine: number[];
-}
-
-export interface EpubPageMap {
-  sig: string;
-  paths: string[];
-  multi?: number[];
-}
-
-export interface EpubLocateInfo {
-  cfi: string;
-  percent: number;
-  atStart: boolean;
-  atEnd: boolean;
-  label?: string;
-  sectionIndex: number;
-  pageInSection: number;
-  pagesInSection: number;
-  globalPage: number;
-  totalPages: number;
-  imageBook: boolean;
-  spread: boolean;
-}
-
-export interface EpubOptions {
-  startCfi?: string;
-  cachedPagination?: EpubPagination;
-  /** 漫画路径缓存；sig 不匹配时忽略 */
-  cachedPageMap?: EpubPageMap;
-  /** 本书的缓存签名（通常用文件字节数） */
-  pageMapSig?: string;
-  /** Indexed source belongs to one edition of one imported EPUB. */
-  readingIndex?: { bookId: string; signature: string };
-  /** 已有标注（文字书用于恢复高亮） */
-  highlights?: Highlight[];
-  /** 字号 / 行距 / 主题 */
-  typography?: Typography;
-  /** 翻页过渡：slide 位移 / fade 淡入 / none 无动画 */
-  transition?: "slide" | "fade" | "none";
-  /** true = 永远单栏（关闭双页） */
-  singleColumn?: boolean;
-  /** 用户选中文本，弹出工具栏；rect 为应用坐标系 */
-  onSelect?(sel: Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { rect: { left: number; top: number; width: number; height: number } }): void;
-  /** 点击某条已有高亮 */
-  onHighlightClick?(id: string): void;
-  /** 悬停高亮；坐标统一为应用视口坐标，null 表示移出。 */
-  onHighlightHover?(hit: { id: string; rect: { left: number; top: number; width: number; height: number } } | null): void;
-  /** 选区被清掉 / 在正文里点了别处：收起浮动色板 */
-  onDeselect?(): void;
-  onRelocated(info: EpubLocateInfo): void;
-  onReady(info: { title: string; author: string }): void;
-  onPagination(p: EpubPagination): void;
-  onPageMap?(m: EpubPageMap): void;
-  /** 首次可见页就绪（用于测首屏耗时） */
-  onFirstPaint?(): void;
-  /** 脚注/内链跳转后，是否能返回正文（决定「返回正文」按钮显隐） */
-  onNavBack?(canBack: boolean): void;
-  /** 目标不在 spine 里（常见于单独一册的注释文件）：把注释正文交出去弹层显示 */
-  onFootnote?(payload: { text: string; href: string }): void;
-}
-
-export interface EpubHandle {
-  speechChapter?(options?: { cfi?: string; fromStart?: boolean }): Promise<SpeechChapter>;
-  next(): void;
-  prev(): void;
-  destroy(): void;
-  percent(): number;
-  atStart(): boolean;
-  atEnd(): boolean;
-  totalPages(): number;
-  globalPage(): number;
-  pagination(): EpubPagination | null;
-  /** 添加/更新一条高亮的渲染 */
-  addHighlight(h: Highlight): void;
-  removeHighlight(h: Highlight): void;
-  /** 跳到某个 CFI（高亮定位） */
-  display(cfi: string): void;
-  /** 脚注跳转后能否回到正文 */
-  canGoBack(): boolean;
-  /** 回到上一次脚注跳转前的位置；返回是否成功 */
-  goBack(): boolean;
-  /** 听书：高亮 / 清除当前朗读的段落（follow 时翻到该段所在页）；返回是否已绘制 */
-  setListenHighlight(cfi: string | null, follow?: boolean): boolean;
-  /** 当前章节标题（用于标注归类） */
-  currentLabel(): string;
-  /** 目录 */
-  toc(): TocEntry[];
-  /** 调整字号 / 行距 / 主题（内部会重算分页） */
-  setTypography(t: Typography): void;
-  /** 某个 CFI 在全书中的百分比（按当前分页计算，用于标注列表） */
-  percentFor(cfi: string): number;
-  /** 当前阅读位置的 CFI（书签用） */
-  cfi(): string;
-  /** 全文搜索（首次调用会建索引，onProgress 报进度） */
-  search(
-    query: string,
-    onProgress?: (done: number, total: number) => void,
-    opts?: { caseSensitive?: boolean; wholeWord?: boolean; scopeIndex?: number },
-  ): Promise<SearchHit[]>;
-  /** 跳到某条结果并在页面上标出来 */
-  revealHit(hit: SearchHit, query: string): Promise<void>;
-}
+export {
+  DEFAULT_TYPO,
+  FONT_STACKS,
+  HIGHLIGHT_COLORS,
+  READER_THEMES,
+  resolveFont,
+  turnAnimClass,
+  type EpubHandle,
+  type EpubLocateInfo,
+  type EpubOptions,
+  type EpubPageMap,
+  type EpubPagination,
+  type FontKey,
+  type ReaderTheme,
+  type SearchHit,
+  type TocEntry,
+  type Typography,
+} from "./theme";
+export { extractEpubCover } from "./epub-cover";
 
 /** 单次 await 的超时保护：个别章节卡住不能拖死整个索引 */
 const withTimeoutMs = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
   Promise.race([p, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const SPREAD_MIN_WIDTH = 1000; // 内缩 5% 后仍能在 1280 宽窗口给出双栏
-const MIN_PAGE_WIDTH = 420;
-/** blob 缓存上限：当前跨页前后各留几张 */
-const BLOB_CACHE_MAX = 8;
 
 const TEXT_CSS = `
   width: 100%;
@@ -216,12 +57,6 @@ const TEXT_CSS = `
   background: #fbf9f4;
   padding: 0 8px;
 `;
-
-/** 分页签名：窗口尺寸 + 排版参数，任一变化都要重算页数 */
-function signatureOf(el: HTMLElement, spread: boolean, typo?: Typography): string {
-  const t = typo ? `@${typo.fontSize}/${typo.lineHeight}` : "";
-  return `${Math.round(el.clientWidth)}x${Math.round(el.clientHeight)}${spread ? "/spread" : ""}${t}`;
-}
 
 /** 判断是不是「一图一页」的漫画/画册 */
 async function detectImageBook(book: Book): Promise<boolean> {
@@ -250,23 +85,41 @@ async function measureSpine(book: Book, width: number, height: number, typo?: Ty
     : TEXT_CSS;
   const host = document.createElement("div");
   host.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:${height}px;` +
-    "overflow:hidden;visibility:hidden;pointer-events:none;";
+    "overflow:hidden;visibility:hidden;pointer-events:none;contain:strict;";
+  // 用 Shadow DOM 隔离样式，并剥离不可信章节里的脚本、样式表与外链资源，
+  // 防止 EPUB 内容污染主文档样式或触发多余网络/媒体加载。
+  const shadow = host.attachShadow({ mode: "open" });
   document.body.appendChild(host);
 
   const items: any[] = (book.spine as any).spineItems ?? [];
   const pages: number[] = [];
+  const stripUnsafe = (root: ParentNode) => {
+    root.querySelectorAll("script, style, link, meta, base, iframe, object, embed, audio, video, source, picture").forEach((n) => n.remove());
+    root.querySelectorAll("*").forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith("on") || name === "src" || name === "srcset" || name === "href" || name === "xlink:href") {
+          el.removeAttribute(attr.name);
+        }
+      }
+    });
+  };
   try {
     for (let i = 0; i < items.length; i++) {
       try {
         const doc: any = await book.load(items[i].href);
-        const html: string = doc?.body ? doc.body.innerHTML : String(doc ?? "");
         const box = document.createElement("div");
         box.style.cssText = css + `height:${height}px;overflow:hidden;`;
-        box.innerHTML = html;
-        host.appendChild(box);
-        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (doc?.body) {
+          const cloned = document.importNode(doc.body, true);
+          stripUnsafe(cloned);
+          while (cloned.firstChild) box.appendChild(cloned.firstChild);
+        } else {
+          box.textContent = String(doc ?? "");
+        }
+        shadow.appendChild(box);
         pages.push(Math.max(1, Math.round(Math.max(box.scrollHeight, 1) / height)));
-        host.removeChild(box);
+        shadow.removeChild(box);
       } catch {
         pages.push(1);
       }
@@ -279,372 +132,7 @@ async function measureSpine(book: Book, width: number, height: number, typo?: Ty
 }
 
 const sum = (a: number[]): number => a.reduce((x, y) => x + y, 0);
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const idle = () => new Promise<void>((r) => setTimeout(r, 0));
-
-/** 图片书：自排单页/双页 + 懒取图 + blob LRU */
-async function openComic(
-  container: HTMLElement,
-  book: Book,
-  opts: EpubOptions,
-): Promise<EpubHandle> {
-  const items: any[] = (book.spine as any).spineItems ?? [];
-  const total = items.length;
-
-  // 路径表：null 表示还没解析
-  const sig = opts.pageMapSig ?? "";
-  const cached = opts.cachedPageMap && opts.cachedPageMap.sig === sig ? opts.cachedPageMap : undefined;
-  const paths: (string | null)[] =
-    cached && cached.paths.length === total ? [...cached.paths] : new Array(total).fill(null);
-  const multi = new Set<number>(cached?.multi ?? []);
-  let remaining = paths.filter((p) => p === null).length;
-
-  // zip 索引查询（不解压，只查是否存在）；不可用时退回 createUrl 校验
-  let canQueryZip = false;
-  try {
-    const z = (book as any).archive?.zip;
-    canQueryZip = !!(z && typeof z.file === "function");
-  } catch {
-    canQueryZip = false;
-  }
-  const zipHas = (p: string): boolean => {
-    if (!canQueryZip || !p) return false;
-    try {
-      const f = (book as any).archive.zip.file(p);
-      // JSZip 对目录也返回对象，必须排除目录项
-      return !!(f && f.dir === false);
-    } catch {
-      return false;
-    }
-  };
-
-  /** 规范化路径：消掉 ./ 与 ../，去掉前导斜杠 */
-  const normalize = (p: string): string => {
-    const out: string[] = [];
-    for (const seg of p.split("/")) {
-      if (!seg || seg === ".") continue;
-      if (seg === "..") { out.pop(); continue; }
-      out.push(seg);
-    }
-    return out.join("/");
-  };
-
-  /** 单章解析超时保护：某章卡住不能拖死整个枚举 */
-  const withTimeout = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
-    Promise.race([p, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
-
-  /** 解析某一章的图片路径（优先用 zip 索引校验，避免为校验而解压图片） */
-  const resolvePath = async (i: number): Promise<string | null> => {
-    const item = items[i];
-    if (!item) return null;
-    try {
-      const doc: any = await withTimeout(Promise.resolve(book.load(item.href)) as Promise<any>, 4000, null);
-      if (!doc) { paths[i] = ""; return ""; }
-      const body = doc?.body;
-      const els = body ? Array.from(body.querySelectorAll("img, svg image, image")) as Element[] : [];
-      if (!els.length) { paths[i] = ""; return ""; }
-
-      // 一章多图：记下来（当前仍按 1 页处理，先暴露事实）
-      if (els.length > 1) multi.add(i);
-
-      const el: any = els[0];
-      const raw: string =
-        el.getAttribute?.("src") || el.getAttribute?.("xlink:href") || el.getAttribute?.("href") || "";
-      if (!raw) { paths[i] = ""; return ""; }
-
-      const dir = item.href.includes("/") ? item.href.slice(0, item.href.lastIndexOf("/")) : "";
-      const joined = raw.startsWith("/") ? raw.slice(1) : dir ? `${dir}/${raw}` : raw;
-      const root: string = (book as any).path?.directory || "";
-
-      // 统一规范化：zip 里的键既不带前导斜杠，也不含 .. 段
-      const candidates = Array.from(new Set([
-        normalize(root + joined),
-        normalize(joined),
-        normalize(raw),
-        normalize(root + raw),
-      ])).filter(Boolean);
-      let picked = "";
-      if (canQueryZip) {
-        for (const cand of candidates) {
-          if (cand && zipHas(cand)) { picked = cand; break; }
-        }
-      }
-      // zip 索引不可用（或索引里没命中）时，用 createUrl 试一次；它可能挂起，必须加超时
-      if (!picked && !canQueryZip) {
-        for (const cand of candidates) {
-          if (!cand) continue;
-          try {
-            const url = await withTimeout(
-              (book.archive as any).createUrl(cand, { base64: false }) as Promise<string>,
-              1500,
-              "",
-            );
-            if (url && String(url).startsWith("blob:")) {
-              picked = cand;
-              URL.revokeObjectURL(url);
-              break;
-            }
-          } catch { /* 试下一个候选 */ }
-        }
-      }
-      paths[i] = picked;
-      return picked;
-    } catch {
-      paths[i] = "";
-      return "";
-    }
-  };
-
-  // blob LRU：直接读 zip 条目字节（不经过 epub.js 的 archive，后者在本类 EPUB 上会误报找不到文件）
-  const blobs = new Map<number, string>();
-
-  const readAsObjectUrl = async (path: string): Promise<string | undefined> => {
-    const zip = (book as any).archive?.zip;
-    if (zip && typeof zip.file === "function") {
-      try {
-        const entry = zip.file(path);
-        if (entry && entry.dir === false) {
-          const blob: Blob = await entry.async("blob");
-          return URL.createObjectURL(blob);
-        }
-      } catch {
-        /* 落到 epub.js 退路 */
-      }
-    }
-    try {
-      const url = await withTimeout(
-        (book.archive as any).createUrl(path, { base64: false }) as Promise<string>,
-        1500,
-        "",
-      );
-      return url ? String(url) : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
-  const getBlob = async (i: number): Promise<string | undefined> => {
-    const hit = blobs.get(i);
-    if (hit) { blobs.delete(i); blobs.set(i, hit); return hit; }
-    if (!paths[i]) await resolvePath(i);
-    const p = paths[i];
-    if (!p) return undefined;
-    const url = await readAsObjectUrl(p);
-    if (!url) return undefined;
-    blobs.set(i, url);
-    while (blobs.size > BLOB_CACHE_MAX) {
-      const first = blobs.entries().next().value as [number, string] | undefined;
-      if (!first) break;
-      blobs.delete(first[0]);
-      URL.revokeObjectURL(first[1]);
-    }
-    return url;
-  };
-
-  let index = 0;
-  const saved = opts.startCfi?.match(/^page-(\d+)$/);
-  if (saved) index = Math.min(Math.max(parseInt(saved[1], 10), 0), Math.max(total - 1, 0));
-
-  const stage = document.createElement("div");
-  stage.className = "comic-stage";
-  stage.style.cssText =
-    "position:absolute;inset:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);" +
-    "grid-template-rows:minmax(0,1fr);" +
-    "gap:6px;background:#12161b;padding:6px;box-sizing:border-box;overflow:hidden;";
-  container.innerHTML = "";
-  container.appendChild(stage);
-
-  let spread = false;
-  let firstPaintDone = false;
-  let enumerating = false;
-  let paused = false;
-  let disposed = false;
-
-  const decideSpread = () => {
-    spread = !opts.singleColumn && container.clientWidth >= SPREAD_MIN_WIDTH && container.clientWidth / 2 >= MIN_PAGE_WIDTH;
-  };
-
-  const emit = () => {
-    const shown = spread ? 2 : 1;
-    const info: EpubLocateInfo = {
-      cfi: `page-${index}`,
-      percent: total ? Math.min(1, (index + shown) / total) : 0,
-      atStart: index <= 0,
-      atEnd: index + shown >= total,
-      label: `第 ${index + 1}${shown > 1 ? `-${Math.min(index + 2, total)}` : ""} 页`,
-      sectionIndex: index,
-      pageInSection: 1,
-      pagesInSection: shown,
-      globalPage: index + 1,
-      totalPages: total,
-      imageBook: true,
-      spread,
-    };
-    opts.onRelocated(info);
-  };
-
-  let wheelLock = 0;
-  const onWheel = (e: WheelEvent) => {
-    if (disposed) return;
-    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-    if (Math.abs(d) < 8) return;
-    e.preventDefault();
-    const now = Date.now();
-    if (now < wheelLock) return;
-    wheelLock = now + 320;
-    stage.classList.remove("turn-next", "turn-prev", "turn-fade");
-    const comicCls = turnAnimClass(d > 0 ? 1 : -1, opts.transition ?? "slide");
-    if (comicCls) {
-      void stage.offsetWidth;
-      stage.classList.add(comicCls);
-      window.setTimeout(() => stage.classList.remove(comicCls), 300);
-    }
-    index = Math.min(Math.max(index + (d > 0 ? (spread ? 2 : 1) : -(spread ? 2 : 1)), 0), Math.max(total - 1, 0));
-    void paint();
-  };
-  stage.addEventListener("wheel", onWheel, { passive: false });
-
-  const paint = async () => {
-    if (disposed) return;
-    paused = true;
-    decideSpread();
-    const shown = spread ? 2 : 1;
-    stage.innerHTML = "";
-    const cells: { box: HTMLElement; slot: HTMLElement }[] = [];
-
-    for (let k = 0; k < shown; k++) {
-      const cell = document.createElement("div");
-      cell.style.cssText =
-        "min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;";
-      const slot = document.createElement("div");
-      slot.style.cssText = "color:#7b8698;font-size:12px;";
-      slot.textContent = "载入中…";
-      cell.appendChild(slot);
-      stage.appendChild(cell);
-      cells.push({ box: cell, slot });
-    }
-
-    emit();
-
-    for (let k = 0; k < shown; k++) {
-      const idx = index + k;
-      if (idx >= total) break;
-      const url = await getBlob(idx);
-      if (disposed) return;
-      const cell = cells[k];
-      if (!cell.box.isConnected) continue;
-      if (!url) {
-        cell.slot.textContent = "";
-        continue;
-      }
-      const img = document.createElement("img");
-      img.src = url;
-      img.alt = "";
-      img.style.cssText = "max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:block;";
-      cell.box.replaceChildren(img);
-      if (!firstPaintDone) {
-        firstPaintDone = true;
-        opts.onFirstPaint?.();
-      }
-    }
-
-    paused = false;
-
-    // 空闲预取下一跨页，连翻时几乎零等待
-    const ahead = index + (spread ? 2 : 1);
-    for (let k = 0; k < (spread ? 2 : 1); k++) {
-      const idx = ahead + k;
-      if (idx < total) {
-        window.setTimeout(() => { if (!disposed) void getBlob(idx); }, 200);
-      }
-    }
-  };
-
-  /** 后台补全路径表（可被翻页暂停） */
-  const enumerate = async () => {
-    if (enumerating || !remaining) return;
-    enumerating = true;
-    for (let i = 0; i < total; i++) {
-      if (disposed) break;
-      if (paths[i] === null) {
-        while (paused) await sleep(60); // 用户翻页时让路
-        await resolvePath(i);
-        remaining--;
-      }
-      if (i % 8 === 7) await idle();
-    }
-    enumerating = false;
-    // 无论是否有极个别章节解析失败，都把当前结果落盘（失败项记为 ""）
-    if (!disposed) {
-      opts.onPageMap?.({
-        sig,
-        paths: paths.map((p) => p ?? ""),
-        multi: Array.from(multi).sort((a, b) => a - b),
-      });
-    }
-  };
-
-  void paint();
-  // 首屏就绪后再开始后台枚举，避免和首屏抢资源
-  window.setTimeout(() => { void enumerate(); }, 600);
-
-  const step = (dir: 1 | -1) => {
-    const delta = (spread ? 2 : 1) * dir;
-    const next = Math.min(Math.max(index + delta, 0), Math.max(total - 1, 0));
-    if (next === index) return;
-    index = next;
-    void paint();
-  };
-
-  let resizeTimer: number | undefined;
-  const onResize = () => {
-    window.clearTimeout(resizeTimer);
-    resizeTimer = window.setTimeout(() => { void paint(); }, 220);
-  };
-  window.addEventListener("resize", onResize);
-
-  return {
-    next: () => step(1),
-    prev: () => step(-1),
-    percent: () => (total ? Math.min(1, (index + (spread ? 2 : 1)) / total) : 0),
-    atStart: () => index <= 0,
-    atEnd: () => index + (spread ? 2 : 1) >= total,
-    totalPages: () => total,
-    globalPage: () => index + 1,
-    pagination: () => ({ signature: signatureOf(container, spread), perSpine: paths.map(() => 1) }),
-    addHighlight: () => { /* 漫画为整页图，暂不支持文字高亮 */ },
-    removeHighlight: () => { /* 同上 */ },
-    setListenHighlight: () => false, /* 漫画没有可高亮的正文 */
-    canGoBack: () => false,
-    goBack: () => false,
-    display: (cfi: string) => {
-      const m = /^page-(\d+)$/.exec(cfi);
-      if (!m) return;
-      index = Math.min(Math.max(parseInt(m[1], 10), 0), Math.max(total - 1, 0));
-      void paint();
-    },
-    currentLabel: () => `第 ${index + 1} 页`,
-    cfi: () => `page-${index}`,
-    search: async () => [],
-    revealHit: async () => { /* 图片书没有可搜的文本 */ },
-    toc: () => [],
-    setTypography: () => { /* 漫画整页图，无排版参数 */ },
-    percentFor: (cfi: string) => {
-      const m = /^page-(\d+)$/.exec(cfi);
-      const n = m ? parseInt(m[1], 10) : index;
-      return total > 0 ? Math.min(1, (n + 1) / total) : 0;
-    },
-    destroy: () => {
-      disposed = true;
-      window.clearTimeout(resizeTimer);
-      window.removeEventListener("resize", onResize);
-      for (const url of blobs.values()) URL.revokeObjectURL(url);
-      blobs.clear();
-      stage.innerHTML = "";
-      try { book.destroy(); } catch { /* 已销毁 */ }
-    },
-  };
-}
 
 /** 文字书：epub.js 分栏 + 分页缓存 */
 async function openText(
@@ -696,7 +184,8 @@ async function openText(
   const resolveTocTarget = (href: string) => {
     const nav = book.packaging?.navPath || book.packaging?.ncxPath;
     const target = readingTocTarget(href, nav ? book.resolve(nav, false) : book.path?.toString() ?? "");
-    const section = target && spineByPath.get(target.path);
+    if (!target) return undefined;
+    const section = spineByPath.get(target.path);
     return section === undefined ? undefined : { section, fragment: target.fragment };
   };
   let highlightSyncFrame = 0;
@@ -916,18 +405,37 @@ async function openText(
     const doc: Document | undefined = view?.contents?.document;
     if (doc && !(doc as any).__tvDeselectBound) {
       (doc as any).__tvDeselectBound = true;
-      doc.addEventListener("pointerdown", () => opts.onDeselect?.(), true);
-      doc.addEventListener("wheel", onWheel, { passive: false });
+      let lastMoveMark = 0;
+      const markIframeActivity = () => { if (!gone) opts.onActivity?.(); };
+      doc.addEventListener("pointerdown", () => {
+        markIframeActivity();
+        opts.onSurfaceClick?.();
+        opts.onDeselect?.();
+      }, true);
+      doc.addEventListener("wheel", (event) => {
+        markIframeActivity();
+        onWheel(event);
+      }, { passive: false });
       // marks-pane 的 SVG 不接收指针事件，从正文命中实际的逐行高亮矩形。
-      doc.addEventListener("mousemove", (event) => {
-        if (gone || event.buttons || !doc.getSelection()?.isCollapsed) {
+      // 用 rAF 合并高频 mousemove，避免每像素同步触发布局回流。
+      let hoverFrame = 0;
+      let hoverClientX = 0;
+      let hoverClientY = 0;
+      const flushHover = () => {
+        hoverFrame = 0;
+        if (gone || !doc.getSelection()?.isCollapsed) {
+          opts.onHighlightHover?.(null);
+          return;
+        }
+        const highlights = Object.values(view.highlights ?? {}) as any[];
+        if (!highlights.length) {
           opts.onHighlightHover?.(null);
           return;
         }
         const frame = view.iframe.getBoundingClientRect();
-        const x = frame.left + event.clientX;
-        const y = frame.top + event.clientY;
-        for (const item of Object.values(view.highlights ?? {}) as any[]) {
+        const x = frame.left + hoverClientX;
+        const y = frame.top + hoverClientY;
+        for (const item of highlights) {
           for (const rect of item.mark.getClientRects() as DOMRect[]) {
             if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
               opts.onHighlightHover?.({ id: item.element.dataset.id, rect: {
@@ -938,10 +446,32 @@ async function openText(
           }
         }
         opts.onHighlightHover?.(null);
+      };
+      doc.addEventListener("mousemove", (event) => {
+        const now = Date.now();
+        if (now - lastMoveMark >= 1000) {
+          lastMoveMark = now;
+          markIframeActivity();
+        }
+        if (gone || event.buttons || !doc.getSelection()?.isCollapsed) {
+          if (hoverFrame) { window.cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+          opts.onHighlightHover?.(null);
+          return;
+        }
+        hoverClientX = event.clientX;
+        hoverClientY = event.clientY;
+        if (!hoverFrame) hoverFrame = window.requestAnimationFrame(flushHover);
       });
-      doc.addEventListener("mouseleave", () => opts.onHighlightHover?.(null));
+      doc.addEventListener("mouseleave", () => {
+        if (hoverFrame) { window.cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+        opts.onHighlightHover?.(null);
+      });
       doc.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") opts.onDeselect?.();
+        markIframeActivity();
+        if (event.key === "Escape") {
+          opts.onSurfaceClick?.();
+          opts.onDeselect?.();
+        }
       });
       // 松手就出字板：不等 epub.js 的 250ms 防抖
       doc.addEventListener("mouseup", () => reportSelection(view?.contents));
@@ -980,6 +510,9 @@ async function openText(
     playTurn(d > 0 ? 1 : -1);
   };
   stage.addEventListener("wheel", onWheel, { passive: false });
+  stage.addEventListener("pointerdown", (e) => {
+    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-note-marker"))) opts.onSurfaceClick?.();
+  });
 
   /** 应用排版：主题 + 字号 + 行距 */
   const applyTypography = (t: Typography) => {
@@ -1591,118 +1124,5 @@ export async function measureEpubPages(
     return { signature: `${Math.round(width)}x${Math.round(height)}`, perSpine };
   } finally {
     try { book.destroy(); } catch { /* 已销毁 */ }
-  }
-}
-
-/**
- * 从 EPUB 内取封面图字节。
- *
- * 不用 epub.js 的 coverUrl()：它要靠 archive.createUrl 建 blob URL，
- * 遇到部分书（例如这本漫画）会报 File not found，封面就空了。
- * 这里直接读 zip：container.xml → OPF → 按 5 条规则挑封面 →
- * 取该条目字节，全程不解压整包。
- */
-export async function extractEpubCover(bytes: ArrayBuffer): Promise<Uint8Array | undefined> {
-  let book: Book | undefined;
-  try {
-    book = ePub(bytes);
-    await book.ready;
-    const zip: any = (book as any).archive?.zip;
-    if (!zip || typeof zip.file !== "function") return undefined;
-
-    /** 规范化路径：消掉 ./ 与 ../，去掉前导斜杠 */
-    const norm = (p: string): string => {
-      const out: string[] = [];
-      for (const seg of p.split("/")) {
-        if (!seg || seg === ".") continue;
-        if (seg === "..") { out.pop(); continue; }
-        out.push(seg);
-      }
-      return out.join("/");
-    };
-    const join = (base: string, href: string): string => {
-      let h = href.trim();
-      try { h = decodeURIComponent(h); } catch { /* 原样用 */ }
-      return norm(h.startsWith("/") ? h.slice(1) : base + h);
-    };
-    const readText = async (p: string): Promise<string> => {
-      const f = zip.file(p);
-      return f && f.dir === false ? ((await f.async("string")) as string) : "";
-    };
-    /** 封面页（xhtml）里的第一张图 */
-    const imagesInPage = async (pagePath: string): Promise<string[]> => {
-      const html = await readText(pagePath);
-      if (!html) return [];
-      const dir = pagePath.includes("/") ? pagePath.slice(0, pagePath.lastIndexOf("/") + 1) : "";
-      const out: string[] = [];
-      for (const m of html.matchAll(/<img[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) out.push(join(dir, m[1]));
-      for (const m of html.matchAll(/<image[^>]*\bxlink:href\s*=\s*["']([^"']+)["']/gi)) out.push(join(dir, m[1]));
-      return out;
-    };
-
-    const container = await readText("META-INF/container.xml");
-    const opfPathMatch = /<rootfile[^>]*full-path\s*=\s*["']([^"']+)["']/i.exec(container);
-    if (!opfPathMatch) return undefined;
-    const opfPath = norm(opfPathMatch[1]);
-    const opf = await readText(opfPath);
-    if (!opf) return undefined;
-    const baseDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
-
-    const doc = new DOMParser().parseFromString(opf, "application/xml");
-    const items = Array.from(doc.getElementsByTagName("item")).map((el) => {
-      const href = el.getAttribute("href") ?? "";
-      return {
-        id: el.getAttribute("id") ?? "",
-        type: el.getAttribute("media-type") ?? "",
-        props: el.getAttribute("properties") ?? "",
-        path: join(baseDir, href),
-      };
-    });
-    const isImg = (t: string): boolean => /^image\//i.test(t);
-    const coverId = Array.from(doc.getElementsByTagName("meta"))
-      .find((m) => (m.getAttribute("name") ?? "").toLowerCase() === "cover")
-      ?.getAttribute("content") ?? "";
-
-    const candidates: string[] = [];
-
-    // ① manifest 里 properties="cover-image"（EPUB3 标准写法）
-    for (const it of items) if (isImg(it.type) && /\bcover-image\b/.test(it.props)) candidates.push(it.path);
-
-    // ② <meta name="cover" content="id">（EPUB2 老写法，国内书最常见）
-    if (coverId) {
-      const it = items.find((x) => x.id === coverId);
-      if (it && isImg(it.type)) candidates.push(it.path);
-    }
-
-    // ③ guide 的 type="cover"，href 可能是图片，也可能是封面页
-    const guide = Array.from(doc.getElementsByTagName("reference"))
-      .find((r) => (r.getAttribute("type") ?? "").toLowerCase() === "cover");
-    if (guide) {
-      const p = join(baseDir, guide.getAttribute("href") ?? "");
-      const it = items.find((x) => x.path === p);
-      if (it && isImg(it.type)) candidates.push(p);
-      else if (/\.x?html?$/i.test(p)) candidates.push(...(await imagesInPage(p)));
-    }
-
-    // ④ 文件名里带 cover / front 的图片
-    for (const it of items) if (isImg(it.type) && /(^|\/)(cover|front)/i.test(it.path)) candidates.push(it.path);
-
-    // ⑤ spine 第一页里的第一张图（漫画常把封面做成纯图片页）
-    const firstRef = doc.getElementsByTagName("itemref")[0]?.getAttribute("idref") ?? "";
-    const firstItem = items.find((x) => x.id === firstRef);
-    if (firstItem && /\.x?html?$/i.test(firstItem.path)) candidates.push(...(await imagesInPage(firstItem.path)));
-
-    for (const p of candidates) {
-      const f = zip.file(p);
-      if (!f || f.dir !== false) continue;
-      const buf: Uint8Array = await f.async("uint8array");
-      // 太小的多半是分隔符/透明占位图
-      if (buf && buf.length > 1024) return buf;
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  } finally {
-    try { book?.destroy(); } catch { /* 已销毁 */ }
   }
 }

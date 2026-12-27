@@ -95,6 +95,24 @@ async function readLibraryFile(): Promise<LibraryFile> {
 }
 
 let libraryWrites: Promise<void> = Promise.resolve();
+const fileWrites = new Map<string, Promise<void>>();
+
+/** 按文件名串行并采用「临时文件 + rename」原子落盘，避免并发覆盖或崩溃半写。 */
+function writeJsonAtomic(filename: string, snapshot: string): Promise<void> {
+  const prev = fileWrites.get(filename) ?? Promise.resolve();
+  const write = prev.then(async () => {
+    const { fs, dir } = await native();
+    const temp = `${dir}/${filename}.tmp`;
+    await fs.writeTextFile(temp, snapshot);
+    await fs.rename(temp, `${dir}/${filename}`);
+  });
+  const settled = write.catch(() => {});
+  fileWrites.set(filename, settled);
+  void settled.then(() => {
+    if (fileWrites.get(filename) === settled) fileWrites.delete(filename);
+  });
+  return write;
+}
 
 function writeLibraryFile(data: LibraryFile): Promise<void> {
   // 在入队时取快照，防止排队期间内存里的对象继续发生变化。
@@ -192,19 +210,37 @@ export async function removeBook(id: string): Promise<void> {
   delete progress[id];
 
   if (isTauri) {
-    if (target?.filePath) {
-      try {
-        const { fs } = await native();
-        if (await fs.exists(target.filePath)) await fs.remove(target.filePath);
-      } catch {
-        /* 文件可能已被手动删除 */
-      }
+    try {
+      const { fs, dir } = await native();
+      const paths = new Set<string>([
+        ...(target?.filePath ? [target.filePath] : []),
+        ...(target ? [`${dir}/${id}.${target.kind}`] : []),
+        `${dir}/${id}.cover`,
+        `${dir}/${annotationsPath(id)}`,
+        `${dir}/${bookmarksPath(id)}`,
+      ]);
+      await Promise.all(
+        [...paths].map(async (p) => {
+          try {
+            if (await fs.exists(p)) await fs.remove(p);
+          } catch {
+            /* 文件可能已被手动删除或无权限 */
+          }
+        }),
+      );
+    } catch {
+      /* 忽略目录清理失败 */
     }
     await writeLibraryFile({ version: 1, books, progress });
   } else {
     localStorage.setItem(LIB_KEY, JSON.stringify(books));
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
-    await idb("readwrite", (s) => s.delete(id)).catch(() => {});
+    await Promise.all([
+      idb("readwrite", (s) => s.delete(id)).catch(() => {}),
+      idbCover("readwrite", (s) => s.delete(id)).catch(() => {}),
+      idbAnnotations("readwrite", (s) => s.delete(id)).catch(() => {}),
+      idbBookmarks("readwrite", (s) => s.delete(id)).catch(() => {}),
+    ]);
   }
   await clearReadingIndex(id).catch(() => {});
 }
@@ -519,8 +555,7 @@ export async function loadBookmarks(bookId: string): Promise<Bookmark[]> {
 
 export async function saveBookmarks(bookId: string, list: Bookmark[]): Promise<void> {
   if (isTauri) {
-    const { fs, dir } = await native();
-    await fs.writeTextFile(`${dir}/${bookmarksPath(bookId)}`, JSON.stringify(list, null, 2));
+    await writeJsonAtomic(bookmarksPath(bookId), JSON.stringify(list, null, 2));
     return;
   }
   try {
@@ -532,9 +567,32 @@ export async function saveBookmarks(bookId: string, list: Bookmark[]): Promise<v
 
 export async function saveAnnotations(bookId: string, list: Highlight[]): Promise<void> {
   if (isTauri) {
-    const { fs, dir } = await native();
-    await fs.writeTextFile(`${dir}/${annotationsPath(bookId)}`, JSON.stringify(list, null, 2));
+    await writeJsonAtomic(annotationsPath(bookId), JSON.stringify(list, null, 2));
     return;
   }
   await idbAnnotations("readwrite", (s) => s.put(list, bookId));
+}
+
+/* ================= 阅读统计 ================= */
+
+const STATS_FILE = "stats.json";
+
+export async function loadReadingStats(): Promise<Record<string, number>> {
+  if (!isTauri) return {};
+  try {
+    const { fs, dir } = await native();
+    const file = `${dir}/${STATS_FILE}`;
+    if (!(await fs.exists(file))) return {};
+    const parsed = JSON.parse(await fs.readTextFile(file));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, number>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveReadingStats(log: Record<string, number>): Promise<void> {
+  if (!isTauri) return;
+  await writeJsonAtomic(STATS_FILE, JSON.stringify(log, null, 2));
 }

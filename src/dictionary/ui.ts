@@ -101,6 +101,12 @@ export function initDictionary(saveNote: (selection: ReadingAnchor, snapshot: Di
       if (token === revision) { body.className = "ai-body error"; body.textContent = `保存失败：${(error as Error).message}`; }
     } finally { if (token === revision) { saving = false; sources.disabled = false; save.disabled = saved.has(index); save.textContent = saved.has(index) ? "已补充" : "补充到批注"; } }
   });
+  document.addEventListener("mousedown", (event) => {
+    const target = event.target as Node | null;
+    if (!box.hidden && target && !box.contains(target) && !(target instanceof Element && target.closest("#hlDictionary"))) {
+      closeDictionary();
+    }
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !box.hidden) { event.preventDefault(); event.stopImmediatePropagation(); closeDictionary(); }
   }, true);

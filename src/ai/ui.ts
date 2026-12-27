@@ -135,6 +135,12 @@ export function initReadingAi(save: (selection: ReadingAnchor, output: string) =
       if (current === anchor) { saving = false; busy(); }
     }
   });
+  document.addEventListener("mousedown", (event) => {
+    const target = event.target as Node | null;
+    if (!box.hidden && target && !box.contains(target) && !(target instanceof Element && target.closest("#hlAi, #dictionaryAi"))) {
+      closeReadingAi();
+    }
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !box.hidden) {
       event.preventDefault(); event.stopImmediatePropagation(); closeReadingAi();

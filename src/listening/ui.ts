@@ -98,8 +98,9 @@ async function seek(index: number): Promise<void> {
 /** Capture the book/CFI before any await: later page turns must never change this task. */
 export async function listenFrom(cfi?: string, fromStart = false, prepareOnly = false): Promise<void> {
   const current = ctx?.current();
+  const speechChapter = current?.reader?.speechChapter;
   showPlayer();
-  if (!current?.reader?.speechChapter) { report(new Error('目前支持文字 EPUB；这一页没有可朗读的正文。')); return; }
+  if (!current || !speechChapter) { report(new Error('目前支持文字 EPUB；这一页没有可朗读的正文。')); return; }
   const attempt = ++prepareVersion;
   const { book, reader } = current, anchor = cfi || reader.cfi();
   preparing = true; wantsPlay = false; finished = false; audio.pause();
@@ -107,7 +108,7 @@ export async function listenFrom(cfi?: string, fromStart = false, prepareOnly = 
   stopped(); playerError = ''; render();
   await saved;
   try {
-    const chapter = await reader.speechChapter({ cfi: anchor, fromStart });
+    const chapter = await speechChapter({ cfi: anchor, fromStart });
     const signature = `${book.id}:${book.size}:${book.mtime}`;
     let hash = fingerprints.get(signature);
     if (!hash) {
@@ -135,7 +136,7 @@ function syncHighlight(): void {
   const handle = ctx.current()?.reader;
   if (!handle || typeof handle.setListenHighlight !== 'function') return;
   const task = state?.task, segment = task?.segments?.[task.listenIndex];
-  if (!segment || !wantsPlay || $('listenPlayer').hidden && !wantsPlay) {
+  if (!segment || !wantsPlay) {
     if (highlightKey) { handle.setListenHighlight(null); highlightKey = ''; }
     return;
   }
@@ -153,6 +154,15 @@ function paintSegment(cfi: string, key: string, attempt: number): void {
   if (painted || attempt >= 4) return;
   window.setTimeout(() => paintSegment(cfi, key, attempt + 1), 400 + attempt * 300);
 }
+export function closeListeningMenu(): void {
+  const menu = document.getElementById('listenMenu');
+  if (menu) menu.hidden = true;
+}
+
+export function isListeningActive(): boolean {
+  return initialized && wantsPlay && !!audio && !audio.paused && !audio.ended;
+}
+
 /** 退出书籍 / 关闭听书：停播、记住位置、清高亮、收起弹窗，并结束 python 进程（停掉后台生成、释放显存） */
 let stopping = false;
 export async function stopListening(): Promise<void> {
@@ -180,6 +190,18 @@ function clearHighlight(): void {
   highlightKey = '';
 }
 
+function renderPlaybackProgress(): void {
+  if (!initialized) return;
+  const task = state?.task, segment = task?.segments?.[task.listenIndex];
+  const range = $<HTMLInputElement>('listenSeek');
+  const duration = segment?.duration || 0;
+  range.disabled = !segment?.ready;
+  range.max = String(duration);
+  const current = loaded?.task === task?.id && loaded?.index === task?.listenIndex ? audio.currentTime : task?.offset || 0;
+  if (document.activeElement !== range) range.value = String(current);
+  $('listenTime').textContent = `${clock(Number(range.value))} / ${clock(duration)}`;
+}
+
 function render(): void {
   if (!initialized) return;
   const task = state?.task, segment = task?.segments?.[task.listenIndex];
@@ -189,7 +211,7 @@ function render(): void {
   const waiting = wantsPlay && !segment?.ready;
   const progress = task ? `第 ${task.listenIndex + 1} / ${task.total} 段 · 已准备 ${task.completed} 段` : '';
   const status = playerError || (preparing ? '正在读取正文…' : finished ? '本章已听完' : task?.error ||
-    (waiting ? (state.engine.message || '正在准备这一段…') : progress || '选择正文，点击「从这里听」开始。'));
+    (waiting ? (state?.engine.message || '正在准备这一段…') : progress || '选择正文，点击「从这里听」开始。'));
   $('listenStatus').textContent = status;
   $('listenStatus').classList.toggle('error', !!playerError || !!task?.error);
   $('listenPlay').innerHTML = `<svg viewBox="0 0 24 24">${wantsPlay ? pauseIcon : playIcon}</svg>`;
@@ -199,10 +221,7 @@ function render(): void {
   $<HTMLButtonElement>('listenPrev').disabled = !task || task.listenIndex === 0;
   $<HTMLButtonElement>('listenNext').disabled = !task || task.listenIndex >= task.total - 1;
   $('listenQuote').textContent = segment?.text || '';
-  const range = $<HTMLInputElement>('listenSeek');
-  range.disabled = !segment?.ready; range.max = String(segment?.duration || 0);
-  if (document.activeElement !== range) range.value = String(loaded?.task === task?.id && loaded?.index === task?.listenIndex ? audio.currentTime : task?.offset || 0);
-  $('listenTime').textContent = `${clock(Number(range.value))} / ${clock(segment?.duration || 0)}`;
+  renderPlaybackProgress();
   const generating = task?.status === 'preparing' || task?.status === 'queued';
   $('listenPrepare').textContent = generating ? '暂停准备' : task?.status === 'ready' ? '本章已准备' : '继续准备';
   $<HTMLButtonElement>('listenPrepare').disabled = !task || task.status === 'ready';
@@ -214,7 +233,13 @@ function render(): void {
 async function poll(): Promise<void> {
   if (polling) return;
   const paneVisible = !document.querySelector<HTMLElement>('.sp-pane[data-pane="listening"]')?.hidden && !$('settingsView').hidden;
-  if (!state && $('listenPlayer').hidden && !paneVisible && !prepareRequested) return;
+  const playerVisible = !$('listenPlayer').hidden;
+  const activeWork = config?.installStatus === 'installing'
+    || state?.model.status === 'downloading'
+    || state?.task?.status === 'queued'
+    || state?.task?.status === 'preparing';
+  // 闲置时（播放器与听书设置都隐藏，且没有播放/下载/合成任务）不轮询，也不拉起 Python 进程。
+  if (!playerVisible && !paneVisible && !prepareRequested && !wantsPlay && !activeWork) return;
   polling = true; const startVersion = version;
   try {
     if (!config?.available) {
@@ -277,7 +302,7 @@ export function initListeningUI(context: Context): void {
     if (loaded) { audio.currentTime = Number($<HTMLInputElement>('listenSeek').value); await persist(); }
   }));
   audio.addEventListener('timeupdate', () => {
-    render();
+    renderPlaybackProgress();
     if (wantsPlay && Date.now() - lastSaved > 5000) { lastSaved = Date.now(); void persist().catch(report); }
   });
   audio.addEventListener('ended', safe(async () => {
@@ -287,7 +312,20 @@ export function initListeningUI(context: Context): void {
     else { wantsPlay = false; await persist(false); finished = true; render(); }
   }));
   audio.addEventListener('error', () => { if (loaded) { wantsPlay = false; report(new Error('音频播放失败，请重试这一段。')); } });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') $('listenMenu').hidden = true; });
+  document.addEventListener('mousedown', event => {
+    const menu = $('listenMenu');
+    const target = event.target as Node | null;
+    if (!menu.hidden && target && !menu.contains(target) && !(target instanceof Element && target.closest('#listenMore'))) {
+      menu.hidden = true;
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !$('listenMenu').hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      $('listenMenu').hidden = true;
+    }
+  }, true);
   window.addEventListener('pagehide', () => {
     audio.pause();
     void persist(false).catch(() => {});
@@ -305,11 +343,9 @@ export function initListeningUI(context: Context): void {
       void stopListening().catch(() => {});
     }).observe(readerView, { attributes: true, attributeFilter: ['hidden'] });
   }
-  // Restore metadata without loading the GPU model. Playback remains an explicit user action.
-  const initialVersion = version;
+  // 启动时只检查本地环境状态，不主动拉起 Python worker；用户点开听书或进入设置时再连。
   void rpc<ListeningConfig>({ action: 'config' }).then(value => {
     config = value;
-    if (value.available) return rpc<ListeningSnapshot>({ action: 'snapshot' }).then(snapshot => { if (initialVersion === version) { state = snapshot; render(); } });
   }).catch(() => {});
   render();
 }

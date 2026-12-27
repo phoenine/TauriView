@@ -7,6 +7,19 @@ use std::sync::{Arc, Mutex};
 
 type AiTasks = Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>;
 
+/// 复用同一个 HTTP Client（连接池 + TLS 会话），避免每次 AI 请求重建客户端。
+struct AiClient(reqwest::Client);
+
+fn validate_book_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 80
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("无效的书籍标识".into());
+    }
+    Ok(())
+}
+
 /// 双击 .epub/.pdf 启动时，命令行里的文件路径先存这里，前端就绪后再取走。
 #[derive(Default)]
 struct PendingFile(Mutex<Option<String>>);
@@ -37,6 +50,7 @@ struct AiReply {
 #[tauri::command]
 fn start_ai_request(
     tasks: tauri::State<'_, AiTasks>,
+    http: tauri::State<'_, AiClient>,
     id: String,
     base: String,
     key: String,
@@ -55,12 +69,9 @@ fn start_ai_request(
     }
     let cleanup = registry.clone();
     let task_id = id.clone();
+    let client = http.0.clone();
     let task = tauri::async_runtime::spawn(async move {
         let response: Result<(Option<String>, Option<String>), String> = async {
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(120))
-                .redirect(reqwest::redirect::Policy::none())
-                .build().map_err(|_| "无法初始化 HTTP 客户端".to_string())?;
             let mut request = client.post(url).json(&body);
             if !key.trim().is_empty() { request = request.bearer_auth(key.trim()); }
             let mut response = request.send().await.map_err(|e| {
@@ -220,48 +231,54 @@ fn find_duplicate(
 
 /// 把用户选中的书复制进书库目录。
 /// 这样前端只碰 $APPDATA 下的文件，fs scope 不必再放开 "**"。
+/// 放到 blocking 线程池执行，避免大文件查重与复制阻塞窗口主线程。
 #[tauri::command]
-fn import_book(app: tauri::AppHandle, src: String, id: String) -> Result<ImportedFile, String> {
-    let src_path = std::path::PathBuf::from(&src);
-    let ext = src_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if ext != "epub" && ext != "pdf" {
-        return Err(format!("不支持的文件类型：{ext}"));
-    }
-
+async fn import_book(app: tauri::AppHandle, src: String, id: String) -> Result<ImportedFile, String> {
+    validate_book_id(&id)?;
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("books");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-
-    // 同一个文件再次双击：不再复制第二份，直接复用书库里已有的那本
-    if let Some((existing, path)) = find_duplicate(&dir, &src_path, &ext) {
-        if let Ok(meta) = std::fs::metadata(&path) {
-            return Ok(ImportedFile {
-                path: path.to_string_lossy().to_string(),
-                size: meta.len(),
-                mtime: mtime_millis(&meta),
-                duplicate_id: Some(existing),
-            });
+    tauri::async_runtime::spawn_blocking(move || {
+        let src_path = std::path::PathBuf::from(&src);
+        let ext = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext != "epub" && ext != "pdf" {
+            return Err(format!("不支持的文件类型：{ext}"));
         }
-    }
 
-    let dest = dir.join(format!("{id}.{ext}"));
-    std::fs::copy(&src_path, &dest).map_err(|e| format!("复制失败：{e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    let meta = std::fs::metadata(&dest).map_err(|e| e.to_string())?;
+        // 同一个文件再次双击：不再复制第二份，直接复用书库里已有的那本
+        if let Some((existing, path)) = find_duplicate(&dir, &src_path, &ext) {
+            if let Ok(meta) = std::fs::metadata(&path) {
+                return Ok(ImportedFile {
+                    path: path.to_string_lossy().to_string(),
+                    size: meta.len(),
+                    mtime: mtime_millis(&meta),
+                    duplicate_id: Some(existing),
+                });
+            }
+        }
 
-    Ok(ImportedFile {
-        path: dest.to_string_lossy().to_string(),
-        size: meta.len(),
-        mtime: mtime_millis(&meta),
-        duplicate_id: None,
+        let dest = dir.join(format!("{id}.{ext}"));
+        std::fs::copy(&src_path, &dest).map_err(|e| format!("复制失败：{e}"))?;
+
+        let meta = std::fs::metadata(&dest).map_err(|e| e.to_string())?;
+
+        Ok(ImportedFile {
+            path: dest.to_string_lossy().to_string(),
+            size: meta.len(),
+            mtime: mtime_millis(&meta),
+            duplicate_id: None,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 枚举本机已安装的字体族（GDI EnumFontFamiliesEx），给前端的字体下拉框用
@@ -400,12 +417,28 @@ mod tests {
         assert!(same_content(&a, &a));
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// 书籍 ID 必须是安全文件名，防止路径穿越
+    #[test]
+    fn validate_book_id_rejects_traversal() {
+        assert!(validate_book_id("550e8400-e29b-41d4-a716-446655440000").is_ok());
+        assert!(validate_book_id("book_123").is_ok());
+        assert!(validate_book_id("").is_err());
+        assert!(validate_book_id("../escape").is_err());
+        assert!(validate_book_id("a\\b").is_err());
+        assert!(validate_book_id("a/b").is_err());
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let ai_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("无法初始化 HTTP 客户端");
     tauri::Builder::default()
         .manage(AiTasks::default())
+        .manage(AiClient(ai_client))
         .manage(dictionary::DictionaryState::default())
         .manage(tts::TtsState::default())
         .manage(PendingFile::default())
@@ -417,7 +450,9 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(path) = first_book_arg(argv) {
                 if let Some(state) = app.try_state::<PendingFile>() {
-                    *state.0.lock().unwrap() = Some(path);
+                    if let Ok(mut guard) = state.0.lock() {
+                        *guard = Some(path);
+                    }
                 }
             }
             if let Some(window) = app.get_webview_window("main") {
@@ -431,7 +466,9 @@ pub fn run() {
             // 首次启动就是双击文件进来的：存下路径，前端 boot 完再取
             if let Some(path) = first_book_arg(std::env::args()) {
                 if let Some(state) = app.try_state::<PendingFile>() {
-                    *state.0.lock().unwrap() = Some(path);
+                    if let Ok(mut guard) = state.0.lock() {
+                        *guard = Some(path);
+                    }
                 }
             }
             Ok(())

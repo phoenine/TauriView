@@ -61,7 +61,7 @@ test('empty path, empty results and browser mode never invoke file export', asyn
 
 test('settings validate and persist the path, retaining the prior value on invalid input', async () => {
   const config = setup(true);
-  assert.equal(config.get(), 'C:\\Users\\spark\\Reading');
+  assert.equal(config.get(), '');
   assert.equal(await config.save('  "D:\\My Vault"  '), 'D:\\My Vault');
   assert.equal(config.calls[0].command, 'validate_obsidian_vault');
   assert.equal(config.calls[0].args.vault, 'D:\\My Vault');

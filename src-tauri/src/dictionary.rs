@@ -1,6 +1,6 @@
 use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs::{self, File}, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::HashMap, fs::{self, File}, io::{self, Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use tauri::Manager;
 
 const MAX_INDEX: u64 = 128 * 1024 * 1024;
@@ -30,7 +30,12 @@ struct Dictionary {
     data: PathBuf,
 }
 #[derive(Default)]
-pub struct DictionaryState(Mutex<HashMap<String, Dictionary>>);
+struct DictionaryStore {
+    loaded: bool,
+    maps: HashMap<String, Dictionary>,
+}
+#[derive(Default, Clone)]
+pub struct DictionaryState(Arc<Mutex<DictionaryStore>>);
 
 #[derive(Clone, Serialize)]
 pub struct Section { pub format: String, pub text: String }
@@ -49,6 +54,20 @@ fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
     reader.take(max + 1).read_to_end(&mut data).map_err(|e| format!("解码失败：{e}"))?;
     if data.len() as u64 > max { return Err("词典文件超过支持的大小".into()); }
     Ok(data)
+}
+/// 流式解压/复制到目标文件，避免大词典正文（最高 1 GiB）整包读进内存。
+fn copy_bounded(from: &Path, to: &Path, max: u64) -> Result<u64> {
+    let file = File::open(from).map_err(|e| format!("无法读取 {}：{e}", from.display()))?;
+    let compressed = matches!(from.extension().and_then(|x| x.to_str()), Some("gz" | "dz"));
+    let reader: Box<dyn Read> = if compressed { Box::new(MultiGzDecoder::new(file)) } else { Box::new(file) };
+    let mut out = File::create(to).map_err(|e| e.to_string())?;
+    let written = io::copy(&mut reader.take(max + 1), &mut out).map_err(|e| format!("解码失败：{e}"))?;
+    if written > max {
+        drop(out);
+        let _ = fs::remove_file(to);
+        return Err("词典文件超过支持的大小".into());
+    }
+    Ok(written)
 }
 fn field<'a>(bytes: &'a [u8], at: &mut usize, length: usize) -> Result<&'a [u8]> {
     let end = at.checked_add(length).filter(|end| *end <= bytes.len()).ok_or("词典数据被截断")?;
@@ -101,14 +120,13 @@ fn load(path: &Path, id: String, kind: String, builtin: bool, enabled: bool) -> 
     let expected_size: usize = meta.get("idxfilesize").ok_or("缺少索引大小")?.parse().map_err(|_| "无效索引大小")?;
     if expected_size != bytes.len() { return Err("词典索引大小不匹配".into()); }
     let mut data = path.with_extension("dict");
-    // dictzip 在第一次使用时展开成缓存副本；以后只按偏移读取词条。
+    // dictzip 在第一次使用时流式展开成缓存副本；以后只按偏移读取词条。
     if !data.exists() {
         let compressed = path.with_extension("dict.dz");
         let cache = path.with_extension("dict.cache");
         if !cache.exists() {
-            let decoded = read_bounded(&compressed, MAX_DICT)?;
             let temporary = path.with_extension("dict.cache.tmp");
-            fs::write(&temporary, decoded).map_err(|e| e.to_string())?;
+            copy_bounded(&compressed, &temporary, MAX_DICT)?;
             fs::rename(&temporary, &cache).map_err(|e| e.to_string())?;
         }
         data = cache;
@@ -158,23 +176,33 @@ fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 fn ensure_loaded(app: &tauri::AppHandle, state: &DictionaryState) -> Result<()> {
+    {
+        let store = state.0.lock().map_err(|e| e.to_string())?;
+        if store.loaded {
+            return Ok(());
+        }
+    }
     let root = root(app)?;
-    let manifest_path = app.path().resource_dir().map_err(|e| e.to_string())?.join("dictionaries/manifest.json");
+    let resource_root = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let manifest_path = resource_root.join("dictionaries/manifest.json");
     let manifest: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(manifest_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let prefs = preferences(&root);
-    let mut maps = state.0.lock().map_err(|e| e.to_string())?;
-    maps.retain(|id, dict| !dict.info.builtin || manifest.iter().any(|entry| entry["id"].as_str() == Some(id.as_str())));
+    let mut store = state.0.lock().map_err(|e| e.to_string())?;
+    if store.loaded {
+        return Ok(());
+    }
+    store.maps.retain(|id, dict| !dict.info.builtin || manifest.iter().any(|entry| entry["id"].as_str() == Some(id.as_str())));
     for entry in manifest {
         let id = entry["id"].as_str().ok_or("词典清单损坏")?;
         validate_id(id)?;
         let enabled = *prefs.get(id).unwrap_or(&true);
         let dir = root.join(id); fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let source_dir = app.path().resource_dir().map_err(|e| e.to_string())?.join(format!("dictionaries/{id}"));
+        let source_dir = resource_root.join(format!("dictionaries/{id}"));
         let update = fs::read(source_dir.join(format!("{id}.ifo"))).ok() != fs::read(dir.join(format!("{id}.ifo"))).ok();
         if !update {
-            if let Some(dict) = maps.get_mut(id) { dict.info.enabled = enabled; continue; }
+            if let Some(dict) = store.maps.get_mut(id) { dict.info.enabled = enabled; continue; }
         }
-        maps.remove(id);
+        store.maps.remove(id);
         if update {
             let cache = dir.join(format!("{id}.dict.cache"));
             if cache.exists() { fs::remove_file(cache).map_err(|e| e.to_string())?; }
@@ -186,64 +214,78 @@ fn ensure_loaded(app: &tauri::AppHandle, state: &DictionaryState) -> Result<()> 
             if update || !target.exists() { fs::copy(source, target).map_err(|e| e.to_string())?; }
         }
         let dict = load(&dir.join(format!("{id}.ifo")), id.into(), entry["kind"].as_str().unwrap_or("chinese").into(), true, enabled)?;
-        maps.insert(id.into(), dict);
+        store.maps.insert(id.into(), dict);
     }
     for item in fs::read_dir(&root).map_err(|e| e.to_string())? {
         let path = item.map_err(|e| e.to_string())?.path();
         let Some(id) = path.file_name().and_then(|x| x.to_str()).filter(|x| x.starts_with("custom-")) else { continue; };
-        if maps.contains_key(id) { continue; }
+        if store.maps.contains_key(id) { continue; }
         let kind = fs::read_to_string(path.join("kind.txt")).unwrap_or_else(|_| "chinese".into());
         let dict = load(&path.join("dictionary.ifo"), id.into(), kind, false, *prefs.get(id).unwrap_or(&true))?;
-        maps.insert(id.into(), dict);
+        store.maps.insert(id.into(), dict);
     }
+    store.loaded = true;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn list_dictionaries(app: tauri::AppHandle, state: tauri::State<'_, DictionaryState>) -> Result<Vec<PackInfo>> {
-    ensure_loaded(&app, &state)?;
-    let mut list: Vec<_> = state.0.lock().map_err(|e| e.to_string())?.values().map(|dict| dict.info.clone()).collect();
-    list.sort_by(|a, b| a.id.cmp(&b.id)); Ok(list)
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_loaded(&app, &state)?;
+        let mut list: Vec<_> = state.0.lock().map_err(|e| e.to_string())?.maps.values().map(|dict| dict.info.clone()).collect();
+        list.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(list)
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn set_dictionary_enabled(app: tauri::AppHandle, state: tauri::State<'_, DictionaryState>, id: String, enabled: bool) -> Result<()> {
-    validate_id(&id)?; ensure_loaded(&app, &state)?;
-    let root = root(&app)?;
-    let mut maps = state.0.lock().map_err(|e| e.to_string())?;
-    let dict = maps.get_mut(&id).ok_or("找不到词典")?;
-    let mut prefs = preferences(&root); prefs.insert(id, enabled);
-    let temp = root.join("enabled.json.tmp");
-    fs::write(&temp, serde_json::to_vec(&prefs).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    fs::rename(temp, root.join("enabled.json")).map_err(|e| e.to_string())?;
-    dict.info.enabled = enabled; Ok(())
+    validate_id(&id)?;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_loaded(&app, &state)?;
+        let root = root(&app)?;
+        let mut store = state.0.lock().map_err(|e| e.to_string())?;
+        let dict = store.maps.get_mut(&id).ok_or("找不到词典")?;
+        let mut prefs = preferences(&root); prefs.insert(id, enabled);
+        let temp = root.join("enabled.json.tmp");
+        fs::write(&temp, serde_json::to_vec(&prefs).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        fs::rename(temp, root.join("enabled.json")).map_err(|e| e.to_string())?;
+        dict.info.enabled = enabled;
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn import_dictionary(app: tauri::AppHandle, state: tauri::State<'_, DictionaryState>, path: String, kind: String) -> Result<PackInfo> {
     if !matches!(kind.as_str(), "english" | "chinese" | "idiom") { return Err("请选择词典类别".into()); }
-    let source = PathBuf::from(path);
-    if source.extension().and_then(|x| x.to_str()) != Some("ifo") { return Err("请选择解压后的 .ifo 文件".into()); }
-    let root = root(&app)?;
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-    let id = format!("custom-{nonce}");
-    let stage = root.join(format!(".import-{nonce}")); fs::create_dir(&stage).map_err(|e| e.to_string())?;
-    let result = (|| {
-        for (plain, compressed, max) in [("ifo", "ifo", 65536), ("idx", "idx.gz", MAX_INDEX), ("dict", "dict.dz", MAX_DICT)] {
-            let from = if source.with_extension(plain).exists() { source.with_extension(plain) } else { source.with_extension(compressed) };
-            let data = read_bounded(&from, max)?;
-            fs::write(stage.join(format!("dictionary.{plain}")), data).map_err(|e| e.to_string())?;
-        }
-        if source.with_extension("syn").exists() { fs::write(stage.join("dictionary.syn"), read_bounded(&source.with_extension("syn"), MAX_INDEX)?).map_err(|e| e.to_string())?; }
-        fs::write(stage.join("kind.txt"), &kind).map_err(|e| e.to_string())?;
-        let mut dictionary = load(&stage.join("dictionary.ifo"), id.clone(), kind, false, true)?;
-        let target = root.join(&id);
-        fs::rename(&stage, &target).map_err(|e| e.to_string())?;
-        dictionary.data = target.join("dictionary.dict");
-        let info = dictionary.info.clone();
-        state.0.lock().map_err(|e| e.to_string())?.insert(id, dictionary);
-        Ok(info)
-    })();
-    if result.is_err() { let _ = fs::remove_dir_all(&stage); }
-    result
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = PathBuf::from(path);
+        if source.extension().and_then(|x| x.to_str()) != Some("ifo") { return Err("请选择解压后的 .ifo 文件".into()); }
+        let root = root(&app)?;
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+        let id = format!("custom-{nonce}");
+        let stage = root.join(format!(".import-{nonce}")); fs::create_dir(&stage).map_err(|e| e.to_string())?;
+        let result = (|| {
+            for (plain, compressed, max) in [("ifo", "ifo", 65536), ("idx", "idx.gz", MAX_INDEX), ("dict", "dict.dz", MAX_DICT)] {
+                let from = if source.with_extension(plain).exists() { source.with_extension(plain) } else { source.with_extension(compressed) };
+                copy_bounded(&from, &stage.join(format!("dictionary.{plain}")), max)?;
+            }
+            if source.with_extension("syn").exists() {
+                copy_bounded(&source.with_extension("syn"), &stage.join("dictionary.syn"), MAX_INDEX)?;
+            }
+            fs::write(stage.join("kind.txt"), &kind).map_err(|e| e.to_string())?;
+            let mut dictionary = load(&stage.join("dictionary.ifo"), id.clone(), kind, false, true)?;
+            let target = root.join(&id);
+            fs::rename(&stage, &target).map_err(|e| e.to_string())?;
+            dictionary.data = target.join("dictionary.dict");
+            let info = dictionary.info.clone();
+            state.0.lock().map_err(|e| e.to_string())?.maps.insert(id, dictionary);
+            Ok(info)
+        })();
+        if result.is_err() { let _ = fs::remove_dir_all(&stage); }
+        result
+    }).await.map_err(|e| e.to_string())?
 }
 
 fn candidates(query: &str) -> Vec<String> {
@@ -266,29 +308,45 @@ fn candidates(query: &str) -> Vec<String> {
 #[tauri::command]
 pub async fn lookup_dictionary(app: tauri::AppHandle, state: tauri::State<'_, DictionaryState>, query: String) -> Result<Vec<LookupEntry>> {
     if query.chars().count() > 80 { return Err("请选择一个词或短语查询".into()); }
-    ensure_loaded(&app, &state)?;
-    let maps = state.0.lock().map_err(|e| e.to_string())?;
-    let mut dictionaries: Vec<_> = maps.values().filter(|dict| dict.info.enabled).collect();
-    if dictionaries.is_empty() { return Err("没有启用的本地词典，请在设置中启用或导入词典".into()); }
-    dictionaries.sort_by_key(|dict| (if dict.info.kind == "idiom" { 0 } else { 1 }, &dict.info.id));
-    let mut output = Vec::new();
-    for dict in dictionaries {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_loaded(&app, &state)?;
+        let store = state.0.lock().map_err(|e| e.to_string())?;
+        let mut dictionaries: Vec<_> = store.maps.values().filter(|dict| dict.info.enabled).collect();
+        if dictionaries.is_empty() { return Err("没有启用的本地词典，请在设置中启用或导入词典".into()); }
+        dictionaries.sort_by_key(|dict| (if dict.info.kind == "idiom" { 0 } else { 1 }, &dict.info.id));
         let forms = candidates(&query);
-        let exact = dict.keys.contains_key(&forms[0]);
-        let mut seen = Vec::new();
-        for form in forms.iter().take(if exact { 1 } else { forms.len() }) {
-            for &position in dict.keys.get(form).into_iter().flatten() {
-                if seen.contains(&position) || seen.len() >= 8 { continue; } seen.push(position);
-                let entry = &dict.entries[position];
-                let mut file = File::open(&dict.data).map_err(|e| e.to_string())?;
-                file.seek(SeekFrom::Start(entry.offset)).map_err(|e| e.to_string())?;
-                let mut bytes = vec![0; entry.size]; file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
-                output.push(LookupEntry { word: entry.word.clone(), dictionary: dict.info.name.clone(), dictionary_id: dict.info.id.clone(),
-                    kind: dict.info.kind.clone(), source: dict.info.source.clone(), version: dict.info.version.clone(), sections: sections(&bytes, &dict.sequence)? });
+        let mut output = Vec::new();
+        for dict in dictionaries {
+            let exact = dict.keys.contains_key(&forms[0]);
+            let mut seen = Vec::new();
+            let mut file: Option<File> = None;
+            for form in forms.iter().take(if exact { 1 } else { forms.len() }) {
+                for &position in dict.keys.get(form).into_iter().flatten() {
+                    if seen.contains(&position) || seen.len() >= 8 { continue; }
+                    seen.push(position);
+                    let entry = &dict.entries[position];
+                    let handle = match file.as_mut() {
+                        Some(f) => f,
+                        None => file.insert(File::open(&dict.data).map_err(|e| e.to_string())?),
+                    };
+                    handle.seek(SeekFrom::Start(entry.offset)).map_err(|e| e.to_string())?;
+                    let mut bytes = vec![0; entry.size];
+                    handle.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+                    output.push(LookupEntry {
+                        word: entry.word.clone(),
+                        dictionary: dict.info.name.clone(),
+                        dictionary_id: dict.info.id.clone(),
+                        kind: dict.info.kind.clone(),
+                        source: dict.info.source.clone(),
+                        version: dict.info.version.clone(),
+                        sections: sections(&bytes, &dict.sequence)?,
+                    });
+                }
             }
         }
-    }
-    Ok(output)
+        Ok(output)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ export function initObsidianSettings(): void {
   const save = document.querySelector<HTMLButtonElement>("#setObsidianSave")!;
   const status = document.querySelector<HTMLElement>("#setObsidianStatus")!;
   input.value = getObsidianVault();
-  status.textContent = "批注将保存到上方文件夹，可随时更改。";
+  status.textContent = input.value ? "批注将保存到上方文件夹，可随时更改。" : "请先选择或填写 Obsidian 仓库文件夹，设置后即可在批注页一键导出。";
   let busy = false;
   const feedback = (message: string, error = false) => {
     status.textContent = message;
