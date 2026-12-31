@@ -134,6 +134,43 @@ async function measureSpine(book: Book, width: number, height: number, typo?: Ty
 const sum = (a: number[]): number => a.reduce((x, y) => x + y, 0);
 const idle = () => new Promise<void>((r) => setTimeout(r, 0));
 
+/**
+ * 根据当前定位与分页表计算全书页码与阅读百分比。
+ * 双栏模式下 start 只指向左栏，因此必须结合 end 与 atEnd 才能在末页/末跨页准确落到 100%。
+ */
+export function resolveEpubProgress(params: {
+  perSpine?: number[];
+  sectionIndex: number;
+  pageInSection: number;
+  endSectionIndex?: number;
+  endPageInSection?: number;
+  spread: boolean;
+  atEnd: boolean;
+}): { globalPage: number; totalPages: number; percent: number } {
+  const totalPages = params.perSpine ? sum(params.perSpine) : 0;
+  if (params.atEnd) {
+    return {
+      globalPage: totalPages > 0 ? totalPages : 0,
+      totalPages,
+      percent: 1,
+    };
+  }
+  if (!params.perSpine || totalPages <= 0) {
+    return { globalPage: 0, totalPages, percent: 0 };
+  }
+  const before = sum(params.perSpine.slice(0, params.sectionIndex));
+  const shownEnd =
+    params.spread && params.endSectionIndex === params.sectionIndex && params.endPageInSection !== undefined
+      ? Math.max(params.pageInSection, params.endPageInSection)
+      : params.pageInSection;
+  const globalPage = Math.min(totalPages, Math.max(1, before + shownEnd));
+  return {
+    globalPage,
+    totalPages,
+    percent: Math.min(1, globalPage / totalPages),
+  };
+}
+
 /** 文字书：epub.js 分栏 + 分页缓存 */
 async function openText(
   container: HTMLElement,
@@ -556,21 +593,39 @@ async function openText(
     globalPage: 0, totalPages: pagination ? sum(pagination.perSpine) : 0,
     imageBook: false, spread,
   };
-
-  const percentOf = (i: EpubLocateInfo) => {
-    const totalPages = pagination ? sum(pagination.perSpine) : 0;
-    return totalPages > 0 && i.globalPage > 0 ? Math.min(1, i.globalPage / totalPages) : 0;
-  };
+  let lastEndSectionIndex = 0;
+  let lastEndPageInSection = 1;
 
   rendition.on("relocated", (location: any) => {
     syncHighlights();
     opts.onDeselect?.();
     const start = location?.start ?? {};
+    const end = location?.end ?? {};
     const sectionIndex: number = start.index ?? 0;
+    const endSectionIndex: number = end.index ?? sectionIndex;
     earlier.follow(sectionIndex);
     const displayed = start.displayed ?? {};
+    const endDisplayed = end.displayed ?? {};
     const pageInSection: number = displayed.page ?? 1;
     const pagesInSection: number = displayed.total ?? 1;
+    const endPageInSection: number = endDisplayed.page ?? pageInSection;
+    const endPagesInSection: number = endDisplayed.total ?? pagesInSection;
+
+    const mgr = (rendition as any)?.manager;
+    const mgrContainer = mgr?.container as HTMLElement | undefined;
+    const scrolledToEnd =
+      !!mgrContainer &&
+      mgr?.settings?.direction !== "rtl" &&
+      mgrContainer.scrollWidth > 0 &&
+      mgrContainer.scrollLeft + mgrContainer.clientWidth >= mgrContainer.scrollWidth - 2;
+    const atEnd =
+      !!location?.atEnd ||
+      (spineLength > 0 &&
+        endSectionIndex >= spineLength - 1 &&
+        (endPageInSection >= endPagesInSection || scrolledToEnd));
+
+    lastEndSectionIndex = endSectionIndex;
+    lastEndPageInSection = endPageInSection;
 
     let refined = false;
     if (pagination && pagesInSection > 0 && pagination.perSpine[sectionIndex] !== pagesInSection) {
@@ -578,19 +633,26 @@ async function openText(
       refined = true;
     }
 
-    const before = pagination ? sum(pagination.perSpine.slice(0, sectionIndex)) : 0;
+    const prog = resolveEpubProgress({
+      perSpine: pagination?.perSpine,
+      sectionIndex,
+      pageInSection,
+      endSectionIndex,
+      endPageInSection,
+      spread,
+      atEnd,
+    });
     const info: EpubLocateInfo = {
       cfi: start.cfi || "",
-      percent: 0,
+      percent: prog.percent,
       atStart: !!location?.atStart,
-      atEnd: !!location?.atEnd,
+      atEnd,
       label: start.href ? decodeURIComponent(start.href).split("/").pop() : undefined,
       sectionIndex, pageInSection, pagesInSection,
-      globalPage: pagination ? before + pageInSection : 0,
-      totalPages: pagination ? sum(pagination.perSpine) : 0,
+      globalPage: prog.globalPage,
+      totalPages: prog.totalPages,
       imageBook: false, spread,
     };
-    info.percent = percentOf(info);
     last = info;
     opts.onRelocated(info);
     if (refined && pagination) opts.onPagination({ ...pagination, perSpine: [...pagination.perSpine] });
@@ -1020,15 +1082,25 @@ async function openText(
   const buildPagination = async () => {
     const perSpine = await measureSpine(book, stage.clientWidth, stage.clientHeight, typo);
     if (!perSpine.length) return;
+    if (last.pagesInSection > 0 && last.sectionIndex >= 0 && last.sectionIndex < perSpine.length) {
+      perSpine[last.sectionIndex] = last.pagesInSection;
+    }
     pagination = { signature: signatureOf(stage, spread, typo), perSpine };
     opts.onPagination({ ...pagination });
     if (needRepaint) {
       repaintHighlights();
       needRepaint = false;
     }
-    const before = sum(perSpine.slice(0, last.sectionIndex));
-    last = { ...last, globalPage: before + last.pageInSection, totalPages: sum(perSpine) };
-    last.percent = percentOf(last);
+    const prog = resolveEpubProgress({
+      perSpine,
+      sectionIndex: last.sectionIndex,
+      pageInSection: last.pageInSection,
+      endSectionIndex: lastEndSectionIndex,
+      endPageInSection: lastEndPageInSection,
+      spread,
+      atEnd: last.atEnd,
+    });
+    last = { ...last, globalPage: prog.globalPage, totalPages: prog.totalPages, percent: prog.percent };
     opts.onRelocated(last);
   };
 

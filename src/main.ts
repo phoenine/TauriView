@@ -227,11 +227,17 @@ function renderHero(): void {
     return;
   }
   continueSection.hidden = false;
+  const done = statusOf(recent.percent) === "done";
   heroTitle.textContent = book.title;
   heroAuthor.textContent = book.author || book.kind.toUpperCase();
-  heroFill.style.width = `${Math.min(100, recent.percent * 100).toFixed(1)}%`;
+  heroFill.style.width = done ? "100%" : `${Math.min(100, recent.percent * 100).toFixed(1)}%`;
   const when = new Date(recent.at);
-  heroSub.textContent = `上次读到 ${(recent.percent * 100).toFixed(1)}% · ${when.getMonth() + 1}月${when.getDate()}日`;
+  const dateText = `${when.getMonth() + 1}月${when.getDate()}日`;
+  heroSub.textContent = done
+    ? `已读完 · ${dateText}`
+    : `上次读到 ${(recent.percent * 100).toFixed(1)}% · ${dateText}`;
+  const heroCta = continueHero.querySelector?.<HTMLElement>(".hero-cta");
+  if (heroCta) heroCta.textContent = done ? "再次阅读 →" : "继续阅读 →";
 
   heroCover.innerHTML = "";
   mountCoverImage(heroCover, book.id);
@@ -466,10 +472,11 @@ function buildCard(b: BookMeta): HTMLElement {
   const sub = document.createElement("span");
   sub.className = "card-sub";
   const pct = percentOf(b.id);
+  const done = statusOf(pct) === "done";
   const bits: string[] = [];
   if (b.author) bits.push(b.author);
   if (b.folder) bits.push(`· ${b.folder}`);
-  if (!b.author && !b.folder) bits.push(pct > 0 ? `读到 ${Math.round(pct * 100)}%` : "未知作者");
+  if (!b.author && !b.folder) bits.push(done ? "已读完" : pct > 0 ? `读到 ${Math.round(pct * 100)}%` : "未知作者");
   sub.textContent = bits.join(" ");
   meta.append(t, sub);
 
@@ -478,7 +485,7 @@ function buildCard(b: BookMeta): HTMLElement {
   bar.className = "card-progress";
   if (pct > 0) {
     const fill = document.createElement("span");
-    fill.style.width = `${Math.min(100, Math.round(pct * 100))}%`;
+    fill.style.width = `${done ? 100 : Math.min(100, Math.round(pct * 100))}%`;
     bar.appendChild(fill);
   } else {
     bar.style.visibility = "hidden";

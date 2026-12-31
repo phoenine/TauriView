@@ -279,3 +279,103 @@ test("opening the same source file again reuses the library entry instead of imp
   assert.deepEqual(opened, ["book-1"]);
   assert.equal(books.length, 1);
 });
+
+test("EPUB last spread and end-of-book always resolve to 100% progress", () => {
+  const context = vm.createContext({
+    sum: (a) => a.reduce((x, y) => x + y, 0),
+  });
+  run(functions("src/reader/epub.ts", ["resolveEpubProgress"]), context);
+  const resolve = (params) => ({ ...context.resolveEpubProgress(params) });
+
+  // Two-column spread on the last spread: start is page 124 of 125 (99.2%), atEnd is true.
+  assert.deepEqual(
+    resolve({
+      perSpine: [25, 50, 50],
+      sectionIndex: 2,
+      pageInSection: 49,
+      endSectionIndex: 2,
+      endPageInSection: 50,
+      spread: true,
+      atEnd: true,
+    }),
+    { globalPage: 125, totalPages: 125, percent: 1 },
+  );
+
+  // Even before background pagination finishes, reaching the end reports 100%.
+  assert.deepEqual(
+    resolve({
+      perSpine: undefined,
+      sectionIndex: 2,
+      pageInSection: 49,
+      endSectionIndex: 2,
+      endPageInSection: 50,
+      spread: true,
+      atEnd: true,
+    }),
+    { globalPage: 0, totalPages: 0, percent: 1 },
+  );
+
+  // Intermediate two-column spread advances by the right-hand displayed page.
+  assert.deepEqual(
+    resolve({
+      perSpine: [25, 50, 50],
+      sectionIndex: 0,
+      pageInSection: 1,
+      endSectionIndex: 0,
+      endPageInSection: 2,
+      spread: true,
+      atEnd: false,
+    }),
+    { globalPage: 2, totalPages: 125, percent: 2 / 125 },
+  );
+
+  // Single-column intermediate page reports start page without rounding up to done.
+  assert.deepEqual(
+    resolve({
+      perSpine: [25, 50, 50],
+      sectionIndex: 2,
+      pageInSection: 49,
+      endSectionIndex: 2,
+      endPageInSection: 49,
+      spread: false,
+      atEnd: false,
+    }),
+    { globalPage: 124, totalPages: 125, percent: 124 / 125 },
+  );
+});
+
+test("hero card treats finished books as 已读完 while keeping active books in progress", () => {
+  const cta = { textContent: "继续阅读 →" };
+  let recent = { id: "b1", percent: 1, at: new Date(2026, 11, 31).getTime() };
+  const context = vm.createContext({
+    continueSection: { hidden: true },
+    continueHero: { querySelector: () => cta },
+    heroTitle: { textContent: "" },
+    heroAuthor: { textContent: "" },
+    heroFill: { style: { width: "" } },
+    heroSub: { textContent: "" },
+    heroCover: { innerHTML: "" },
+    mountCoverImage() {},
+    lastRead: () => recent,
+    listBooks: () => [{ id: "b1", title: "纳瓦尔宝典", author: "埃里克·乔根森", kind: "epub" }],
+  });
+  run(functions("src/main.ts", ["statusOf", "renderHero"]), context);
+
+  context.renderHero();
+  assert.equal(context.continueSection.hidden, false);
+  assert.equal(context.heroFill.style.width, "100%");
+  assert.equal(context.heroSub.textContent, "已读完 · 12月31日");
+  assert.equal(cta.textContent, "再次阅读 →");
+
+  recent = { id: "b1", percent: 0.992, at: new Date(2026, 11, 31).getTime() };
+  context.renderHero();
+  assert.equal(context.heroFill.style.width, "100%");
+  assert.equal(context.heroSub.textContent, "已读完 · 12月31日");
+  assert.equal(cta.textContent, "再次阅读 →");
+
+  recent = { id: "b1", percent: 0.45, at: new Date(2026, 11, 31).getTime() };
+  context.renderHero();
+  assert.equal(context.heroFill.style.width, "45.0%");
+  assert.equal(context.heroSub.textContent, "上次读到 45.0% · 12月31日");
+  assert.equal(cta.textContent, "继续阅读 →");
+});
