@@ -140,6 +140,7 @@ impl PlatformDriveBridge for WindowsDriveBridge {
         #[cfg(windows)]
         {
             use windows_sys::Win32::UI::Shell::ShellExecuteW;
+            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
             let verb = to_wide_null("open");
             let target = to_wide_null(url.as_str());
             let code = unsafe {
@@ -149,7 +150,7 @@ impl PlatformDriveBridge for WindowsDriveBridge {
                     target.as_ptr(),
                     std::ptr::null(),
                     std::ptr::null(),
-                    1, // SW_SHOWNORMAL
+                    SW_SHOWNORMAL,
                 )
             } as isize;
             if code <= 32 {
