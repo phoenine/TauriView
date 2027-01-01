@@ -25,7 +25,7 @@
 | D13 | 用户确认指纹不同的两本书是同一本 = 建立真实**同书组件**：合并 editions、跨版本按原文+上下文重定位批注/书签/进度，并按“同一 edition 定位结果”合并/去重批注；不是只做并排展示，也不是不可逆地改写原 `bookId` 或删除任一方数据 | 闭合“核对后合并”需求。备选“仅聚合展示”不满足需求；备选“强制改写 bookId”会破坏旧分片定位与可撤销性。 |
 | D14 | 同一 `deviceId` 出现多份内容不同的分片（Drive 冲突副本/整机拷贝）时，按 revision / 字段 / edition 并集确定性合并；**禁止按 mtime、文件名或整文件 HLC 丢弃任一份** | 保证冲突不静默丢失批注；把 Drive 冲突处理保持在纯合并层，不需要云端引擎先介入。 |
 | D15 | 阅读时长统计按设备分桶同步：每设备只写 `books/sync/stats/<deviceId>.json` 的每日秒数桶，合并时按日期跨设备求和；旧 v1 `stats.json` 归入迁移设备桶；本机只累加自己的桶，UI 读取跨设备总量 | 符合“按设备分桶求和、不覆盖其他设备”，也与 Drive 按设备分分区的存储思路一致；避免把合并总量写回本机桶导致重复计数。 |
-| D16 | 工作组件作为书架/删除单位：组件 `deleted` 为全部成员 `deleted` 的合取（全真才删）；本机移除隐藏全部成员并删组件全部本机 edition，不写全局墓碑；跨版本 `placedKey` 归并保留全部来源锚点 `originAnchors`，不受 §3.8 同版本拆开规则约束 | 闭合复核 R1/R4；组件化后删除/隐藏不再只作用 canonical 成员，跨版本合并不会改写来源锚点或丢位置。 |
+| D16 | 工作组件作为书架/删除单位：组件 `deleted` 采用**粘性组件删除**——对全部成员 `meta.deleted` stamp 按 `compareVersion` 取最新一条的 `value`（无 stamp 视为活跃）；新成员缺 stamp 不改变删除态；已全局删除组件**关闭新成员入口**，不接受新链接/新成员，须先恢复；本机移除隐藏全部成员并删组件全部本机 edition，不写全局墓碑；跨版本 `placedKey` 归并保留全部来源锚点 `originAnchors`，不受 §3.8 同版本拆开规则约束 | 闭合复核 R1/R4/P2-1；组件化后删除/隐藏不只作用 canonical 成员，且成员增长/离线并发链接不会让已删卡片复活；跨版本合并不丢来源锚点。 |
 
 ---
 
@@ -402,6 +402,8 @@ export interface Bookmark {
   bookmarkKey: string;
   revisions: BookmarkRevision[];
   placements: Record<HashHex, Placement>;
+  /** 归属哪本成员书的同步分片目录（与批注相同的确定性规则：最早 create 所在分片的 bookId；P3-1） */
+  homeBookId?: BookId;
   aliases?: string[];
   createdAt: number;
   createdBy: DeviceId;
@@ -555,7 +557,7 @@ export interface MergedBook {
   authorOverride?: FieldStamp<string>;
   fav: boolean;
   folder?: string;
-  /** 组件级：仅当全部成员书的 merged book.deleted 都为 true 时组件 deleted 才为 true（见 §7.2） */
+  /** 组件级粘性删除态（§7.2）：全部成员 deleted stamp 按 compareVersion 取最大者，其 value 即组件 deleted；无 stamp 为 false */
   deleted: boolean;
   deletedHlc?: HybridClock;
   editions: EditionManifest[];
@@ -574,6 +576,8 @@ export interface BookComponent {
   fileHashes: HashHex[];
   /** 归并来源：共享 fileHash / 共享正文 digest / 用户确认同书链接 */
   reasons: Array<"file-hash" | "text-digest" | "confirmed-link">;
+  /** 粘性组件删除态（§7.2）：全部成员 deleted stamp 的 LWW 最大值；已删组件关闭新成员入口 */
+  deleted: boolean;
 }
 
 export interface MergeInput {
@@ -869,7 +873,7 @@ export function mergeBook(input: MergeInput): MergeOutput;
 
 **同 `deviceId` 分歧分片规则（P1-3）**：
 
-- 发现方式：扫描 `books/sync/books/<bookId>/*.json`（包括 Drive 生成的 `<deviceId> (conflict).json` 之类的文件名）和 `books/sync/links/*.json`，读取 JSON 内的 `kind`/`deviceId`；**不能假定文件名与 `deviceId` 一一对应，也不能只取第一个文件**。
+- 发现方式：扫描 `books/sync/books/<bookId>/*.json`、`books/sync/links/*.json`、`books/sync/stats/*.json`（包括 Drive 生成的 `<deviceId> (conflict).json`、`<deviceId>__drv_*.json` 等冲突落盘文件名），读取 JSON 内的 `kind`/`deviceId` 并按 `deviceId` 分组；**不能假定文件名与 `deviceId` 一一对应，也不能只取第一个文件**（P3-2）。
 - 合并方式（书籍分片）：
   1. 对同 `deviceId` 的每份书籍分片先按 `schemaVersion` 校验并规范化；非法分片整体保留到 `diagnostics`/隔离区，不丢弃合法分片中的 revision。
   2. `meta`：收集所有分片的字段 `FieldStamp` 取逐字段 LWW，不整份覆盖。
@@ -879,6 +883,7 @@ export function mergeBook(input: MergeInput): MergeOutput;
   6. 分片排序键使用 `(deviceId, canonicalShardJson)` 的字典序，保证输入顺序无关。
 - 进度分片同 `deviceId` 多份：按 `(hlc.wall, hlc.counter, deviceId, canonicalJson)` 取最大者作为该设备最新进度，其他候选写入 `diagnostics`（进度记录不是 revision 历史，不会被合并进 revision 集合）。
 - 链接分片同 `deviceId` 多份：`links` 按 id 并集，按 HLC LWW `deleted`/字段；不整份丢弃。
+- 统计分片同 `deviceId` 多份（含 `stats/<deviceId>__drv_*.json`）：按 `DeviceStatsShard` 校验后，对同一日期取 `max` 合并（见 §3.11.1），不同日期并集；文件扫描与分组规则同书籍分片，禁止只认规范文件名 `<deviceId>.json`（P3-2）。
 - **placement-only 记录（`revisions` 为空，仅含 `placements`）**：必须写在批注/书签所属 `homeBookId` 对应目录的 `books/sync/books/<homeBookId>/<deviceId>.json` 中，并保留原 `id`；读取某成员书/组件时，placement-only 记录只能附加到同一 `homeBookId` 下已存在（至少有一条 revision）的批注/书签上，若在自身目录找不到对应基础记录（例如误写到别的成员书目录）→ 忽略且记 `diagnostics`，**绝不据 placement-only 记录凭空创建新批注/书签**。撤销同书链接后只读取剩余组件成员目录，因此不会把其他成员书的 placement-only 记录物化到本成员书（R3）。
 
 ### 3.2 去重键：同一条高亮/笔记怎么判定相等
@@ -1016,7 +1021,7 @@ export interface AnnotationView {
 - 用户编辑只写入 `titleOverride` / `authorOverride` 的 `FieldStamp`；合并按字段取 `(hlc.wall, hlc.counter, deviceId)` 最大者。`originalTitle` 随 `titleOverride` 一起保存；重置标题也产生一个新 stamp，`titleOverride.value = null` 表示“恢复自动标题”，更新 HLC 的 `null` stamp 会覆盖旧 override。
 - `fav`、`folder` 各自独立 `FieldStamp`（LWW）。
 - `deleted` 书籍墓碑同样用 `FieldStamp<boolean>`：true 隐藏书；用户显式重新导入/恢复写更新的 false stamp 复活。删书墓碑只影响书架显示和同步存在性，不自动删除任何批注/书签/进度分片（见 §7）。
-- 组件内 `deleted` 按 §3.10.2/§7.2 聚合：**全部成员 merged `deleted` 均为 true** 时组件才删除/隐藏；全局删除/恢复是对全部成员写同一语义 stamp 的组件级操作，不是只写 canonical 成员。
+- 组件内 `deleted` 按 §3.10.1/§7.2 聚合：对组件全部成员的 `meta.deleted` `FieldStamp` 按 `compareVersion`（`hlc` 再 `deviceId`）取**最新一条**的 `value` 作为组件 `deleted`；没有任何成员有 deleted stamp 时为 `false`。因此对全部成员写 true 即整组件删除；对全部成员写更新的 false 即恢复；**新成员没有 deleted stamp 不会改变组件删除态**（已删除组件仍保持删除，不会因新成员默认 false 复活）。成员 stamp 不一致时以最新版本为准并写 `diagnostics`。全局删除/恢复是对全部成员写同一语义 stamp 的组件级操作，不是只写 canonical 成员。
 - 手工同书链接（`ManualWorkLink`，需用户确认才写）：按 `id`（两个 bookId 排序后哈希）去重，按 HLC LWW 其 `deleted` 状态。它**不是仅展示**：有效链接与共享 `fileHash`/正文 digest 边共同构成同书组件，执行 editions 合并、跨版本重定位、批注/书签/进度合并与去重；不改写磁盘上任何历史分片目录，也不删除任一方数据；可撤销（写 `deleted: true` 新记录）。完整闭环见 §3.10 与 §4.2。
 
 ### 3.7 墓碑保留多久与清理
@@ -1122,12 +1127,11 @@ mergeBook(input):
     workLinks: ManualWorkLink[],
   ): BookComponent[];
   ```
-- 输入：所有成员书籍分片的摘要清单（`bookId`、每个 edition 的 `fileHash`、先按 §3.6 固定比较键对同 `fileHash` 选出的 canonical `ContentIdentity` 的强 `chapterSetDigest`）与全部有效 `ManualWorkLink`（`deleted !== true`）。
-- 建图：节点 = 当前观察到的 `bookId`；边：
-  1. 两个节点共享任一 `fileHash` → `reason: "file-hash"`（**硬边**，P1-2；指纹失败/版本差异/identity 冲突都不能阻断）；
-  2. 两个节点都含有效强指纹且 `chapterSetDigest` 相同 → `reason: "text-digest"`（兜底，正常已在同一 `bookId`）；
-  3. 有效的 `ManualWorkLink`（用户确认同书）→ `reason: "confirmed-link"`（P1-1）。
-- 输出：连通分量按 `canonicalBookId` 排序。`canonicalBookId` = 该分量内成员 `bookId` 的**字典序最小值**（确定、离线可复算；不做不可逆身份改写；不移动磁盘目录）。`memberBookIds` 排序保存；所有其他 id 在 `aliasBookIds`（组件级）及 `WorkMergeOutput.aliasMap`（含批注 id 别名）指向 canonical id。
+- 输入：所有成员书籍分片的摘要清单（`bookId`、每个 edition 的 `fileHash`、先按 §3.6 固定比较键对同 `fileHash` 选出的 canonical `ContentIdentity` 的强 `chapterSetDigest`、每个 `bookId` 经 §3.1 同设备合并后的 `meta.deleted` `FieldStamp`）与全部有效 `ManualWorkLink`（`deleted !== true`）。
+- **两阶段建图（P2-1）**：节点 = 当前观察到的 `bookId`；先算每节点贡献的 `deleted` stamp（没有则 absent）。
+  1. **阶段 1（确定性边）**：共享任一 `fileHash` → `reason: "file-hash"`（**硬边**，P1-2；指纹失败/版本差异/identity 冲突都不能阻断）；有效 `ManualWorkLink` → `reason: "confirmed-link"`（P1-1）。按这两类边求连通分量，并计算每个临时分量的粘性 `deleted`（§7.2：合并分量内所有成员 `meta.deleted` stamp，按 `compareVersion` 取最大者的 `value`；无 stamp 为 false）。
+  2. **阶段 2（自动正文边，尊重已删除组件关闭）**：`chapterSetDigest` 相同的临时分量之间可加 `reason: "text-digest"` 边，但**仅当两端临时分量的 `deleted` 状态相同**（都活跃或都已删除）；若一端已删除、另一端活跃 → **忽略该 text-digest 边**，活跃新书保持独立书籍（不被吞进已删组件），已删组件保持关闭；两端都删除时合并后仍删除，两端都活跃时合并后仍活跃。
+- 输出：最终连通分量按 `canonicalBookId` 排序。`canonicalBookId` = 该分量内成员 `bookId` 的**字典序最小值**（确定、离线可复算；不做不可逆身份改写；不移动磁盘目录）。`memberBookIds` 排序保存；所有其他 id 在 `aliasBookIds`（组件级）及 `WorkMergeOutput.aliasMap`（含批注 id 别名）指向 canonical id；`BookComponent.deleted` 为最终粘性删除态。
 - 输入相同则组件划分与 canonical id 在所有设备上完全相同；新成员加入使 canonical 变小时，旧 id 进入别名，UI/导出使用当前 canonical id。
 - 任何本地导入/打开/查询入口先查 `fileHash -> components` 与 `bookId -> components` 两张索引：同 `fileHash` 已存在于某组件则加入该组件，不再新建独立书。
 
@@ -1138,15 +1142,15 @@ mergeBook(input):
   export function mergeWorkGroup(input: WorkMergeInput): WorkMergeOutput;
   ```
 - 输入该组件所有成员 `bookId` 目录下的 `DeviceBookShard`/`DeviceProgressShard` + 有效链接；对每个成员先做 §3.1 的同设备分片合并，再合并为一个 `WorkMergeOutput`：
-  - `MergedBook`：标题/作者基础值取组件内按 §3.6 的统一主 edition 规则 `compareEditionPrimary`（先 `identityComparator`，再 `fileHash` 字典序，**不用 addedAt**）选出的主 edition；用户字段 stamps 跨成员按字段 LWW；`editions` 并集并记录 `MergedEdition.homeBookId`（该 edition 原始所属成员书，按包含它的 shard.bookId 确定性最小者）；没有任何成员存在时组件不会存在。组件级 `deleted` = **所有成员书 merged `deleted` 均为 true** 时才为 true（否则为 false，并在 `diagnostics` 记录不一致）；本机 `hiddenOnThisDevice` 不进入同步合并（见 §7.2 R4）。
+  - `MergedBook`：标题/作者基础值取组件内按 §3.6 的统一主 edition 规则 `compareEditionPrimary`（先 `identityComparator`，再 `fileHash` 字典序，**不用 addedAt**）选出的主 edition；用户字段 stamps 跨成员按字段 LWW；`editions` 并集并记录 `MergedEdition.homeBookId`（该 edition 原始所属成员书，按包含它的 shard.bookId 确定性最小者）；没有任何成员存在时组件不会存在。组件级 `deleted` 按 §7.2 粘性规则计算：全部成员的 `meta.deleted` stamp 按 `compareVersion` 取最新一条的 `value`（无 stamp 为 false）；新成员没有 deleted stamp 不改变组件删除态，成员 stamp 不一致时以最新为准并写 `diagnostics`；本机 `hiddenOnThisDevice` 不进入同步合并（见 §7.2 R4）。
   - `annotations`/`bookmarks`：把成员书的记录合并为组件视图，按下面的跨版本等价规则进一步归组：
     1. 先在每个成员书内按 `sameSelection`/`id` 归组（`groupReason = "same-selection"`，同版本规则仍执行 §3.8 兼容性拆分）；
-    2. 再按**共同 edition 上的成功定位**归组（`groupReason = "placed-key"`，不限是否跨成员书）：若两条记录都有成功 placement（`status` 为 `located` 或 `relocated`）指向同一个 `editionFileHash` 且该 placement 的 `placedKey` 相同（同一 edition 的同一规范化位置+原文），视为同一选区；**仅此情形允许两条批注的来源锚点 `chapterHash`/`position`/`selectionKey` 不同，并禁止 §3.8 的对应拆分条件再把它们拆开（R1）**；
-    3. 归组后做 revisions 并集；`placed-key` 组按 §3.8 的跨版本分支合并：`originAnchors` 保存全部来源锚点（排序去重），`anchor` 取确定性主锚点，每个来源保留自己 `originFileHash/originCfi/chapterHash/position`，各 edition 位置只放 `placements`；规范 `id` 取组内已有 id 字典序最小者（所有旧 id 进 `aliases`）；`same-selection` 组按 §3.8 同版本规则合并，`originAnchors` 为合并后的主锚点；placements 按状态优先合并；`homeBookId` 取最早 `create` revision 所在分片的 `bookId`（按 HLC/deviceId/bookId 确定性排序），新 revision 编辑写回该 `homeBookId` 的当前设备分片；
+    2. 再按**共同 edition 上的成功定位**归组（`groupReason = "placed-key"`，不限是否跨成员书）：若两条记录都有成功 placement（`status` 为 `located` 或 `relocated`）指向同一个 `editionFileHash` 且该 placement 的 `placedKey` 相同（同一 edition 的同一规范化位置+原文），视为同一选区；**仅此情形允许两条批注的来源锚点 `chapterHash`/`position`/`selectionKey` 不同，并禁止 §3.8 的对应拆分条件再把它们拆开（R1）**。对全部初始分组两两检查上述条件并建无向边，用**并查集求连通分量（传递闭包，P3-6）**：例如 A/B 在 edition1 的 `placedKey` 相同、B/C 在 edition2 的 `placedKey` 相同 → A/B/C 归为同一逻辑批注；结果只取决于成功 placements 集合，与边检查/输入顺序无关，重复执行幂等；
+    3. 归组后做 revisions 并集；`placed-key` 组（连通分量含跨版本/多来源锚点）按 §3.8 的跨版本分支合并：`originAnchors` 保存全部来源锚点（排序去重），`anchor` 取确定性主锚点，每个来源保留自己 `originFileHash/originCfi/chapterHash/position`，各 edition 位置只放 `placements`；规范 `id` 取组内已有 id 字典序最小者（所有旧 id 进 `aliases`）；`same-selection` 单组按 §3.8 同版本规则合并，`originAnchors` 为合并后的主锚点；placements 按状态优先合并；`homeBookId` 取最早 `create` revision 所在分片的 `bookId`（按 HLC/deviceId/bookId 确定性排序），新 revision 编辑写回该 `homeBookId` 的当前设备分片；
     4. **placement-only 记录归属（R3）**：placement-only 记录（`revisions: []`）只能附加到同一 `homeBookId` 目录下已存在基础 revision 的批注上；若某成员书目录里出现 `homeBookId` 不属于当前组件成员、或在该目录找不到基础批注的 placement-only 记录，**不得物化成该成员书批注**，忽略并写 `diagnostics`；
     5. 若两条记录暂时没有共同 edition 的成功 placement（例如两端都还没下载到同一文件，或跨版本重定位尚未运行），**暂不合并为一条**（避免猜测），保留为两条；一旦有设备完成重定位并写入 `placedKey`，下一次组件合并自动归并/去重，所有设备按同一 placement 数据收敛；重复执行 `resolveBookComponents + mergeWorkGroup` 在 placement 固定后输出稳定（R1 回归）；
     6. 批注的笔记冲突仍按 §3.3 的 DAG/`note-diverged`/删除对修改规则；跨书合并不会覆盖任何笔记。
-  - `bookmarks`：同上用 placement 的 `placedKey`（点位置锚点）跨书归组；`placed-key` 书签组只合并 placements/aliases，不因空 `quote` 做假归并（§3.4 / P3-N5）。
+  - `bookmarks`：同上用 placement 的 `placedKey`（点位置锚点）跨书归组并做传递闭包；`placed-key` 书签组只合并 placements/aliases，不因空 `quote` 做假归并（§3.4 / P3-N5）；书签 `homeBookId` 与批注相同（取最早 `create` revision 所在分片的 `bookId`，按 HLC/deviceId/bookId 确定性排序），编辑/删除与 placement-only 补定位都写回该书签 `homeBookId` 目录的当前设备分片（P3-1）。
   - `progress`：按设备保留；同一 `deviceId` 跨成员书的多份进度按 §3.5 / §3.1 比较键取最大者，其余进 diagnostics；打开任意 edition 时使用本机进度优先，否则 `latest`，若 edition 不同则按 §4 重定位（跨章回退在组件内启用，空 quote 书签除外）。
   - `workLinks`：合并后的有效链接（去重、LWW `deleted`）。
 
@@ -1158,12 +1162,13 @@ mergeBook(input):
 2. **跨版本重定位**：组件内任意 edition 上打开书/后台整理时，对每个活跃批注（以及书签/进度锚点）向**该组件内所有本地可用 editions** 计算 placement；当 `anchor.chapterHash` 在目标 edition 中不存在时，**不直接判 `chapter-missing`**，而是走 §4.2 的“跨章节全文回退搜索”（原文 + 前后文唯一匹配才接受，失败落 pending；空 `quote` 点书签走 §4.2 步骤 2b，不空串全文搜索）；成功 placement **必须写入该批注 `homeBookId` 对应目录 `books/sync/books/<homeBookId>/<deviceId>.json` 的当前设备分片**（以 `revisions: []` + `placements` 的 placement-only 记录，保留原 `annotation.id` 与锚点；不得写到当前打开的 edition 所属成员书目录，也不得写到 canonical 目录，除非 homeBookId 正是该目录（R3））；记录包含 `chapterHash` 与 `placedKey`。
 3. **合并/去重（R1）**：重定位结果同步后，`mergeWorkGroup` 按共同 edition 上相同 `placedKey` 把“同一选区在不同版本/不同成员书中的批注”归并为 `groupReason = "placed-key"` 的一条逻辑批注——即使来源锚点 `chapterHash`/`position`/`selectionKey` 不同也不再被 §3.8 拆开；**全部来源锚点保留在 `originAnchors`，主锚点确定选取，各 edition 位置只在 `placements`**，两边原始版本仍可借各自锚点/placement 回到原版本渲染；同一原文不同笔记保留多版本；无法匹配的保持独立；无法定位的进入待定位（`placements[editionFileHash].status = "pending"`，内容保留）。
 4. **后续导入与“另一版本 vs 无关新书”判定（R2，删去跳过确认）**：**任何普通导入（文件选择、Finder/命令行打开、拖拽）都把新文件先当独立新书评估，绝不复用当前打开的组件上下文，也绝不因“已存在确认同书组件”而跳过确认**。判定顺序：
-   1. 先算 `fileHash`：若与某已有 edition/组件同 `fileHash` → 硬不变量，直接复用该 edition/组件（无需提示）；
-   2. 否则算强 `ContentIdentity` 的 `chapterSetDigest`：若与某已有书/组件成员相同（第 2 层指纹自动同书）→ 作为该逻辑书/组件的新 edition 自动加入（这是“正文一致自动同书”，不是靠书名猜测）；
-   3. 否则指纹不同：新建独立 `bookId`/书，并按 §2.1 的强提示判定表与该书/所有已有组件成员 edition 的 `hints`（及基础标题）比较强提示；若有多个候选组件，按 `canonicalBookId` 字典序列出由用户选择目标（不自动选）；命中则在导入完成前弹出确认框“可能是《目标》的另一版本（依据：ISBN 相同 / 书名+作者均相同）”，提供“确认为同一本（加入组件）”“作为新书导入”“取消”；只有用户选择确认才写 `ManualWorkLink`（`source: "hint-prompt"`）连接新书与目标组件（若目标是组件，则 `bookIdA/B` 取新书 `bookId` 与目标组件 `canonicalBookId`）并触发重定位/合并；拒绝/取消则保持独立新书。未命中强提示则直接作为独立新书，不弹提示、不并入任何组件；
-   4. **显式“添加为本书另一版本”**：用户从目标书卡片/书详情菜单选择该动作并亲自选中文件时，才可绕过强提示候选搜索，直接以该目标书/组件为预期对象；仍须在确认框展示目标书名与文件并要求确认，确认后写 `ManualWorkLink`（`source: "explicit-add-edition"`，目标组件取 `canonicalBookId`）或同 `bookId`/同 digest 直接加 edition；普通导入入口不得调用这一上下文；
+   1. 先算 `fileHash`：若与某已有 edition/组件同 `fileHash` 且该组件未删除 → 硬不变量，直接复用该 edition/组件（无需提示）；若命中**已全局删除**组件 → 按 §7.3 提示是否恢复整个组件（恢复后才打开），不创建新书也不自动加入；
+   2. 否则算强 `ContentIdentity` 的 `chapterSetDigest`：若与某**未删除**的已有书/组件成员相同（第 2 层指纹自动同书）→ 作为该逻辑书/组件的新 edition 自动加入（“正文一致自动同书”，不是靠书名猜测）；若只与已删除组件正文相同 → **不自动并入已删组件**（§3.10.1 阶段 2 忽略该 text-digest 边），本次作为独立活跃新书导入，不复活已删卡片（可另提示存在已删除同正文书籍，如需合并先恢复原组件）；
+   3. 否则指纹不同：新建独立 `bookId`/书，并按 §2.1 的强提示判定表与该书/**所有未全局删除的**已有组件成员 edition 的 `hints`（及基础标题）比较强提示；**已删除组件不进入强提示候选、不提供“确认同书”操作**（如需与其合并须先恢复该组件）；若有多个活跃候选组件，按 `canonicalBookId` 字典序列出由用户选择目标（不自动选）；命中则在导入完成前弹出确认框“可能是《目标》的另一版本（依据：ISBN 相同 / 书名+作者均相同）”，提供“确认为同一本（加入组件）”“作为新书导入”“取消”；只有用户选择确认才写 `ManualWorkLink`（`source: "hint-prompt"`）连接新书与目标组件（若目标是组件，则 `bookIdA/B` 取新书 `bookId` 与目标组件 `canonicalBookId`）并触发重定位/合并；拒绝/取消则保持独立新书。未命中强提示则直接作为独立新书，不弹提示、不并入任何组件；
+   4. **显式“添加为本书另一版本”**：用户从目标书卡片/书详情菜单选择该动作并亲自选中文件时，才可绕过强提示候选搜索，直接以该目标书/组件为预期对象；目标选择器**只列未删除组件**；若目标组件已全局删除，必须先执行显式“恢复整个组件”后再操作，不能直接写链接；仍须在确认框展示目标书名与文件并要求确认，确认后写 `ManualWorkLink`（`source: "explicit-add-edition"`，目标组件取 `canonicalBookId`）或同 `bookId`/同 digest 直接加 edition；普通导入入口不得调用这一上下文；
+   4a. **已全局删除组件关闭新成员入口（P2-1）**：`confirmSameWork`/写入 `ManualWorkLink` 的 API 在任何一端发现目标组件 `deleted=true`（含本地未同步最新删除 stamp 时）时拒绝并返回 `COMPONENT_DELETED_RESTORE_FIRST`；必须先显式 `restoreBookEverywhere(component)`（对全部成员写更新的 `deleted=false` stamp）使组件活跃，之后才允许链接/添加版本。离线并发产生的旧链接或异常新成员不会复活组件：新成员没有更新的显式 `deleted=false` stamp，§7.2 的粘性删除 LWW 取全部成员最新 stamp 仍为 true，组件保持删除；恢复必须由用户显式触发并覆盖全部当前成员；
    5. 新 edition 的 `EditionManifest` 始终写入其导入身份对应的 `bookId` 目录的当前设备分片（同 `bookId` 合并写该目录；指纹不同的新文件先以自己新建的 `bookId` 写入，再由 `ManualWorkLink` 连入组件；**不因链接移动/改写已写分片或 manifest 的目录**，`MergedEdition.homeBookId` 随组件解析得出）；在任一 edition 上新建批注都写入当前 edition 所属成员书的 shard，组件视图立即可见并重定位到其他 edition。
-5. **撤销合并（unlink）与 placement-only 归属（R3）**：用户可点“取消视为同一本”，写 `ManualWorkLink.deleted = true` 新记录；下一次组件重算拆成原成员书。所有 revisions 仍在各自 `homeBookId` 分片；placement-only 记录只允许留在其 `homeBookId` 目录，撤销后读取某成员书时不会把其他成员目录的 placement-only 记录或不属于该成员的基础记录物化出来；已缓存的跨版本 placement 仍留在 `homeBookId` 分片中，不丢数据；曾合并显示过的批注按 `homeBookId` 回到原书展示，`originAnchors` 保留各自原版本锚点；可再次确认重新合并（合并结果确定一致）。
+5. **撤销合并（unlink）与 placement-only 归属（R3）**：用户可点“取消视为同一本”，写 `ManualWorkLink.deleted = true` 新记录；下一次组件重算拆成原成员书。所有 revisions 仍在各自 `homeBookId` 分片；批注与书签的 placement-only 记录只允许留在各自 `homeBookId` 目录，撤销后读取某成员书时不会把其他成员目录的 placement-only 记录或不属于该成员的基础记录物化出来；已缓存的跨版本 placement 仍留在 `homeBookId` 分片中，不丢数据；曾合并显示过的批注/书签按 `homeBookId` 回到原书展示，`originAnchors` 保留各自原版本锚点；可再次确认重新合并（合并结果确定一致）。
 6. **确认/拒绝边界**：确认前两本书完全独立，不显示对方批注、不自动合并；确认只由用户在强提示弹窗（§2.1）或显式“添加为本书另一版本”确认框中触发，且写入的是可撤销关系，不自动推断。
 
 ### 3.11 阅读时长统计同步（按设备分桶求和）
@@ -1203,8 +1208,11 @@ mergeBook(input):
 
 #### 3.11.2 兼容与边界
 
+- **必须拆开现状累加底账（P3-3）**：现状 `stats.ts` 的 `addReadingRange()` 先 `loadSeconds()` 作为累加底账，再经 `saveSeconds → saveReadingStats()` 写整份 `books/stats.json`；v2 不能只把 `loadSeconds()` 改成跨设备合计而不改内部路径。必须改为：`addReadingRange()` / `initStats()` / localStorage 热账本只读写**本机秒数**（`loadOwnSeconds()` / `saveOwnReadingStats()` → 本机 `DeviceStatsShard`）；`loadSeconds()` 只用于 UI/insights 展示合并合计；**禁止任何路径把合并总量写入 `DeviceStatsShard` 或 `localStorage["tauriview.readseconds"]`**。对外导出函数名/UI 调用可以保持兼容，但内部底账必须按此拆开；`initStats()` 合并 localStorage 时也只对本机桶按天 `max`，不得 sums 到本机账本。
 - `stats.ts` 对外导出 `loadSeconds/addReadingRange/initStats/...` 签名尽量不变，UI 无需改调用方式；内部拆成“本机累加账本”和“跨设备展示总量”；`localStorage` 键 `tauriview.readseconds` 继续保留但只承载本机秒数（与旧数据兼容）。
 - 若本机 localStorage 里仍有旧 v1 本地累计值：迁移/启动时按天 `max` 合并进本机桶（不会重复计）；旧 `books/stats.json` 由迁移写入本机桶（§5.4），迁移后删除活动 `books/stats.json`（保留在备份），不再读 `state/stats.json`。
+- **未重置 `deviceId` 的少计与重置交互（P3-5）**：两台真机整机拷贝后共用同一 `deviceId` 且尚未在设置里“重置设备标识”时，两台机器都写同一个 `stats/<deviceId>.json`；合并对该 `deviceId` 的每日秒数按 `max` 去重（与 Drive 冲突副本同一规则），**较小一端的同日阅读秒数会少计、不会相加**（书籍分片靠并集保留，统计桶无法区分两个真机，见 §9.2 已知限制）。重置 `deviceId` 后：旧 `books/sync/stats/<oldDeviceId>.json` **保留不删不改写**，重置设备不再写旧桶、旧桶继续参与 `mergeReadingStats` 的跨设备求和；之后的新阅读只写入 `books/sync/stats/<newDeviceId>.json`，旧桶与新桶按不同 `deviceId` 相加，重置后的新计时不再少计；历史已少计部分需用户知悉，不自动补偿。
+- **Drive 适配器契约（P3-7）**：Drive 同步层只透传/落盘基座定义的 `DeviceStatsShard`（字段名 `days`），合并必须调用基座的 `mergeReadingStats(shards)`，展示读其 `totalByDate`；不得使用另一套字段/函数名（如 `dailySeconds`/`mergeStatsShards`/`MergedStatsOutput`），也不得把合并总量物化写入 `state/stats.json` 或 localStorage；Drive 文档需按本契约对齐后再实现。
 - 浏览器开发后端无 Drive 同步：可继续用 localStorage 本机账本模拟单设备桶（`byDevice` 只有当前设备），接口与合并函数共用。
 - 验收：两台设备同一日期各累计秒数，各自只写自己的桶，双方合并后 `totalByDate` 为两者之和；同设备冲突副本不重复计；任意顺序/重复调用结果一致；旧 `stats.json` 迁移后本机读取与 UI 合计兼容。
 
@@ -1419,6 +1427,7 @@ export function listNoteVersions(bookId: BookId, annotationId: string): Promise<
   - `contextBefore/After`：规范化前/后文各取最多 48 个标量，并计算 `contextBeforeKey/AfterKey = sha256("tv:context:v1\n" + normalizeForChapterHash(context))`；
   - `originFileHash`、`originCfi`、`originPercent`。
   - **新同步批注的锚点必须完整**（有 `chapterHash + quoteHash + position`）：若 DOM Range→规范化边界映射失败，先退化为在源章节全文搜索 `quoteNorm` 并用当前选区前后文消歧；仍失败则本次创建报错并提示重试，不允许把不完整锚点写成新的同步批注（旧 v1 迁移孤例除外）。
+  - **`originAnchors` 初值（P3-4）**：新建批注时 `Annotation.originAnchors` 必须初始化为 `[anchor]`（来源锚点单元素，按 §3.8 排序规则存储）；同版本后续合并后可保持去重单元素，跨版本 `placedKey` 归并时再并集扩为多来源。
   - 创建批注/书签时同时写入当前 edition 的 `placements[originFileHash] = { status: "located", method: "exact-cfi", cfi: originCfi, chapterHash, placedKey: sha256("tv:placed:v1\n" + [originFileHash, chapterHash, positionKey, quoteHash].join("\n")), ... }`，这样同版本打开无需重定位且可参与同书组件跨版本身份合并；后续其他 edition 再按 §4.2 计算并追加对应 placement。
   - `annotations-ui.ts` 的 `annOnSelect` 把 `anchor` 随选区传递并传给新建 API；书签同理用点位置锚点（`quote=""`，`position` 为点偏移，并采集点位置前后文 `contextBefore/After` 供 §4.2 步骤 2b 跨版本定位）。
 - **v1 旧批注迁移**：迁移时可从 CFI `/6/N!` 得到 `chapterIndexHint`，结合当前文件指纹填 `chapterHash`、`originFileHash`、`originCfi`，`quote/text` 直接复用；`position` 与上下文无法在纯 Rust 迁移阶段由 CFI 精确取得，先留空，`selectionKey` 使用 legacy 形式（仍能按同 edition 的 CFI+quote 去重）。
@@ -1605,6 +1614,7 @@ Step 6 加载 v2，启动 UI。
 - **v1 Highlight → v2 Annotation**：
   - `id`：保留 v1 `id` 作记录初始 id（若两个 v1 id 合并到同一 bookId，分片里可保留两条，合并器按 `sameSelection` 合并并记 aliases）；`selectionKey` 用 legacy 锚点计算；
   - `anchor`：`quote=text`、`quoteNorm/quoteHash` 计算；从 `cfi` 解析 `spinePos` 得 `chapterIndexHint` 并取 `content.chapters[spineIndex].textHash` 填 `chapterHash`；`originFileHash=fileHash`、`originCfi=cfi`、`originPercent=percent`、`normalizerVersion=1`；`context/position` 留空待 enrichment；
+  - `originAnchors`：初始化为 `[anchor]`（该 v1 来源锚点单元素；P3-4），后续 enrichment 更新锚点时同步更新该单元素；跨版本归并时再并集。
   - `revisions`：创建一条 `create` 版本：`revId=${deviceId}:${seq++}`，`source="migration-v1"`，`parents=[]`，`color/note/fav/dictionary` 原样，`createdAt/updatedAt` 保留 v1（若 v1 无 `updatedAt` 用 `createdAt`）；HLC 取 `max(now, v1.updatedAt/createdAt)` 顺序 tick，保证之后的新编辑 HLC 更大；
   - `placements[fileHash]`：初始写入 `{ status:"located", method:"legacy-cfi", cfi, chapterHash, reason: undefined }`（若 CFI 解析失败写 pending + `invalid-cfi`）；此时锚点无 `position`，`placedKey` 留空，待 §4.4 enrichment 后补写；该 placement 只在同版本直接使用，换版本会触发重定位（同组件内可跨章节回退）；
   - `createdBy = deviceId`。
@@ -1683,13 +1693,13 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 
 - 内部实现一个 `StoragePort`（Tauri `@tauri-apps/plugin-fs` + `@tauri-apps/api/core` invoke；浏览器 localStorage/IndexedDB），传给 `sync/migrate`/`sync/backup`，保证所有文件系统写操作仍集中在一个模块，同步模块本身不 import `@tauri-apps/*`、不 import 平台目录。
 - 新增 v2 读写 API：
-  - `initStorage()`：`ensureDevice()` → 迁移/恢复（§5.1 顺序）→ 加载 `state/library.v2.json` → 扫描 `books/sync/books/*/*.json`、`progress.*.json`、`books/sync/links/*.json`、`books/sync/stats/*.json`，按内容内 `deviceId/bookId` 分组并做同设备分片并集 → `resolveBookComponents` 得到组件表 → `mergeWorkGroup` 构建内存 shelf；对 `DeviceStatsShard` 调 `mergeReadingStats` 建跨设备统计缓存；`flushStorage()` 等待分片/本地状态/进度/统计写入队列。
+  - `initStorage()`：`ensureDevice()` → 迁移/恢复（§5.1 顺序）→ 加载 `state/library.v2.json` → 扫描 `books/sync/books/*/*.json`、`progress.*.json`、`books/sync/links/*.json`、`books/sync/stats/*.json`（含 Drive `__drv_`/冲突副本文件名，按 JSON 内 `deviceId/bookId` 分组）并做同设备分片并集 → `resolveBookComponents` 得到组件表（按 §3.10.1 两阶段含粘性删除关闭规则）→ `mergeWorkGroup` 构建内存 shelf；对 `DeviceStatsShard` 调 `mergeReadingStats` 建跨设备统计缓存；`flushStorage()` 等待分片/本地状态/进度/统计写入队列。
   - `loadBookSyncView(bookId)`：先把 `bookId` 解析到组件（`fileHash -> component`、`bookId -> component`），扫描该组件所有成员 `bookId` 目录下的分片（含同 `deviceId` 的 Drive 冲突副本文件）与进度/链接，调 `mergeWorkGroup`，返回 `WorkMergeOutput`；placement-only 记录只按 §3.1 规则附加到同 `homeBookId` 基础批注，不凭空生成；缓存按文件内容/规范化摘要失效，不能只按文件名缓存。
-  - 写入：`writeOwnBookShard(homeBookId, mutate)`、`appendAnnotationRevision(...)`、`appendBookmarkRevision(...)`、`appendPlacementOnly(homeBookId, annotationId, placements)`（必须写批注 `homeBookId` 目录的当前设备分片，保留原 id）、`writeOwnProgress(homeBookId, record)`、`writeMetaStamp(homeBookId, ...)`、`appendWorkLink(link)`、`writeOwnStats(log)`（只写 `books/sync/stats/<deviceId>.json`）。全部只写当前 `deviceId` 的 shard；用现有 `writeJsonAtomic` 思路按文件名串行 + 临时文件 rename。组件规范 id → 成员 `homeBookId` 的映射由组件表/`MergedEdition.homeBookId`/`Annotation.homeBookId` 决定：新建批注写当前打开 edition 的 `homeBookId`，编辑/删除已有批注与 placement-only 补定位写该批注 `homeBookId` 的当前设备分片，不移动/改写其他设备分片；`link` 写 `books/sync/links/<deviceId>.json`。
+  - 写入：`writeOwnBookShard(homeBookId, mutate)`、`appendAnnotationRevision(...)`、`appendBookmarkRevision(...)`、`appendPlacementOnly(homeBookId, annotationId, placements)`、`appendBookmarkPlacementOnly(homeBookId, bookmarkId, placements)`（两者都必须写各自条目 `homeBookId` 目录的当前设备分片，保留原 id，不凭空创建批注/书签）、`writeOwnProgress(homeBookId, record)`、`writeMetaStamp(homeBookId, ...)`、`appendWorkLink(link)`、`writeOwnStats(log)`（只写 `books/sync/stats/<deviceId>.json`）。全部只写当前 `deviceId` 的 shard；用现有 `writeJsonAtomic` 思路按文件名串行 + 临时文件 rename。组件规范 id → 成员 `homeBookId` 的映射由组件表/`MergedEdition.homeBookId`/`Annotation.homeBookId`/`Bookmark.homeBookId` 决定：新建批注/书签写当前打开 edition 的 `homeBookId`，编辑/删除已有批注/书签与 placement-only 补定位写该条目 `homeBookId` 的当前设备分片，不移动/改写其他设备分片；`link` 写 `books/sync/links/<deviceId>.json`。
   - `resolveBookComponents()` 在每次启动、导入/删除、收到同步分片或链接变更后重算；同一 `fileHash` 硬归并、用户确认链接生效前不合并。
   - 新显式 API（供 UI 升级用）：
     ```ts
-    createAnnotation(bookId: BookId, input: { anchor: Anchor; color: string; note?: string; fav?: boolean; dictionary?: DictionarySnapshot; }): Promise<Highlight>;
+    createAnnotation(bookId: BookId, input: { anchor: Anchor; color: string; note?: string; fav?: boolean; dictionary?: DictionarySnapshot; }): Promise<Highlight>; // originAnchors 初始化为 [anchor]
     editAnnotation(bookId: BookId, id: string, patch: { color?: string; note?: string; fav?: boolean; dictionary?: DictionarySnapshot }, baseRevIds: string[]): Promise<Highlight>;
     deleteAnnotation(bookId: BookId, id: string, baseRevIds: string[]): Promise<void>;
     mergeAnnotationVersions(bookId: BookId, id: string, merged: { color?: string; note?: string; fav?: boolean }, baseRevIds: string[]): Promise<Highlight>;
@@ -1699,9 +1709,9 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
     setProgressV2(bookId: BookId, record: Omit<ProgressRecord, "deviceId" | "hlc" | "updatedAt">): Promise<void>;
     listProgress(bookId: BookId): Promise<ProgressState>;
     removeLocalBook(componentOrBookId: BookId): Promise<void>; // 隐藏全部成员 + 删全部本机 edition，不写全局墓碑
-    deleteBookEverywhere(componentOrBookId: BookId, options?: { purgeAnnotations?: boolean }): Promise<void>; // 对全部成员写 deleted stamp
-    restoreBookEverywhere(componentOrBookId: BookId): Promise<void>; // 对全部成员写 deleted=false stamp
-    confirmSameWork(bookA: BookId, bookB: BookId, source: "hint-prompt" | "explicit-add-edition"): Promise<void>;
+    deleteBookEverywhere(componentOrBookId: BookId, options?: { purgeAnnotations?: boolean }): Promise<void>; // 对全部成员写 deleted=true stamp
+    restoreBookEverywhere(componentOrBookId: BookId): Promise<void>; // 对全部当前成员写更新的 deleted=false stamp，覆盖粘性删除
+    confirmSameWork(bookA: BookId, bookB: BookId, source: "hint-prompt" | "explicit-add-edition"): Promise<void>; // 目标组件 deleted=true 时抛 COMPONENT_DELETED_RESTORE_FIRST
     unlinkSameWork(bookA: BookId, bookB: BookId): Promise<void>;
     loadOwnReadingStats(): Promise<Record<string, number>>;
     saveOwnReadingStats(log: Record<string, number>): Promise<void>;
@@ -1711,7 +1721,7 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 
 | 现有 API | v2 行为 |
 | --- | --- |
-| `listBooks()` | 先按 `resolveBookComponents` 把同 `fileHash`/已确认同书的成员合并成一张逻辑书卡片（`id = canonicalBookId`，成员 id 进别名），再合并各组件 shard + 本地状态；**组件全局 deleted = 全部成员 merged deleted 均 true，组件本机 hidden = 全部成员 `hiddenOnThisDevice` 均 true**，按这两个聚合布尔过滤 epub；PDF 遗留书照常返回（本地）；返回 `BookMeta` 兼容形状（`id=bookId`） |
+| `listBooks()` | 先按 `resolveBookComponents` 把同 `fileHash`/已确认同书的成员合并成一张逻辑书卡片（`id = canonicalBookId`，成员 id 进别名），再合并各组件 shard + 本地状态；**组件全局 deleted = 全部成员 `meta.deleted` stamp 按 `compareVersion` 最新的 value（无 stamp/false 为活跃，新成员不改变删除态）；组件本机 hidden = 全部成员 `hiddenOnThisDevice` 均 true**；按这两个聚合布尔过滤 epub，已删除组件不进入强提示/添加候选；PDF 遗留书照常返回（本地）；返回 `BookMeta` 兼容形状（`id=bookId`） |
 | `upsertBook(meta)` | 仅作兼容：只有 `titleEdited === true`（或显式 `renameBook` API）才写 `titleOverride` stamp，自动提取的标题/作者只更新 edition hints（不覆盖用户 override）；`fav/folder` 写对应 stamp；`pagination/pageMap/tocMap/filePath/sourcePath/mtime` 写 `LocalBook` 本地；不写整份 `library.json` |
 | `removeBook(id)` | 兼容别名 → `removeLocalBook(id)`：对组件**全部成员**写 `LocalBook.hiddenOnThisDevice = true`（成员无本地记录则创建），删除组件全部本机 edition 文件（`files/<fileHash>.epub`）、封面与本地缓存；不写全局墓碑、不删同步分片/批注；恢复显示或重新导入同 `fileHash` 时清除全部成员 hidden；新 UI 仍提供本机移除/所有设备删除两个显式操作 |
 | `putBytes/getBytes` | `getBytes` 遍历 `editions` 中本机可用且 `availability="local"` 的文件（优先 `activeEditionHash`），校验通过后返回字节；`putBytes` 仅留给浏览器/PDF 旧路径；新导入走 `storage.ts` 的 `installEpub`（调 Rust `sync_install_epub`） |
@@ -1765,15 +1775,15 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
   - **P2-4 同阶段强制**：冲突 UI（展示全部 `noteVersions` + 冲突原因/操作）必须与 v2 `loadAnnotations` 冲突返回、`saveAnnotations` 整批拒绝静默保存在同一实现步骤完成；现有整表 `persistHighlights → saveAnnotations`（`annotations-ui.ts` L305-308、L674-688）在该阶段替换为显式 revision API，禁止只让旧 UI 读取冲突数据而只显示第一份笔记；
   - 书签 `toggleBookmarkHere` 改用 `addBookmark/removeBookmark`（仍按点锚点/key 去重）；书签列表/高亮列表继续用现有 DOM 结构与 `chapterPath`。
 - **`main.ts`**：
-  - `importNativePath`/`importBytes`（R2）：v2 走 `sync_install_epub`（Rust）或 `storage.installEpub`，**普通导入一律先把文件当独立新书评估，绝不复用当前打开的组件上下文**：先按 `fileHash` 查 edition/组件（同文件硬复用）；再按强 `chapterSetDigest` 自动同书（第 2 层）；否则新建独立书，只有命中 §2.1 强提示才弹“可能是《目标》的另一版本”确认框，确认才写 `ManualWorkLink`（`hint-prompt`）并触发 §3.10 重定位/合并，拒绝则独立新书；另提供书卡片/详情菜单的显式“添加为本书另一版本”入口（用户手选文件与目标，确认后写 `source: "explicit-add-edition"` 链接或同身份加到 edition）；**不会因存在已确认组件就跳过确认**；封面仍提取并写本地 `state/covers/`；
+  - `importNativePath`/`importBytes`（R2 + P2-1）：v2 走 `sync_install_epub`（Rust）或 `storage.installEpub`，**普通导入一律先把文件当独立新书评估，绝不复用当前打开的组件上下文**：先按 `fileHash` 查 edition/组件（活跃组件同文件硬复用；命中已删除组件则提示恢复整个组件）；再按强 `chapterSetDigest` 自动同书（仅活跃书/组件；仅匹配已删除组件时作为独立新书、不复活）；否则新建独立书，仅在**未删除**候选命中 §2.1 强提示时弹“可能是《目标》的另一版本”确认框（候选列表排除已删除组件），确认才写 `ManualWorkLink`（`hint-prompt`）并触发 §3.10 重定位/合并，拒绝则独立新书；书卡片/详情菜单的显式“添加为本书另一版本”目标选择器同样只列活跃组件，确认后写 `source: "explicit-add-edition"` 链接或同身份加到 edition；删除组件需先显式恢复；**不会因存在已确认组件就跳过确认**；封面仍提取并写本地 `state/covers/`；
   - `openBook`：解析当前可用 edition（`activeEditionHash` 或本地可用 edition）与所属组件；把 `editionFileHash`、`component`、`allowCrossChapter` 传给 `openEpub`/`annLoadFor`；同书组件内列表/alias 映射到规范 `BookMeta.id`；进度写入走 `setProgressV2`（含 edition/anchor 可选）；`getProgress` 本机优先 else latest；
   - `refreshAvailability`：按 `meta.editions` 检查 `books/files/<fileHash>.epub` 或记录本地路径；缺失标 `missing`/`pending-download`（为 Drive 下载占位）；
-  - 书架删除（R4，按组件为单位）：卡片“移除本机副本/隐藏”调用 `removeLocalBook(canonical)`：对组件全部成员写 `hiddenOnThisDevice = true`、删除全部本机 edition 文件/封面/缓存，不写全局墓碑；新增“从所有设备删除”调用 `deleteBookEverywhere(canonical, options)`：对组件全部成员当前设备分片写 `deleted=true` stamp（可选对全部成员批注写删除墓碑），组件仅在全部成员 deleted 为真时隐藏；重新导入命中该组件时对**整个组件**提示恢复，确认后对全部成员写 `deleted=false` / 清除全部成员 hidden；
+  - 书架删除（R4 + P2-1，按组件为单位）：卡片“移除本机副本/隐藏”调用 `removeLocalBook(canonical)`：对组件全部成员写 `hiddenOnThisDevice = true`、删除全部本机 edition 文件/封面/缓存，不写全局墓碑；新增“从所有设备删除”调用 `deleteBookEverywhere(canonical, options)`：对组件全部成员当前设备分片写 `deleted=true` stamp（可选对全部成员批注写删除墓碑），组件按粘性 LWW 最新 stamp 隐藏；已删除组件期间链接/添加版本入口禁用并提示先恢复，强提示/添加目标排除已删组件；重新导入命中该组件时对**整个组件**提示恢复，确认后对全部成员写更新的 `deleted=false` / 清除全部成员 hidden；
   - `onReady` 的自动标题/作者抽取改为更新当前 edition 的 hints（不写 `titleOverride`）；`applyRename` 调用显式 `renameBook` 写 `titleOverride`（含 `titleEdited` 语义）；`collectAnnGroups/toggleAnnFav/deleteAnnotation` 改用组件合并视图及新 API；批注总览显示冲突/待定位数量；确认同书/取消同书操作写 `books/sync/links/<deviceId>.json` 并触发组件重算与后台重定位；
   - `boot`：`initStorage()` 内部完成迁移/恢复/设备初始化；迁移失败时显示明确错误并保留 v1。
 - **`toc-ui.ts` / `stats.ts` / `obsidian-export.ts`**：
   - `tocMap/pagination/pageMap` 仍通过 `upsertBook` 写入，但 v2 适配器只落到 `LocalBook.caches`；
-  - `stats.ts`（§3.11）：保留 `localStorage["tauriview.readseconds"]` 作为**本机热账本**与既有导出函数名；新增本机账本累加路径（只读写本机 `DeviceStatsShard`），`loadSeconds()` 返回 `storage` 合并后的跨设备每日总量（其他设备求和 + 本机桶/localStorage 取 max），`initStats()` 启动时把 localStorage 合并进本机桶并刷新合并缓存；`addReadingRange` 只累加本机账本，绝不把合并总量写回本机桶；`insights-ui.ts`/`main.ts` 调用方式不变即可看到跨设备合计；
+  - `stats.ts`（§3.11）：保留 `localStorage["tauriview.readseconds"]` 作为**本机热账本**与既有导出函数名；**必须拆分现状 `addReadingRange → loadSeconds() → saveSeconds → saveReadingStats` 的累加底账**：新增 `loadOwnSeconds()/saveOwnReadingStats()` 只读写本机 `DeviceStatsShard`，`addReadingRange`/`initStats`/localStorage 只处理本机秒数；`loadSeconds()` 只返回 `storage` 合并后的跨设备每日总量（其他设备求和 + `max(本机桶, localStorage)`）供展示；禁止把合并总量写入本机桶或 localStorage；`insights-ui.ts`/`main.ts` 调用方式不变即可看到跨设备合计；
   - `normalize/merge/identity` 的 `Highlight` 兼容字段不变，导出不中断；冲突批注导出时导出全部笔记版本或按 UI 当前选择，不丢笔记；
   - `obsidian-export.ts` 继续把当前 `BookMeta.id`（组件规范 `bookId`）传给 Rust；旧版本已导出到 Obsidian 的卡片文件不会自动改名，后续导出以新规范 id 为准（P3-4）；
   - 迁移完成后的旧 UUID 阅读索引清理/按新 `bookId` 重建由 storage 层处理（见 §5.4 与 §6.1 `loadReadingIndex`）。
@@ -1783,7 +1793,7 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 
 - 新增 TS 核心都在 `src/shared/sync` 与 `src/shared/reader`，不导入 `../windows` 或 `../macos`，不出现 `navigator.platform/userAgent/isMac/isWebKit/isWindows`；路径统一用逻辑相对路径 `/`，绝对路径只在 `storage.ts` 的 Tauri 适配层出现，由平台原生 API 提供。
 - Rust 新命令在 `src-tauri/src/shared/sync.rs`，无 `#[cfg(target_os/windows)]`、无 `crate::windows/macos` 引用；文件哈希/指纹/安装逻辑两端共用，平台层不新增任何分支。
-- 层级方向保持：平台层 → 共享业务层；共享业务通过 `storage.ts` 单一入口访问持久化，通过 `StoragePort` 注入 I/O；`sync/*` 纯模块不依赖 Tauri/WebView；未来 Drive 同步引擎只需调用共享层 API 与读写 `books/` 布局，不反向侵入阅读/批注逻辑。
+- 层级方向保持：平台层 → 共享业务层；共享业务通过 `storage.ts` 单一入口访问持久化，通过 `StoragePort` 注入 I/O；`sync/*` 纯模块不依赖 Tauri/WebView；未来 Drive 同步引擎只需调用共享层 API 与读写 `books/` 布局，不反向侵入阅读/批注逻辑，并须遵循 §3.11.2 的统计契约（透传 `DeviceStatsShard`、调 `mergeReadingStats`、读 `totalByDate`，不物化 `state/stats.json` 或把合计写入 localStorage）。
 - 与现有防错测试一致：`tests/platform.test.cjs` 递归扫描新目录，会自动检查上述约束；实现时不要为图方便在共享模块里引入平台目录或平台检测。
 
 ---
@@ -1812,9 +1822,10 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
   - **组件在书架隐藏当且仅当全部成员 `hiddenOnThisDevice === true`**；若组件已全部隐藏后又有新成员通过链接/同 digest 加入，本机自动给新成员写 `hiddenOnThisDevice = true` 以保持隐藏，避免组件卡片复活；
   - 用户“恢复显示”或重新导入同一 `fileHash`（命中隐藏组件）时，清除该组件**全部成员**的 `hiddenOnThisDevice`，不创建新书。
 - **所有设备删除书籍（组件级 R4）**：
-  - 对组件**全部成员 `bookId`** 的当前设备分片各写入 `meta.deleted = FieldStamp(true)`（同一删除操作按 HLC tick 逐成员写入；每个成员至少一条 true stamp）；组件级 `MergedBook.deleted` 定义为**所有成员书的 merged `deleted` 都为 true 才为 true**（合取，见 §3.10.2），`listBooks` 在组件 deleted 为 true 时从所有设备书架隐藏；若出现部分成员 true/false 的不完整状态，组件按未删除处理并写 `diagnostics`（由下一次删除/修复重写全部成员）；
+  - 对组件**全部成员 `bookId`** 的当前设备分片各写入 `meta.deleted = FieldStamp(true)`（同一删除操作按 HLC tick 逐成员写入；每个成员至少一条 true stamp）；组件级 `MergedBook.deleted` 按 §3.6/§3.10.2 的**粘性 LWW** 计算：合并全部成员 `meta.deleted` stamp，按 `compareVersion(hlc,deviceId)` 取最新一条的 `value`（无 stamp 为 false）；成员 stamp 不一致时以最新为准并写 `diagnostics`。`listBooks` 在组件 deleted 为 true 时从所有设备书架隐藏——一次全局删除写入全部 true stamp，之后**新成员没有 deleted stamp 或旧 false stamp 不会改变最新 true，组件保持删除**（P2-1）；
   - **不自动删除**组件全部成员的批注/书签/进度/统计分片，历史数据仍在；用户显式选择“同时清除批注”时，对组件全部成员分片内的批注写覆盖全部 heads 的 `delete` revision，再写书籍墓碑；
   - 恢复：检测到组件 `deleted=true` 时提示“该书已从其他设备删除，是否恢复？”；确认后对组件**全部成员**当前设备分片写 `meta.deleted = FieldStamp(false)`（覆盖全部成员），恢复书架与原有批注；取消则不导入/不改变墓碑。
+  - **已删除组件关闭新成员入口（P2-1）**：组件 `deleted=true` 期间，`confirmSameWork`/新增 `ManualWorkLink`/显式“添加为本书另一版本”全部拒绝（`COMPONENT_DELETED_RESTORE_FIRST`）；§3.10.1 阶段 2 的 `text-digest` 自动边也不会把活跃新书并入已删组件；强提示候选列表与显式添加目标列表排除已删除组件（可只读标注“已从所有设备删除”并提供“先恢复”动作）。必须先显式恢复整个组件（对全部当前成员写更新的 false stamp，直到最新 stamp 为 false），之后才允许链接/导入新成员；若离线并发产生旧链接/无 deleted stamp 的新成员，粘性 LWW 仍取最新 true，组件不复活，直到用户显式恢复全部当前成员。
 - 删除书籍与批注是两条独立数据流：任何一边的删除都不会隐式把所有笔记硬删；`legacyLocal` PDF 删除仅本机删除，不参与同步。
 
 ### 7.3 本地重复导入已存在的跨设备书籍
@@ -1822,9 +1833,9 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 1. 计算导入文件 `fileHash` 与 `ContentIdentity`（`sync_install_epub` 返回；若指纹计算失败，不生成同步身份，按 §2.2 作为本地待重试，不写入同步分片）。
 2. 在本地书架/组件视图里**先按 `fileHash` 查找**（硬不变量），再按 `bookId`/`chapterSetDigest` 查找：
    - 已有同 edition：直接打开该书；只更新本地 `LocalBook` 的路径/可用性/`legacyIds`；不新增卡片、不写新 shard、不产生重复 revision、不重置批注。
-   - 无同 edition 但有同 `bookId`（不同版本 EPUB）：把 edition 加入同一本 `bookId` 的 `editions` 并写本地状态/自己的分片（edition manifest）；打开时选择该 edition；批注/进度按 §4 重定位（失败进 pending）；不新增书籍卡片。
-   - 其他指纹不同的情况（**即使当前已存在某个确认同书组件**）：一律先作为独立新书评估，**不得自动并入任何已确认组件**；仅当命中 §2.1 强提示时提示用户确认，确认才写 `ManualWorkLink`（`source: "hint-prompt"`）加入目标组件，拒绝/取消则独立新书；另可由用户在该目标书/组件上显式执行“添加为本书另一版本”并亲自选文件，确认后写 `source: "explicit-add-edition"` 链接（§3.10.3 R2）；未确认前不读取对方批注。新 edition 的 manifest 写入其自身/目标同 `bookId` 目录的当前设备分片，不因链接移动历史目录。
-3. 命中本机 hidden 组件（全部成员 hidden）：清除该组件**全部成员**的 `hiddenOnThisDevice` 并打开；命中全局 tombstone 组件（全部成员 deleted）：提示恢复**整个组件**，确认后对全部成员写 `deleted=false` 并清除 hidden、打开书；取消则不导入、不改墓碑/不创建重复书。
+   - 无同 edition 但有同 `bookId`（不同版本 EPUB）：若该组件 `deleted=true` → 提示恢复**整个组件**，确认恢复后再加 edition 打开；若活跃 → 把 edition 加入同一本 `bookId` 的 `editions` 并写本地状态/自己的分片（edition manifest）；打开时选择该 edition；批注/进度按 §4 重定位（失败进 pending）；不新增书籍卡片。
+   - 其他指纹不同的情况（**即使当前已存在某个确认同书组件**）：一律先作为独立新书评估，**不得自动并入任何已确认组件**；强提示候选与显式添加目标排除 `deleted=true` 的组件（可只读标注“已从所有设备删除”）；仅当命中活跃组件强提示时提示用户确认，确认才写 `ManualWorkLink`（`source: "hint-prompt"`）加入目标组件，拒绝/取消则独立新书；另可由用户在该活跃目标书/组件上显式执行“添加为本书另一版本”并亲自选文件，确认后写 `source: "explicit-add-edition"` 链接（§3.10.3 R2）；未确认前不读取对方批注。新 edition 的 manifest 写入其自身/目标同 `bookId` 目录的当前设备分片，不因链接移动历史目录。
+3. 命中本机 hidden 组件（全部成员 hidden）：清除该组件**全部成员**的 `hiddenOnThisDevice` 并打开；命中全局删除组件（粘性 `deleted=true`）：提示恢复**整个组件**，确认后对全部当前成员写更新的 `deleted=false` stamp 并清除全部 hidden、打开书；取消则不导入、不改墓碑/不创建重复书。
 4. 若本地有同 `fileHash` 但文件实际损坏/被替换（`sync_verify_edition` 不通过）：不覆盖记录，提示重新导入并用新文件重新安装/校验；保留旧记录与备份。
 
 ### 7.4 本机旧批注与待定位批注的读取兼容
@@ -1848,7 +1859,7 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 | 同文件字节（SHA-256）不同指纹/不同 metadata | 自动同一组件/同一 edition，记诊断，不拆书 |
 | 不同文件但章节正文指纹一致，视为同一本的不同版本 | 自动（随后按原文+上下文重定位；失败进待定位） |
 | 不同章节正文但 ISBN 相同或书名+作者均相同（强提示 §2.1） | 只提示，**必须用户确认**；确认后建立真实同书组件并执行跨版本重定位+批注合并/去重闭环；拒绝/无确认则保持独立 |
-| 已存在确认同书组件时，普通导入另一指纹不同的 EPUB（R2） | 一律先当独立新书评估：同 `fileHash`/同 `chapterSetDigest` 按前述自动规则；否则仅强提示命中时弹确认，确认才写链接；**不自动并入已有组件**；显式“添加为本书另一版本”也须用户选定目标并确认 |
+| 已存在确认同书组件时，普通导入另一指纹不同的 EPUB（R2 + P2-1） | 一律先当独立新书评估：同 `fileHash`/同 `chapterSetDigest` 仅对**活跃**书/组件走前述自动规则；已全局删除组件不进入强提示/显式添加候选，不自动加入、不接受新链接，须先恢复整个组件；否则仅活跃强提示命中时弹确认，确认才写链接；显式“添加为本书另一版本”也须用户选定活跃目标并确认 |
 | 不同章节新增批注/书签/进度 | 自动合并保留 |
 | 相同原文相同高亮（同一选区） | 自动去重 |
 | 相同原文不同笔记（同选区不同笔记版本或独立创建的同一选区不同笔记） | 自动保留全部，不覆盖；UI 提供查看/合并 |
@@ -1859,7 +1870,7 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 | 重定位无法唯一确定 | 不猜，自动进入待定位批注；用户可重试/手动定位；成功定位不被更晚的 pending 覆盖；空 quote 书签无有效点定位信息也进 pending，不空串搜索 |
 | 颜色/收藏等非笔记字段冲突 | 字段级 LWW 自动收敛（所有版本仍保留在 revision 历史） |
 | 进度/书签冲突 | 各设备进度保留；书签位置不同保留、同位置去重；书签并发删/加保留新增并标记 |
-| 删除书（本机 vs 所有设备，组件级 R4）/ 同时清除批注 | 需要用户明确选择操作：本机移除隐藏全部成员并删全部本机 edition、不写全局墓碑；全局删除对全部成员写 deleted=true；恢复对全部成员写 deleted=false |
+| 删除书（本机 vs 所有设备，组件级 R4 + P2-1）/ 同时清除批注 | 需要用户明确选择操作：本机移除隐藏全部成员并删全部本机 edition、不写全局墓碑；全局删除对全部成员写 deleted=true，组件删除态按粘性 LWW 最新 stamp（新成员无 stamp 不复活、已删组件关闭新成员链接/候选）；恢复对全部当前成员写更新的 deleted=false 后才重新接受成员与链接 |
 | 阅读时长统计跨设备（§3.11） | 自动：每设备只写自己的 `stats/<deviceId>.json`，合并按日期跨设备求和；同设备冲突副本按日期 max；本机累加只写本机账本，不覆盖其他设备 |
 | 迁移/同步前备份 | 自动创建；失败中止操作 |
 | 迁移单本 EPUB 损坏 | 不阻塞整库，保留为本地遗留并记录；不丢原文件 |
@@ -1899,9 +1910,10 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
    - 同 `deviceId` 两份内容不同的书籍分片：`meta/editions/revisions/placements` 并集，两个 shard 的 note/revision 全部保留；同 `revId` 不同 payload 两条都保留并带诊断/`effectiveRevId`（P1-3）；
    - 同一 edition 一端成功 `located/relocated`、另一端更晚 HLC 的 `pending`（含 `edition-missing`）合并后仍为成功定位；pending 不遮住高亮（P1-4）；
    - 成功 placement 冲突按 `manual > exact/legacy > text-context > text-unique/cross-chapter`、再 HLC/deviceId 收敛。
-   - **跨版本 placedKey 归并（R1）**：已确认同书组件内，同一 edition 上 `placedKey` 相同的跨版本批注合并为一条逻辑批注——即使来源锚点 `chapterHash`/`position`/`selectionKey` 不同；合并后 `originAnchors` 保留双方原锚点（各能回到原版本）、`placements` 保留各 edition 位置、`anchor` 为确定主锚点、规范 id 取组内最小已有 id；笔记不同仍走多版本保留；`placedKey` 不同或无共同 edition 成功定位时保持两条，不猜测；
-   - **placement-only 记录（R3）**：只附加到同 `homeBookId` 目录下有基础 revision 的批注；误写到别成员目录/找不到基础记录的 placement-only 不产生批注、进诊断；撤销链接后不泄漏到另一成员书；
-   - **组件 deleted 聚合（R4）**：成员 `deleted` 并非全真时组件不删除并记诊断；全真才隐藏（纯合并测试 `MergedBook.deleted`）。
+   - **跨版本 placedKey 归并（R1 + P3-6）**：已确认同书组件内，同一 edition 上 `placedKey` 相同的跨版本批注合并为一条逻辑批注——即使来源锚点 `chapterHash`/`position`/`selectionKey` 不同；对全部初始分组两两建边后用并查集求**传递闭包**（A-B 在 edition1、B-C 在 edition2 → A/B/C 同一条），结果与边的处理顺序无关；合并后 `originAnchors` 保留所有来源锚点（各能回到原版本）、`placements` 保留各 edition 位置、`anchor` 为确定主锚点、规范 id 取组内最小已有 id；笔记不同仍走多版本保留；`placedKey` 不同或无共同 edition 成功定位时保持两条，不猜测；
+   - **新建/迁移 `originAnchors` 初值（P3-4）**：新批注与 v1 迁移批注初始 `originAnchors = [anchor]`，合并输出必须非空；
+   - **placement-only 记录（R3 + P3-1）**：批注与书签 placement-only 都只附加到同 `homeBookId` 目录下有基础 revision 的条目（书签也有确定性 `homeBookId`）；误写到别成员目录/找不到基础记录的 placement-only 不产生条目、进诊断；撤销链接后不泄漏到另一成员书；
+   - **组件粘性删除与关闭入口（P2-1）**：成员 stamp 取最新 LWW value 决定组件 deleted；新成员无 stamp 不复活已删组件；已删组件在 `resolveBookComponents` 阶段 2 不与活跃新书建 text-digest 边；不一致写诊断；`MergedBook.deleted`/`BookComponent.deleted` 一致。
 4. **进度/书签/元数据**：
    - 两端不同进度都保留在 `byDevice`，`latest`/`local` 正确；同设备更新取最新；
    - 同 `deviceId` 多份进度分片按 comparator 取最新，其他候选进 diagnostics；不同 `localDeviceId` 下共享输出（排除 `progress.local`）逐字节相同（P3-3）；
@@ -1929,9 +1941,11 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
    - **R1 稳定性回归**：两本指纹不同的书各有一条相同原文高亮，写入跨版本成功 placement 后，重复执行 `resolveBookComponents + mergeWorkGroup` 输出逻辑批注集合与 `originAnchors`、`placements` 不变（不因 anchor 不同被拆回两条、不反复改 id）。
 7. **阅读统计合并（§3.11）**：
    - 每设备只写自己的 `stats/<deviceId>.json`；两设备同一天秒数相加、不同日期并集，`byDevice` 不覆盖；
-   - 同 `deviceId` 两份冲突分片按日期取 `max` 不重复计数；分片排列/重复输入结果确定、幂等；
+   - 同 `deviceId` 两份冲突分片（含 Drive `stats/<deviceId>__drv_*.json`）按日期取 `max` 不重复计数；分片排列/重复输入结果确定、幂等；
    - 非法日期（不存在/格式错）、负数/NaN/非整数秒被清洗并记诊断；共享输出不含 `localDeviceId` 投影；
-   - 本机展示合计 `other + max(ownShard, ownLocal)` 不把合计写回本机桶（防双计），`loadSeconds()` 兼容返回 `Record<date, seconds>`。
+   - 本机展示合计 `other + max(ownShard, ownLocal)` 不把合计写回本机桶（防双计），`loadSeconds()` 兼容返回 `Record<date, seconds>`；
+   - **累加底账拆分（P3-3）**：`loadSeconds()` 已返回跨设备合计后，调用 `addReadingRange` 只增加本机 `DeviceStatsShard.days` 的本机增量，结果不得是“合计+增量”；localStorage 也只存本机秒数；
+   - **重置 deviceId（P3-5）**：重置后旧 `stats/<oldDeviceId>.json` 保留并仍参与 `totalByDate` 求和，新阅读只写 `stats/<newDeviceId>.json`，合并为旧+新之和；未重置前两真机共桶已知按 max 少计并记录文档限制。
 
 ### 8.2 迁移与备份测试
 
@@ -1960,7 +1974,9 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
    - 模拟 `books/stats.json` 含合法/非法日期与秒数；迁移后本机桶只含合法每日秒数；`localStorage["tauriview.readseconds"]` 中较新的本机增量在 `initStats()` 按天 `max` 合入本机桶，不重复相加；
    - 模拟另一端设备也有自己的 v1 stats 迁移（各自 deviceId 桶）：启动后 `mergeReadingStats` 的 `totalByDate` 为两设备各日之和；本机 `loadSeconds()` 返回该合计、`addReadingRange` 只增加本机桶，不把合计写回；
    - 完成迁移后 `stats.json` 不再被运行期读取（修改备份中旧文件不影响当前统计），备份中保留旧文件供恢复。
-8. **组件级隐藏与删除（R4）**：构造含两个成员 `bookId` 的已确认同书组件，经 `StoragePort` 调用 `removeLocalBook(canonical)`：两成员 `LocalBook.hiddenOnThisDevice` 均写 true、两成员本机 edition 文件/封面/缓存全部删除、同步分片无任何 `deleted` stamp/批注墓碑、`listBooks` 隐藏卡片；`restore`/重新导入同 `fileHash` 后两成员 hidden 均清除。调用 `deleteBookEverywhere(canonical)`：两成员当前设备分片均新增 `deleted=true` stamp、组件 `MergedBook.deleted` 为 true、`listBooks` 隐藏、两成员批注/书签/进度/统计分片仍在；构造仅一成员 `deleted=true` 时组件不隐藏并写 `diagnostics`；`restoreBookEverywhere(canonical)` 对两成员写 `deleted=false` 后恢复显示。
+8. **组件级隐藏与删除（R4 + P2-1）**：构造含两个成员 `bookId` 的已确认同书组件，经 `StoragePort` 调用 `removeLocalBook(canonical)`：两成员 `LocalBook.hiddenOnThisDevice` 均写 true、两成员本机 edition 文件/封面/缓存全部删除、同步分片无任何 `deleted` stamp/批注墓碑、`listBooks` 隐藏卡片；`restore`/重新导入同 `fileHash` 后两成员 hidden 均清除。调用 `deleteBookEverywhere(canonical)`：两成员当前设备分片均新增 `deleted=true` stamp、组件 `MergedBook.deleted` 为 true、`listBooks` 隐藏、两成员批注/书签/进度/统计分片仍在；成员 stamp 不一致时最新版本 stamp 决定并记 `diagnostics`；`restoreBookEverywhere(canonical)` 对两成员写更新的 `deleted=false` 后恢复显示。
+9. **已删组件关闭新成员（P2-1）**：两成员组件全局删除后，普通导入/强提示候选/显式“添加为本书另一版本”都不得把第三本指纹不同的书链入（`confirmSameWork` 抛 `COMPONENT_DELETED_RESTORE_FIRST`，候选列表不含该已删组件）；即使直接向组件塞入一个第三本无 deleted stamp 的新成员或同 digest 新书，`resolveBookComponents` 阶段 2 忽略 text-digest 边且粘性 LWW 取最新 true，`listBooks` 仍隐藏组件；只有 `restoreBookEverywhere` 对全部当前成员写更新的 false stamp 后，组件才重新可见并可接受链接。
+10. **书签 placement-only 与统计重置/Drive 冲突（P3-1/P3-2/P3-5）**：书签跨版本补定位写该书签 `homeBookId` 目录当前设备分片，撤销链接后不在另一成员书签列表出现；扫描 `stats/<deviceId>__drv_*.json` 能按日期 max 合并；重置 `deviceId` 后旧桶仍在合并结果中、新增阅读只写新桶。
 
 ### 8.3 Rust 测试
 
@@ -2010,12 +2026,12 @@ TAURI_ENV_PLATFORM=macos npm run build
 ### 8.6 实现阶段拆分（每步可独立验收）
 
 1. **纯数据层**：`sync/schema.ts`、`text.ts`、`clock.ts`、`identity.ts`、`stats.ts` + 身份/规范化/时间/组件归并/`compareContentIdentity`/`compareEditionPrimary`/`mergeReadingStats` 测试；不改 UI/存储。验收：`npm run typecheck` + 新增纯测试。
-2. **纯合并器**：`sync/merge.ts` + 冲突/去重/墓碑/进度/同设备分歧分片/placement 状态优先/同版本锚点确定性合并/`placed-key` 跨版本 `originAnchors` 归并/placement-only 过滤/组件 `mergeWorkGroup` 与 `deleted` 聚合/幂等测试；仍不接 UI。验收：`npm test` 中 `sync-merge` 全绿。
+2. **纯合并器**：`sync/merge.ts` + 冲突/去重/墓碑/进度/同设备分歧分片/placement 状态优先/同版本锚点确定性合并/`placed-key` 跨版本 `originAnchors` 与传递闭包归并/批注与书签 placement-only 过滤/组件 `mergeWorkGroup` 粘性 `deleted` 与已删组件关闭规则/幂等测试；仍不接 UI。验收：`npm test` 中 `sync-merge` 全绿。
 3. **Rust 共享哈希/指纹**：`sync.rs` + Cargo 依赖 + 命令注册 + 合成 EPUB/固定向量测试；演示 `sync_inspect_epub` 返回正确 identity。验收：`cargo test`、`tests/platform.test.cjs` 通过。
-4. **存储 v2 读写层（与 P2-4 冲突 UI 同阶段门禁）**：`layout.ts`、storage v2 路径/分片读写/同设备冲突分片并集/设备初始化/组件归并/链接分片/stats 分片与读数 API/placement-only 过滤/组件级 `removeLocalBook`、`deleteBookEverywhere`、`restoreBookEverywhere`/兼容读取 `loadAnnotations` 返回旧形状 + `sync` 扩展；用内存/临时目录 `StoragePort` 测读写与串行原子；`saveAnnotations` diff 写 revision 与“冲突批次整批抛错且磁盘不变”测试；组件隐藏/删除跨全部成员及本机 edition 清理测试。**本阶段一旦启用可能返回 `conflict` 的读取路径，必须在同一提交/同一发布单元内同时完成 `annotations-ui.ts` 展示全部 `noteVersions`/冲突操作与 `main.ts` 概览展示，并把旧整表保存替换掉；未完成则用功能开关保持 v2 冲突读取关闭。**
+4. **存储 v2 读写层（与 P2-4 冲突 UI 同阶段门禁）**：`layout.ts`、storage v2 路径/分片读写/同设备冲突分片并集（含 stats 冲突副本）/设备初始化/组件归并与已删组件关闭/链接分片/stats 分片与读数 API（本机账本与展示合计拆分）/批注与书签 placement-only 过滤/组件级 `removeLocalBook`、`deleteBookEverywhere`、`restoreBookEverywhere`/`confirmSameWork` 拒绝已删目标/兼容读取 `loadAnnotations` 返回旧形状 + `sync` 扩展；用内存/临时目录 `StoragePort` 测读写与串行原子；`saveAnnotations` diff 写 revision 与“冲突批次整批抛错且磁盘不变”测试；组件隐藏/删除跨全部成员及本机 edition 清理、已删组件拒绝第三本确认测试。**本阶段一旦启用可能返回 `conflict` 的读取路径，必须在同一提交/同一发布单元内同时完成 `annotations-ui.ts` 展示全部 `noteVersions`/冲突操作与 `main.ts` 概览展示，并把旧整表保存替换掉；未完成则用功能开关保持 v2 冲突读取关闭。**
 5. **迁移与备份**：`backup.ts`、`migrate.ts` 计划清单先行状态机 + 按 plan 实扫回滚/前滚/恢复/幂等/与全新安装区分测试；旧 `stats.json` 迁入本机设备桶；在 `initStorage` 接入自动迁移（可先以环境变量/开关验证），手工验证 v1 fixture 书库迁移成功；迁移提交后清理旧阅读索引。
 6. **重定位与锚点补全**：`relocate.ts` 纯逻辑（含跨章节回退、空 quote 书签 2b、placedKey、placement 状态优先）；`reader/anchor.ts` DOM 适配接入 `epub.ts` 选区采集；打开书时后台重定位、组件确认同书后跨版本重定位、placement-only 写 `homeBookId` 目录与读取过滤；可用现有浏览器/阅读器回归脚本验证不崩溃。
-7. **UI 衔接与导入/删除语义**：`annotations-ui.ts`（多版本/冲突/待定位 UI + 拒绝静默保存 + `originAnchors` 展示）、`main.ts`（v2 普通导入一律新书评估/强提示确认/显式“添加为本书另一版本”、组件本机移除与全局删除/恢复、进度/可用性）、`stats.ts`（本机账本累加 + 跨设备合计展示，旧 `loadSeconds` 兼容）、`toc/stats` 路径；更新 `regressions.test.cjs`。
+7. **UI 衔接与导入/删除语义**：`annotations-ui.ts`（多版本/冲突/待定位 UI + 拒绝静默保存 + `originAnchors` 展示）、`main.ts`（v2 普通导入一律新书评估/强提示确认/显式“添加为本书另一版本”、强提示与目标选择器排除已删组件并提示先恢复、组件本机移除与粘性全局删除/恢复、进度/可用性）、`stats.ts`（本机账本累加与展示合计彻底拆分、旧 `loadSeconds` 兼容、驱动 `deviceId` 重置旧桶保留）、`toc/stats` 路径；更新 `regressions.test.cjs`。
 8. **收尾验收**：更新 `package.json` test 列表；全量 `npm run typecheck && npm test && npm run build`、`cargo test --locked`；平台构建；确认没有引入 Drive 授权/API、没有 PDF 同步实现、没有改动无关文件。
 
 ### 8.7 评审意见对应验收用例（逐条闭合）
@@ -2039,14 +2055,23 @@ TAURI_ENV_PLATFORM=macos npm run build
 | 15. 文档交叉引用与现状核对 | P3-2 / P3-5 | §2.1 强提示引用指向 §2.1/§3.10/§7.1；`remote` 字段路径为 `LocalBook.editions[fileHash].remote`（`LocalEditionState.remote`）；§1.4 `percentFor` 描述与代码一致（取第二段数字、不校验第一段为 6） |
 | 16. 两本指纹不同书确认同书后各有一条相同原文高亮（R1） | R1 | 重定位成功取得共同 edition 相同 `placedKey` 后合成一条逻辑批注：`originAnchors` 同时含两个来源锚点、`placements` 含两个 edition 位置、主锚点确定、id 取最小已有 id；§3.8 不得因 chapterHash/position/selectionKey 不同拆开；两边原版本仍可高亮/跳转；重复 `resolveBookComponents + mergeWorkGroup` 结果稳定 |
 | 17. 已确认组件存在时普通导入另一指纹不同 EPUB（R2） | R2 | 普通导入一律先当独立新书评估；同 fileHash 复用、同 chapterSetDigest 自动同书；否则仅强提示命中时弹确认，拒绝/无提示保持独立，不自动并入已确认组件；显式“添加为本书另一版本”须用户选定目标并确认后才写 `ManualWorkLink`（source 记录正确） |
-| 18. 确认同书后的 placement-only 记录与撤销链接（R3） | R3 | placement-only 只写在批注 `homeBookId` 目录的当前设备分片，保留原 id；误写其他成员目录或找不到基础记录的 placement-only 被忽略并记诊断；撤销链接后不物化到另一成员书，原书已算 placement 仍保留不丢 |
+| 18. 确认同书后的 placement-only 记录与撤销链接（R3 + P3-1） | R3 / P3-1 | 批注与书签 placement-only 都只写在各自 `homeBookId` 目录的当前设备分片，保留原 id；误写其他成员目录或找不到基础记录的 placement-only 被忽略并记诊断；撤销链接后不物化到另一成员书，原书已算 placement 仍保留不丢 |
 | 19. 对已确认同书组件卡片执行本机移除（R4） | R4 | 全部成员 `LocalBook.hiddenOnThisDevice=true`；组件全部本机 edition 文件/封面/缓存被删除（`books/sync/**` 保留）；不写任何成员全局 `meta.deleted` 或批注墓碑；`listBooks` 隐藏该卡片；恢复显示/重新导入同 fileHash 清除全部成员 hidden；后续新成员加入已隐藏组件时自动 hidden |
-| 20. 对同一组件执行所有设备删除与恢复（R4） | R4 | 组件全部成员分片各写入 `deleted=true` stamp；仅全真时组件隐藏，部分 true/false 不隐藏并记诊断；全设备隐藏后组件成员批注/书签/进度/统计分片仍在；重新导入提示恢复整个组件，确认对全部成员写 `deleted=false` 后书架恢复、批注仍在 |
+| 20. 对同一组件执行所有设备删除与恢复（R4 + P2-1） | R4 / P2-1 | 组件全部成员分片各写入 `deleted=true` stamp；组件删除态为全部成员 stamp 按 `compareVersion` 最新的 value，成员不一致以最新为准并记诊断；全设备隐藏后组件成员批注/书签/进度/统计分片仍在；重新导入提示恢复整个组件，确认对全部成员写更新的 `deleted=false` 后书架恢复、批注仍在 |
 | 21. 同一组件重复执行 `resolveBookComponents + mergeWorkGroup`（R1 回归） | R1 | 写入跨版本 placement 后重复合并，逻辑批注集合/`originAnchors`/`placements`/id 保持稳定，不反复拆并改 id，输入顺序无关 |
-| 22. 阅读时长统计双设备同步（§3.11） | 新需求 | 两台设备各只写自己的 `stats/<deviceId>.json`；同一天秒数合并后 `totalByDate` 为两设备之和、不同日期并集；`byDevice` 不覆盖；本机 `loadSeconds()` 展示合计、`addReadingRange` 只增本机桶（不把合计写回/不双计）；Drive 拉取新设备桶后无需迁移即可合并 |
+| 22. 阅读时长统计双设备同步（§3.11） | 新需求 / P3-3 | 两台设备各只写自己的 `stats/<deviceId>.json`；同一天秒数合并后 `totalByDate` 为两设备之和、不同日期并集；`byDevice` 不覆盖；本机 `loadSeconds()` 展示合计；在 `loadSeconds()` 已返回合计后调用 `addReadingRange`，本机桶/localStorage 只增本次本机秒数（不得变成合计+增量，不双计）；Drive 拉取新设备桶后无需迁移即可合并 |
 | 23. 同设备统计冲突副本与非法数据（§3.11） | 新需求 | 同 `deviceId` 两份分片按日期取 max 不重复计；负数/NaN/非法日期被清洗进 diagnostics；分片排列/重复输入输出确定、幂等 |
 | 24. v1 stats.json 迁移与本地读取兼容（§3.11） | 新需求 | 旧 `stats.json` 清洗后写入迁移设备桶并留在备份；活动 `books/state` 不再有旧 stats 文件；`localStorage` 本机增量按天 max 合入本机桶不双计；旧 `loadSeconds()`/insights/main 展示跨设备合计；其他设备独立迁移后求和 |
 | 25. P3 汇总核对 | P3-N1..N5 | §9.1 已改为已拍板/暂缓记录；§3.6 与 §3.10.2 共用 `compareEditionPrimary`；§2.3/§4.2/§10 placement method 次序一致；同 deviceId 跨成员进度取 comparator 最大；空 quote 书签无 position/上下文/同版 CFI 时 pending、绝不空串全书搜索 |
+| 26. 两成员组件全局删除后确认第三本指纹不同的书为同书（P2-1） | P2-1 | 未恢复前：强提示候选/显式添加目标不含该已删组件，`confirmSameWork` 拒绝并返回 `COMPONENT_DELETED_RESTORE_FIRST`；即使写入旧/离线链接或第三本无 deleted stamp 新成员，粘性 LWW 仍取最新 true，`listBooks` 卡片不得重新出现；用户显式 `restoreBookEverywhere` 对全部当前成员写更新的 false 后，才可再次确认同书并显示卡片 |
+| 27. 已删组件出现在强提示候选的场景（P2-1） | P2-1 | 候选列表排除已删组件或仅只读标注“已从所有设备删除”；普通导入第三本指纹不同的同名书保持独立新书，不写 `ManualWorkLink`、不自动合并；同 digest 新书也不被 text-digest 边并入已删组件 |
+| 28. 书签跨版本 placement-only（P3-1） | P3-1 | 书签 `homeBookId` 取最早 create 分片 bookId；跨版本补定位只写该书签 `homeBookId` 目录的当前设备分片；撤销链接后另一成员书签列表不出现该 placement-only 记录/假书签，原书 placements 保留 |
+| 29. Drive 统计冲突副本（P3-2） | P3-2 | `books/sync/stats/<deviceId>__drv_*.json` 等非规范文件名能被扫描并按 JSON 内 deviceId 分组，同日期取 max 不重复计，不同日期并集；`mergeReadingStats` 输出确定 |
+| 30. `loadSeconds()` 合计后调用 `addReadingRange`（P3-3） | P3-3 | 本机 `DeviceStatsShard.days` 与 `localStorage["tauriview.readseconds"]` 只增加本次本机秒数，不包含其他设备秒数；跨设备合计不变为合计+增量；重放迁移/initStats 也不把合计写回本机桶 |
+| 31. 重置 `deviceId` 后统计（P3-5） | P3-5 | 设置重置后旧 `stats/<oldDeviceId>.json` 保留且继续计入 `totalByDate`；新阅读只写新 `<newDeviceId>` 桶；`totalByDate = 旧桶 + 新桶 + 其他设备`；未重置前两真机共桶按 max 少计写入 §9.2 已知限制 |
+| 32. 新建/迁移批注 `originAnchors` 初值（P3-4） | P3-4 | 新批注与 v1 迁移批注创建后 `originAnchors` 为 `[anchor]` 单元素且与主锚点一致；同版本合并保持去重单元素；跨版本 placedKey 归并并集保留全部来源 |
+| 33. placedKey 传递闭包（P3-6） | P3-6 | A-B 在 edition1 的 `placedKey` 相同、B-C 在 edition2 的 `placedKey` 相同 → A/B/C 归为一条逻辑批注；任意边输入顺序与重复执行输出稳定、幂等，`originAnchors` 含三方来源 |
+| 34. Drive 适配器契约绑定（P3-7） | P3-7 | 文档契约声明 Drive 层只透传 `DeviceStatsShard`（`days`）、调用 `mergeReadingStats`、展示 `totalByDate`；不得使用 `dailySeconds`/`mergeStatsShards`/`MergedStatsOutput` 或物化 `state/stats.json`/把合计写入 localStorage；Drive 文档需按此对齐 |
 
 ---
 
@@ -2056,10 +2081,10 @@ TAURI_ENV_PLATFORM=macos npm run build
 
 以下均已拍板并落入正文规则，实现时按正文执行，不再等待确认（P3-N1）：
 
-1. **书架移除与全局删除（组件级）**：默认“从书架移除”= 仅移除本机——写全部成员 `hiddenOnThisDevice = true`、删除该组件全部本机 edition 文件/封面/缓存，不写全局墓碑；不删同步批注/书签/进度/统计。“从所有设备删除”= 对组件全部成员写 `deleted=true` stamp，默认保留批注（可显式选择同时清除批注）；恢复时对全部成员写 `deleted=false`。详见 D12 / D16 / §7.2 / R4。
+1. **书架移除与全局删除（组件级）**：默认“从书架移除”= 仅移除本机——写全部成员 `hiddenOnThisDevice = true`、删除该组件全部本机 edition 文件/封面/缓存，不写全局墓碑；不删同步批注/书签/进度/统计。“从所有设备删除”= 对组件全部成员写 `deleted=true` stamp，默认保留批注（可显式选择同时清除批注）；组件删除态按粘性 LWW 最新 stamp 判定，新成员无 stamp 不复活，已删组件关闭新链接/新成员入口（强提示与添加候选排除），须先显式恢复整个组件（对全部当前成员写更新的 `deleted=false`）后才能再合并/添加版本。详见 D12 / D16 / §7.2 / §3.10.1 / R4 / P2-1。
 2. **确认同书后的合并闭环**：按 D13 与 §3.10，用户确认指纹不同的两本书为同一本后，必须完成 editions 归并、跨版本重定位（含跨章节回退）、按共同 edition 的 `placedKey` 合并/去重批注并保留全部 `originAnchors`；通过可撤销 `ManualWorkLink` 实现，不自动推断、不改写磁盘 `bookId`/历史分片、不删除任一方数据。后续普通导入仍需再次提示/显式确认（R2）。
-3. **`deviceId` 重复处理**：`deviceId` 存 `device.json` 跟随安装；整机拷贝/恢复备份到另一台机器时，用户在设置里手动“重置设备标识”（重新生成 `deviceId`，旧分片只读合并）；不做自动硬件指纹。未重置前由 §3.1 同设备分片并集保留冲突 revision。
-4. **阅读时长统计同步**：按 §3.11 / D15 执行——每设备只写自己的 `books/sync/stats/<deviceId>.json` 每日秒数桶，合并按日期跨设备求和；旧 `stats.json` 迁入本机设备桶；本机累加只写本机桶，UI 展示跨设备总量。
+3. **`deviceId` 重复处理**：`deviceId` 存 `device.json` 跟随安装；整机拷贝/恢复备份到另一台机器时，用户在设置里手动“重置设备标识”（重新生成 `deviceId`，旧书籍/链接/统计分片保留只读合并）；不做自动硬件指纹。未重置前由 §3.1 同设备分片并集保留冲突 revision；统计桶在未重置期间按同设备冲突规则取日期 max（可能少计较小一端，见 §9.2）；重置后旧 `stats/<oldDeviceId>.json` 仍参与跨设备求和、不再被重置设备写入，新阅读只写 `stats/<newDeviceId>.json`。
+4. **阅读时长统计同步**：按 §3.11 / D15 执行——每设备只写自己的 `books/sync/stats/<deviceId>.json` 每日秒数桶，合并按日期跨设备求和；旧 `stats.json` 迁入本机设备桶；本机累加只写本机桶，UI 展示跨设备总量；Drive 层必须使用本文件 `DeviceStatsShard.days`/`mergeReadingStats`/`totalByDate` 契约，不得物化 `state/stats.json` 或把合计写入 localStorage（P3-7）。
 
 **暂缓事项（不阻塞本基座实现）**：
 
@@ -2076,7 +2101,8 @@ TAURI_ENV_PLATFORM=macos npm run build
 - **旧 v1 浏览器开发数据**：浏览器后端仅开发用，v2 迁移实现可复用纯转换函数并写入 localStorage 备份键；不要求与桌面同步完全一致，但不得在桌面端丢失任何数据。
 - **迁移后旧阅读索引与导出**：旧 UUID 的 IndexedDB 阅读索引条目按派生缓存清理后重建；旧 Obsidian 导出卡片不自动改名；两者不影响批注/书读数据完整性（P3-4）。
 - **阅读统计时区与 v1 归属**：`dayKey` 继续按设备本地时区生成 `YYYY-MM-DD`，跨设备按日期字符串相加；跨时区午夜的会话可能归到不同日期，但保留既有本地体验且不丢秒数。v1 `stats.json` 无设备 provenance，迁移时全部归入迁移设备桶；若用户手工把同一份 v1 stats 拷到两台设备再分别迁移会按两个设备桶相加，属已知限制（v2 每设备只写自己桶后不再发生）。
-- **组件删除的部分 stamp 状态**：全局删除应写全部成员；若因旧数据/异常只有部分成员 `deleted=true`，组件按未删除处理并记诊断，不静默隐藏；可在 UI 提供“修复删除状态”重写全部成员。
+- **组件删除的 stamp 状态与新成员增长（P2-1）**：全局删除写全部成员 `deleted=true`，恢复写全部当前成员更新的 `deleted=false`；组件删除态取全部成员最新 stamp 的 value，成员 stamp 不一致时以最新为准并记诊断。已删组件 `deleted=true` 期间拒绝新链接/显式添加版本、强提示与添加候选排除、自动 text-digest 边不会把活跃新书并入；新成员缺 deleted stamp 不改变最新 true，组件保持删除；离线并发旧链接仍不能复活，须用户显式恢复整个组件。
+- **未重置 `deviceId` 时统计少计（P3-5）**：两台真机共用 `deviceId` 且未重置时，统计桶按同设备冲突规则对每日秒数取 max，较小一端的同日秒数会少计（无法与 Drive 冲突副本区分；书籍分片是并集保留）。重置 `deviceId` 后旧桶保留只读参与求和、新桶继续累加，之后不再少计；历史已少计部分不自动补偿，属已知限制。
 - **placement-only 记录与撤销**：若异常数据把 placement-only 写错目录，读取过滤会忽略并记诊断；不因该记录生成跨成员书假批注，也不会删除原书已有 revisions/placements。
 - **空 quote 书签跨版本**：无位置/上下文/同版本 CFI 可验证时保持 pending，不猜也不空串搜索；确认同书后部分旧书签可能需用户手动定位，属预期。
 
@@ -2103,10 +2129,13 @@ BACKUP_KEEP_SYNC = 5
 BACKUP_SYNC_MAX_AGE_DAYS = 30
 PROGRESS_DEBOUNCE_MS = 1000–1500
 STATS_DEBOUNCE_MS = 300–1000 (本机桶；localStorage 热写)
-STATS_MERGE = 同设备同日 max；跨设备同日 sum；日期键 YYYY-MM-DD
+STATS_MERGE = 同设备同日 max；跨设备同日 sum；日期键 YYYY-MM-DD；Drive 层只用 DeviceStatsShard.days + mergeReadingStats + totalByDate
+STATS_LEDGER = addReadingRange/initStats/localStorage 只写本机秒数；loadSeconds 只读合并合计；禁止合计回写本机桶/state/stats.json
 EDITION_PRIMARY_COMPARE = identityComparator 后 fileHash 字典序（不用 addedAt）
-COMPONENT_DELETED = all(member book.deleted == true)
+COMPONENT_DELETED = maxVersion(member meta.deleted stamps).value (无 stamp=false；粘性；新成员缺 stamp 不改删除态；已删组件关闭新链接/候选)
 PLACEMENT_METHOD_ORDER = manual > exact-cfi/legacy-cfi > text-context > text-unique/cross-chapter-text
 EMPTY_QUOTE_BOOKMARK = 禁止空串全文搜索；仅 CFI/同章 position+context/唯一前后文拼接，否则 pending
-PLACEMENT_ONLY = 写批注/书签 homeBookId 目录当前设备分片；只补充已有基础批注的 placements
+PLACEMENT_ONLY = 写批注/书签各自 homeBookId 目录当前设备分片；只补充已有基础 revision 的 placements
+PLACED_KEY_GROUP = 两两共同 edition 同 placedKey 边 + 并查集传递闭包（P3-6）
+BOOKMARK_HOME = 最早 create revision 所在分片 bookId，与批注相同的确定性规则（P3-1）
 ```
