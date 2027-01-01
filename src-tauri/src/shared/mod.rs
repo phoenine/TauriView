@@ -2,6 +2,7 @@ pub mod ai;
 pub mod dictionary;
 pub mod library;
 pub mod obsidian;
+pub mod sync;
 
 use tauri::Manager;
 

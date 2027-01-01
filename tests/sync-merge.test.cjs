@@ -856,3 +856,18 @@ test("mergeProgress rejects invalid device ids gracefully", () => {
   assert.deepEqual(out.byDevice, {});
   assert.ok(diags.some((d) => d.includes("progress-invalid-device")));
 });
+
+test("TS normalization and hashes match the shared cross-language golden fixture", () => {
+  const { text } = loadSync();
+  const golden = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/sync-golden.json"), "utf8"));
+  for (const c of golden.normalize) {
+    assert.equal(text.normalizeForMatch(c.input), c.match, `match ${JSON.stringify(c.input)}`);
+    assert.equal(text.normalizeForChapterHash(c.input), c.chapter, `chapter ${JSON.stringify(c.input)}`);
+  }
+  for (const c of golden.sha256) assert.equal(text.sha256HexSync(c.input), c.hash);
+  for (const c of golden.chapterHash) {
+    const norm = text.normalizeForChapterHash(c.input);
+    assert.equal(text.sha256HexSync(`tv:chapter-text:v1\n${norm}`), c.hash);
+    assert.equal([...norm].length, c.count);
+  }
+});

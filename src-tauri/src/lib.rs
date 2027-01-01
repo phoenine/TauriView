@@ -11,7 +11,7 @@ mod windows;
 #[cfg(not(target_os = "macos"))]
 use windows as platform;
 
-use shared::{ai, dictionary, library, obsidian};
+use shared::{ai, dictionary, library, obsidian, sync};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -30,6 +30,10 @@ pub fn run() {
             dictionary::lookup_dictionary,
             dictionary::import_dictionary,
             dictionary::set_dictionary_enabled,
+            sync::sync_hash_file,
+            sync::sync_inspect_epub,
+            sync::sync_install_epub,
+            sync::sync_verify_edition,
             platform::list_fonts,
             platform::set_fullscreen_mode,
             #[cfg(not(target_os = "macos"))]
