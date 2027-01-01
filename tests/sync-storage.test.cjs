@@ -1494,6 +1494,23 @@ test("P3-4: path helpers reject traversal/URL schemes and keep external read pat
   assert.throws(() => layout.resolveNativeStoragePath(root, `${root}/../evil`), /\.\./);
   assert.throws(() => layout.resolveNativeStoragePath(root, "/etc/passwd"), /越出/);
   assert.throws(() => layout.resolveNativeStoragePath(root, "file:///etc/passwd"), /协议/);
+
+  // Windows native roots/relative paths are normalized to canonical '/'-separated paths.
+  const winRoot = "C:\\Users\\runner\\AppData\\Roaming\\TauriView";
+  const winRootPosix = "C:/Users/runner/AppData/Roaming/TauriView";
+  assert.equal(layout.joinLogical(winRoot, "books\\files\\a.json"), `${winRootPosix}/books/files/a.json`);
+  assert.equal(layout.joinLogical(`${winRoot}\\`, "books/files/a.json"), `${winRootPosix}/books/files/a.json`);
+  assert.equal(layout.joinLogical("C:\\", "books/files/a.json"), "C:/books/files/a.json");
+  assert.ok(!layout.joinLogical(winRoot, "books/files/a.json").includes("\\"));
+  assert.equal(layout.resolveNativeStoragePath(winRoot, "books\\file.json"), `${winRootPosix}/books/file.json`);
+  assert.equal(
+    layout.resolveNativeStoragePath(winRoot, "C:\\Users\\runner\\AppData\\Roaming\\TauriView\\books"),
+    `${winRootPosix}/books`,
+  );
+  assert.equal(layout.resolveNativeStoragePath(winRoot, "D:\\Books\\a.epub", { allowOutside: true }), "D:/Books/a.epub");
+  assert.throws(() => layout.resolveNativeStoragePath(winRoot, "C:\\Users\\runner\\outside"), /越出/);
+  assert.throws(() => layout.resolveNativeStoragePath(winRoot, "books\\..\\..\\outside"), /\.\./);
+  assert.throws(() => layout.assertSafeLogicalRel("C:\\Windows\\system32"), /绝对/);
 });
 
 /* ================= P3-6 integrated relocation closure ================= */

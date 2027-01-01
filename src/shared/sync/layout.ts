@@ -28,8 +28,18 @@ export function assertSafeLogicalRel(rel: string): string {
   return out.join("/");
 }
 
+/**
+ * Canonicalize filesystem path separators to '/'.
+ * Generated storage paths always use '/' (even when rooted at a native Windows
+ * appDataDir such as `C:\Users\...`), so Node/Tauri/Rust file APIs and
+ * string-based path checks see one separator style on every platform.
+ */
+export function normalizePathSeparators(value: string): string {
+  return value.replace(/\\/g, "/");
+}
+
 export function joinLogical(root: string, rel: string): string {
-  const base = root.replace(/[\\/]+$/, "");
+  const base = normalizePathSeparators(root).replace(/\/+$/, "");
   const safe = assertSafeLogicalRel(rel);
   return `${base}/${safe}`;
 }
@@ -49,7 +59,7 @@ export function resolveNativeStoragePath(
   if (typeof input !== "string" || input.length === 0) throw new Error("存储路径为空");
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(input)) throw new Error(`不支持的存储路径协议：${input}`);
   const normalize = (value: string): string => {
-    const raw = value.replace(/\\/g, "/");
+    const raw = normalizePathSeparators(value);
     if (/(^|\/)\.\.(\/|$)/.test(raw)) throw new Error(`非法路径（包含 ..）：${input}`);
     const drive = /^[A-Za-z]:/.exec(raw)?.[0] ?? "";
     const rest = raw.slice(drive.length);

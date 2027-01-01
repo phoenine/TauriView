@@ -23,6 +23,11 @@ function tempRoot(prefix = "tv-mig-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+/** Canonical storage paths always use '/', including when rooted at a Windows native path. */
+function toPosix(p) {
+  return p.replace(/\\/g, "/");
+}
+
 function rmTree(root) {
   fs.rmSync(root, { recursive: true, force: true });
 }
@@ -468,9 +473,10 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
       assert.ok(!raw.includes('"sourcePath"'), file);
       assert.ok(!raw.includes("/Users/"), file);
       assert.ok(!raw.includes(root), file);
+      assert.ok(!raw.includes(toPosix(root)), file);
+      assert.ok(!/(^|[^A-Za-z0-9])[A-Za-z]:[\\/]/.test(raw), file);
       const parsed = JSON.parse(raw);
       assert.equal(parsed.schemaVersion, 2);
-      assert.ok(!/C:\\\\/.test(raw));
     }
 
     // find same-digest bookId shard with both editions
@@ -527,6 +533,10 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.ok(mergedLocal.caches.pagination.editionFileHash in mergedLocal.editions);
     assert.equal(mergedLocal.caches.tocMap["ch1.xhtml"], "Chapter 1");
     assert.equal(mergedLocal.editions[mergedLocal.activeEditionHash].availability, "local");
+    const mergedLocalPath = mergedLocal.editions[mergedLocal.activeEditionHash].localPath;
+    assert.equal(mergedLocalPath, toPosix(path.join(root, `books/files/${mergedLocal.activeEditionHash}.epub`)));
+    assert.ok(!mergedLocalPath.includes("\\"), "generated absolute paths must not mix separators");
+    assert.ok(fs.existsSync(mergedLocalPath));
     const localFiles = fs.readdirSync(path.join(root, "books/files"));
     assert.equal(localFiles.filter((f) => f.endsWith(".epub")).length, 2);
 
@@ -537,7 +547,9 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.equal(pdfLocal.legacyLocal.annotations[0].text, "PDF highlighted");
     assert.equal(pdfLocal.legacyLocal.bookmarks.length, 1);
     assert.equal(pdfLocal.legacyLocal.progress.at, 350);
-    const pdfPath = path.join(pdfLocal.legacyLocal.filePath);
+    const pdfPath = pdfLocal.legacyLocal.filePath;
+    assert.equal(pdfPath, toPosix(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.pdf`)));
+    assert.ok(!pdfPath.includes("\\"), "generated absolute paths must not mix separators");
     assert.ok(fs.existsSync(pdfPath));
     assert.ok(fs.existsSync(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.annotations.json`)));
     assert.ok(fs.existsSync(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.bookmarks.json`)));
@@ -549,7 +561,10 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.ok(corruptLocal);
     assert.ok(corruptLocal.fingerprintPending);
     assert.equal(corruptLocal.fingerprintPending.fileHash.length, 64);
-    assert.equal(library.books[corruptLocal.bookId].legacyLocal.filePath, path.join(root, `backups/${result.backupId}/source/${fixture.uuid5}.epub`));
+    const corruptLegacyPath = library.books[corruptLocal.bookId].legacyLocal.filePath;
+    assert.equal(corruptLegacyPath, toPosix(path.join(root, `backups/${result.backupId}/source/${fixture.uuid5}.epub`)));
+    assert.ok(!corruptLegacyPath.includes("\\"), "recorded legacy path must use canonical '/' separators");
+    assert.ok(fs.existsSync(corruptLegacyPath));
 
     // progress: max at for merged bookId; no progress for missing/corrupt
     const progressFiles = fs.readdirSync(path.join(bookDirRoot, mergedShard.bookId)).filter((f) => f.startsWith("progress."));
@@ -918,14 +933,74 @@ test("initStorage recovers the exact real degenerate done layout and migrates ev
   }
 });
 
+test("Windows native appDataDir roots produce canonical '/'-separated storage paths", () => {
+  const modules = loadSync();
+  const layout = createLoader().load("src/shared/sync/layout.ts");
+  const winRoot = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tv-mig-XQ5zCc";
+  const winRootPosix = "C:/Users/RUNNER~1/AppData/Local/Temp/tv-mig-XQ5zCc";
+  const backupId = "v1-20261105T091500Z";
+  const uuidEpub = "55555555-5555-4555-8555-555555555555";
+  const uuidPdf = "33333333-3333-4333-8333-333333333333";
+  const deviceId = "dev_22222222-2222-4222-8222-222222222222";
+
+  // Helpers normalize native Windows roots + backslash relative paths to '/'.
+  assert.equal(layout.joinLogical(winRoot, "books\\files\\a.json"), `${winRootPosix}/books/files/a.json`);
+  assert.equal(layout.joinLogical(`${winRoot}\\`, "books/files/a.json"), `${winRootPosix}/books/files/a.json`);
+  assert.equal(layout.resolveNativeStoragePath(winRoot, "books\\file.json"), `${winRootPosix}/books/file.json`);
+  assert.deepEqual(
+    modules.backup.joinAbs(winRoot, "backups\\v1\\source"),
+    `${winRootPosix}/backups/v1/source`,
+  );
+  assert.throws(() => layout.resolveNativeStoragePath(winRoot, "C:\\Users\\RUNNER~1\\outside.json"), /越出/);
+
+  const corruptSourceAbs = modules.backup.joinAbs(
+    modules.backup.joinAbs(`${winRoot}\\backups\\${backupId}`, "source"),
+    `${uuidEpub}.epub`,
+  );
+  assert.equal(corruptSourceAbs, `${winRootPosix}/backups/${backupId}/source/${uuidEpub}.epub`);
+  assert.ok(!corruptSourceAbs.includes("\\"), "joinAbs must not mix separators");
+  // Same path semantics as the original Windows CI failure (path.win32.join expectation),
+  // compared after normalizing separators so the assertion is cross-platform.
+  assert.equal(
+    toPosix(path.win32.join(winRoot, `backups/${backupId}/source/${uuidEpub}.epub`)),
+    corruptSourceAbs,
+  );
+
+  const converted = modules.migrate.convertV1ToV2({
+    root: winRoot,
+    library: { version: 1, books: [], progress: {} },
+    books: [
+      {
+        meta: { id: uuidEpub, title: "Corrupt", author: "A", kind: "epub" },
+        filePresent: true, fingerprintError: "corrupt EPUB", computedFileHash: "a".repeat(64),
+        sourceAbsPath: corruptSourceAbs, annotations: [], bookmarks: [],
+      },
+      {
+        meta: { id: uuidPdf, title: "PDF", author: "A", kind: "pdf" },
+        filePresent: true, annotations: [], bookmarks: [],
+      },
+    ],
+    statsLog: {},
+    device: { schemaVersion: 2, kind: "device", deviceId, createdAt: 0, hlc: { wall: 0, counter: 0 }, nextSeq: 1 },
+    now: 1000,
+  });
+  const corruptLocal = converted.localLibrary.books[modules.migrate.localLegacyBookId(uuidEpub)];
+  assert.equal(corruptLocal.legacyLocal.filePath, `${winRootPosix}/backups/${backupId}/source/${uuidEpub}.epub`);
+  assert.ok(!corruptLocal.legacyLocal.filePath.includes("\\"));
+  assert.equal(corruptLocal.fingerprintPending.fileHash, "a".repeat(64));
+  const pdfLocal = converted.localLibrary.books[modules.migrate.localLegacyBookId(uuidPdf)];
+  assert.equal(pdfLocal.legacyLocal.filePath, `${winRootPosix}/state/legacy/pdf/${uuidPdf}/${uuidPdf}.pdf`);
+  assert.ok(!pdfLocal.legacyLocal.filePath.includes("\\"));
+});
+
 test("migration failures roll back to byte-identical v1 at plan/move/stage/commit phases", async () => {
   const modules = loadSync();
   const now = Date.UTC(2026, 10, 5, 10, 0, 0);
   const cases = [
-    { name: "manifest-write", fail: (port, root) => wrapWrite(port, (p) => p.endsWith("/manifest.json"), root) },
+    { name: "manifest-write", fail: (port, root) => wrapWrite(port, (p) => toPosix(p).endsWith("/manifest.json"), root) },
     { name: "move-second-file", fail: (port) => wrapMove(port, 2) },
-    { name: "stage-json-write", fail: (port) => wrapWrite(port, (p) => p.includes("books.stage.") && p.endsWith(".json")) },
-    { name: "commit-marker-write", fail: (port) => wrapWrite(port, (p) => p.endsWith("/state/migration.json")) },
+    { name: "stage-json-write", fail: (port) => wrapWrite(port, (p) => toPosix(p).includes("books.stage.") && p.endsWith(".json")) },
+    { name: "commit-marker-write", fail: (port) => wrapWrite(port, (p) => toPosix(p).endsWith("/state/migration.json")) },
   ];
   for (const c of cases) {
     const root = tempRoot();
@@ -990,7 +1065,7 @@ function wrapMove(port, failOnNth) {
     },
     async copy(src, dest) {
       // fail the backup fallback copy for the injected move once; rollback copies must succeed
-      if (!copyFailed && dest.includes("/source/")) {
+      if (!copyFailed && toPosix(dest).includes("/source/")) {
         copyFailed = true;
         throw new Error("injected copy failure");
       }
