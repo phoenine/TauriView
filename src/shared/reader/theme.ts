@@ -1,4 +1,5 @@
 import type { Highlight } from "../storage";
+import type { Anchor, ContentIdentity, Placement } from "../sync/schema";
 import type { ReadingAnchor } from "../ai/context";
 import type { SpeechChapter } from "../listening/types";
 
@@ -108,6 +109,7 @@ export interface HighlightClickHit {
   openNote?: boolean;
   loadPassage?: ReadingAnchor["loadPassage"];
   loadContext?: ReadingAnchor["loadContext"];
+  sync?: Highlight["sync"];
 }
 
 export interface EpubOptions {
@@ -121,6 +123,13 @@ export interface EpubOptions {
   readingIndex?: { bookId: string; signature: string };
   /** 已有标注（文字书用于恢复高亮） */
   highlights?: Highlight[];
+  /** 当前 edition 的 fileHash 与内容指纹（用于生成选区锚点与后台重定位） */
+  editionFileHash?: string;
+  contentIdentity?: ContentIdentity;
+  /** 已确认同书组件内允许跨章节全文回退 */
+  allowCrossChapter?: boolean;
+  /** 选区锚点采集结果（失败时为 undefined） */
+  onSelectionAnchor?(anchor: Anchor | undefined): void;
   /** 字号 / 行距 / 主题 */
   typography?: Typography;
   /** 翻页过渡：slide 位移 / fade 淡入 / none 无动画 */
@@ -128,7 +137,7 @@ export interface EpubOptions {
   /** true = 永远单栏（关闭双页） */
   singleColumn?: boolean;
   /** 用户选中文本，弹出工具栏；rect 为应用坐标系 */
-  onSelect?(sel: Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { rect: { left: number; top: number; width: number; height: number } }): void;
+  onSelect?(sel: Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { rect: { left: number; top: number; width: number; height: number }; anchor?: Anchor }): void;
   /** 点击某条已有高亮（默认弹出操作条，点批注图标时直接开编辑框） */
   onHighlightClick?(hit: HighlightClickHit): void;
   /** 悬停高亮；坐标统一为应用视口坐标，null 表示移出。 */
@@ -191,6 +200,10 @@ export interface EpubHandle {
   ): Promise<SearchHit[]>;
   /** 跳到某条结果并在页面上标出来 */
   revealHit(hit: SearchHit, query: string): Promise<void>;
+  /** 采集当前位置的点书签锚点（空 quote，含 position/context/CFI） */
+  capturePointAnchor?(): Anchor | undefined;
+  /** 在当前 edition 上对给定锚点执行重定位（纯逻辑 + DOM 适配，失败返回 pending） */
+  relocateAnchor?(anchor: Anchor): Promise<Placement>;
 }
 
 export const SPREAD_MIN_WIDTH = 1000; // 内缩 5% 后仍能在 1280 宽窗口给出双栏

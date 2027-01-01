@@ -7,6 +7,15 @@ import { attachNoteMarker } from "./note-marker";
 import { readingChapterEnd, readingTocTarget } from "./reading-chapter";
 import { EarlierReadingIndex, readingBlocks } from "./reading-index";
 import { openComic } from "./epub-comic";
+import type { Anchor, ContentIdentity, Placement } from "../sync/schema";
+import { normalizeForMatch, normalizeForChapterHash, sha256HexSync } from "../sync/text";
+import { decidePlacement, type RelocationChapter, type SameEditionCfiCheck } from "../sync/relocate";
+import {
+  buildChapterTextIndex,
+  captureAnchorFromRange,
+  capturePointAnchor as capturePointAnchorAt,
+  type BuiltChapterTextIndex,
+} from "./anchor";
 import {
   DEFAULT_TYPO,
   HIGHLIGHT_COLORS,
@@ -685,6 +694,219 @@ async function openText(
     return cfi;
   };
 
+  /* ---------- 选区锚点 / 书签点锚点 / 后台重定位 ---------- */
+
+  const editionFileHash = opts.editionFileHash ?? "";
+  const contentIdentity: ContentIdentity | undefined = opts.contentIdentity;
+  const selectionIndexCache = new WeakMap<Document, BuiltChapterTextIndex>();
+  const fallbackChapterHashOf = (built: BuiltChapterTextIndex): string =>
+    sha256HexSync(`tv:chapter-text:v1\n${normalizeForChapterHash(built.normalized)}`);
+  const chapterInfoForIndex = (sectionIndex: number): {
+    chapterHash?: string; chapterIndex: number; chapterHref?: string; chapterTitle?: string;
+  } => {
+    const byFind = contentIdentity?.chapters?.find((c) => c.index === sectionIndex);
+    const byIndex = contentIdentity?.chapters?.[sectionIndex];
+    const ch = byFind ?? byIndex;
+    const spine: any = (spineItems as any[])[sectionIndex];
+    const href = ch?.href ?? spine?.href;
+    let title: string | undefined;
+    try {
+      const nav = (book.navigation as any)?.get?.(href);
+      if (nav?.label) title = String(nav.label).trim() || undefined;
+    } catch { /* ignore */ }
+    return { chapterHash: ch?.textHash, chapterIndex: sectionIndex, chapterHref: href, chapterTitle: title };
+  };
+  const indexForDoc = (doc: Document): BuiltChapterTextIndex => {
+    let built = selectionIndexCache.get(doc);
+    if (!built) {
+      built = buildChapterTextIndex(doc);
+      selectionIndexCache.set(doc, built);
+    }
+    return built;
+  };
+  const sectionIndexForContents = (contents: any): number => {
+    const section = contents?.section;
+    if (typeof section?.index === "number") return section.index;
+    if (section?.href) {
+      const hit = (spineItems as any[]).findIndex((it: any) => it.href === section.href);
+      if (hit >= 0) return hit;
+    }
+    return last.sectionIndex;
+  };
+  const anchorForSelection = (
+    contents: any,
+    doc: Document,
+    range: Range,
+    cfi: string,
+  ): Anchor | undefined => {
+    const sectionIndex = sectionIndexForContents(contents);
+    const built = indexForDoc(doc);
+    const info = chapterInfoForIndex(sectionIndex);
+    const chapterHash = info.chapterHash ?? fallbackChapterHashOf(built);
+    const anchor = captureAnchorFromRange({
+      doc,
+      range,
+      fileHash: editionFileHash,
+      chapterHash,
+      chapterIndex: sectionIndex,
+      chapterHref: info.chapterHref,
+      chapterTitle: info.chapterTitle,
+      cfi,
+      percent: last.percent,
+      index: built,
+    });
+    if (anchor && (!editionFileHash || !anchor.originFileHash)) delete anchor.originFileHash;
+    return anchor;
+  };
+
+  const relocationCache = new Map<number, { chapter: RelocationChapter; built: BuiltChapterTextIndex; base: string }>();
+  let relocationLoadPromise: Promise<Array<{ chapter: RelocationChapter; built: BuiltChapterTextIndex; base: string }>> | null = null;
+  const loadRelocationChapter = async (index: number): Promise<{ chapter: RelocationChapter; built: BuiltChapterTextIndex; base: string } | undefined> => {
+    if (relocationCache.has(index)) return relocationCache.get(index);
+    const section: any = book.spine.get(index);
+    if (!section) return undefined;
+    let doc: Document;
+    try {
+      doc = await book.load(section.href) as Document;
+    } catch {
+      return undefined;
+    }
+    if (gone) return undefined;
+    const built = indexForDoc(doc);
+    const info = chapterInfoForIndex(index);
+    const chapterHash = info.chapterHash ?? fallbackChapterHashOf(built);
+    const base = section.cfiBase || `epubcfi(/6/${(index + 1) * 2}!/4/2)`;
+    const entry = {
+      chapter: {
+        chapterIndex: index,
+        chapterHash,
+        chapterHref: info.chapterHref ?? section.href,
+        chapterTitle: info.chapterTitle,
+        index: { searchText: built.normalized, codePointCount: built.codePointCount },
+      },
+      built,
+      base,
+    };
+    relocationCache.set(index, entry);
+    return entry;
+  };
+  const loadAllRelocationChapters = async (): Promise<Array<{ chapter: RelocationChapter; built: BuiltChapterTextIndex; base: string }>> => {
+    if (relocationLoadPromise) return relocationLoadPromise;
+    relocationLoadPromise = (async () => {
+      const indices = contentIdentity?.chapters?.length
+        ? [...contentIdentity.chapters].map((c) => c.index).sort((a, b) => a - b)
+        : Array.from({ length: spineLength }, (_, i) => i);
+      const out: Array<{ chapter: RelocationChapter; built: BuiltChapterTextIndex; base: string }> = [];
+      for (let i = 0; i < indices.length; i++) {
+        if (gone) break;
+        const entry = await loadRelocationChapter(indices[i]);
+        if (entry) out.push(entry);
+        if (i % 4 === 3) await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+      return out;
+    })();
+    return relocationLoadPromise;
+  };
+  const percentForRelocationMatch = (chapterIndex: number, offset: number): number | undefined => {
+    const chapters = contentIdentity?.chapters ?? [];
+    const chapterLen = chapters.find((c) => c.index === chapterIndex)?.charCount ?? 1;
+    const fraction = chapterLen > 0 ? Math.min(1, Math.max(0, offset / chapterLen)) : 0;
+    if (pagination) {
+      const total = sum(pagination.perSpine);
+      if (total > 0) {
+        const before = sum(pagination.perSpine.slice(0, chapterIndex));
+        const pages = pagination.perSpine[chapterIndex] ?? 0;
+        return Math.min(1, (before + pages * fraction) / total);
+      }
+    }
+    const totalChapters = chapters.length || spineLength || 1;
+    return Math.min(1, (chapterIndex + fraction) / totalChapters);
+  };
+  const pendingForCurrent = (reason: Placement["reason"]): Placement => ({
+    editionFileHash,
+    status: "pending",
+    reason,
+    hlc: { wall: 0, counter: 0 },
+    deviceId: "",
+    updatedAt: 0,
+  });
+  const relocateAnchor = async (anchor: Anchor): Promise<Placement> => {
+    if (!editionFileHash) return pendingForCurrent("edition-missing");
+    let sameEditionCfi: SameEditionCfiCheck | undefined;
+    if (anchor.originFileHash === editionFileHash && anchor.originCfi) {
+      let found = false;
+      let textMatches = false;
+      let spineIndex = anchor.chapterIndexHint;
+      for (const c of (currentContents() as any[])) {
+        try {
+          const range = c?.range?.(anchor.originCfi) as Range | null;
+          if (!range) continue;
+          found = true;
+          const expected = anchor.quoteNorm || normalizeForMatch(anchor.quote ?? "");
+          if (expected === "") textMatches = true;
+          else textMatches = normalizeForMatch(range.toString() ?? "") === expected;
+          if (typeof c?.section?.index === "number") spineIndex = c.section.index;
+          break;
+        } catch { /* try next content */ }
+      }
+      if (found) {
+        const info = chapterInfoForIndex(spineIndex ?? last.sectionIndex);
+        sameEditionCfi = {
+          valid: true,
+          textMatches,
+          spineIndex,
+          chapterHash: anchor.chapterHash ?? info.chapterHash,
+          chapterHref: info.chapterHref,
+          chapterTitle: info.chapterTitle,
+          cfi: anchor.originCfi,
+          percent: last.percent,
+        };
+      } else {
+        sameEditionCfi = { valid: false, textMatches: false };
+      }
+    }
+    if (sameEditionCfi?.valid && sameEditionCfi.textMatches !== false) {
+      const fast = decidePlacement({
+        anchor,
+        targetFileHash: editionFileHash,
+        chapters: [],
+        allowCrossChapter: opts.allowCrossChapter,
+        sameEditionCfi,
+        hlc: { wall: 0, counter: 0 },
+        deviceId: "",
+        updatedAt: 0,
+      });
+      if (fast.status !== "pending") return fast;
+    }
+    const loaded = await loadAllRelocationChapters();
+    const chapters = loaded.map((entry) => entry.chapter);
+    if (!chapters.length) return pendingForCurrent("chapter-unreadable");
+    const makeCfi = (match: { chapterIndex: number; offset: number; charLength: number }): string | undefined => {
+      const entry = relocationCache.get(match.chapterIndex);
+      if (!entry) return undefined;
+      const range = entry.built.map.rangeForSpan(match.offset, match.charLength);
+      if (!range) return undefined;
+      if (match.charLength > 0 && range.collapsed) return undefined;
+      try {
+        return new EpubCFI(range, entry.base).toString();
+      } catch {
+        return undefined;
+      }
+    };
+    return decidePlacement({
+      anchor,
+      targetFileHash: editionFileHash,
+      chapters,
+      allowCrossChapter: opts.allowCrossChapter,
+      sameEditionCfi,
+      makeCfi,
+      percentForMatch: percentForRelocationMatch,
+      hlc: { wall: 0, counter: 0 },
+      deviceId: "",
+      updatedAt: 0,
+    });
+  };
+
   const applied = new Map<string, Highlight>();
   const noteMarkers = new Map<string, () => void>();
   const removeNoteMarker = (cfi: string) => { noteMarkers.get(cfi)?.(); noteMarkers.delete(cfi); };
@@ -809,11 +1031,11 @@ async function openText(
         }
       } catch { /* 章节未就绪 */ }
     }
-    return { id: h.id, rect, ...(loaders ?? {}) };
+    return { id: h.id, rect, ...(loaders ?? {}), ...(h.sync ? { sync: h.sync } : {}) };
   };
 
   const paintHighlight = (h: Highlight) => {
-    if (!h.cfi) return;
+    if (!h.cfi || h.sync?.pending) return;
     const fill = HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"];
     try {
       // 深色主题下 multiply 会把高亮压成黑块，改成 screen 提亮
@@ -895,11 +1117,15 @@ async function openText(
       const selectedRange = range.cloneRange();
       const frame = contents?.document?.defaultView?.frameElement as HTMLElement | null;
       const base0 = frame ? frame.getBoundingClientRect() : ({ left: 0, top: 0 } as DOMRect);
+      const doc: Document | undefined = contents?.document;
+      const anchor = doc ? anchorForSelection(contents, doc, selectedRange, cfi) : undefined;
+      opts.onSelectionAnchor?.(anchor);
       opts.onSelect?.({
         cfi,
         text,
         ...buildContextLoaders(cfi, text, selectedRange),
         rect: { left: base0.left + r.left, top: base0.top + r.top, width: r.width, height: r.height },
+        anchor,
       });
     } catch {
       /* 选区读取失败就当作没有选中 */
@@ -1169,7 +1395,49 @@ async function openText(
       if (follow) followListen(cfi);
       return false;
     },
-    display: (cfi: string) => { void rendition.display(startCfiOf(cfi)); },
+    display: (cfi: string) => {
+      const h = (opts.highlights ?? []).find((x) => x.id === cfi);
+      if (h?.sync?.pending) return;
+      if (!cfi) return;
+      void rendition.display(startCfiOf(cfi));
+    },
+    capturePointAnchor: (): Anchor | undefined => {
+      const cfi = last.cfi;
+      if (!cfi) return undefined;
+      let doc: Document | undefined;
+      let range: Range | undefined;
+      for (const c of (currentContents() as any[])) {
+        try {
+          const r = c?.range?.(cfi) as Range | null;
+          if (r) {
+            doc = c?.document ?? r.startContainer?.ownerDocument;
+            range = r.cloneRange();
+            try { range.collapse(true); } catch { /* keep range */ }
+            break;
+          }
+        } catch { /* try next */ }
+      }
+      if (!doc || !range) return undefined;
+      const built = indexForDoc(doc);
+      const sectionIndex = last.sectionIndex;
+      const info = chapterInfoForIndex(sectionIndex);
+      const chapterHash = info.chapterHash ?? fallbackChapterHashOf(built);
+      const anchor = capturePointAnchorAt({
+        doc,
+        range,
+        fileHash: editionFileHash,
+        chapterHash,
+        chapterIndex: sectionIndex,
+        chapterHref: info.chapterHref,
+        chapterTitle: info.chapterTitle,
+        cfi,
+        percent: last.percent,
+        index: built,
+      });
+      if (anchor && (!editionFileHash || !anchor.originFileHash)) delete anchor.originFileHash;
+      return anchor;
+    },
+    relocateAnchor,
     currentLabel: () => last.label ?? "",
     speechChapter: async (options = {}) => {
       const anchor = options.cfi || last.cfi;
