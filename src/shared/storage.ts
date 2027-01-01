@@ -32,7 +32,7 @@ import {
   shardRelPath, statsShardRelPath,
 } from "./sync/layout";
 import type { MigrationMarker, StoragePort } from "./sync/backup";
-import { pruneBackups, joinAbs } from "./sync/backup";
+import { createBackup, pruneBackups, restoreBackup, joinAbs } from "./sync/backup";
 import { ensureDevice, newDeviceId } from "./sync/device";
 import { prepareV2Storage } from "./sync/migrate";
 
@@ -1818,6 +1818,10 @@ export async function writeProgressShardInternal(
     await port.writeTextAtomic(path, JSON.stringify(shard, null, 2));
   });
   await persistDevice();
+  emitOwnSyncMutation({
+    type: "authored_shard_written",
+    ref: { kind: "progress_shard", bookId: homeBookId, deviceId: st.device.deviceId },
+  });
   if (opts.refresh) await refreshSyncStateAndShelf();
   return full;
 }
@@ -2638,6 +2642,10 @@ async function writeOwnBookShardInternal(
     shard.hlc = cloneClock(st.device.hlc);
     await port.writeTextAtomic(path, JSON.stringify(shard, null, 2));
   });
+  emitOwnSyncMutation({
+    type: "authored_shard_written",
+    ref: { kind: "book_shard", bookId: homeBookId, deviceId: st.device.deviceId },
+  });
   if (refresh) await refreshSyncStateAndShelf();
 }
 
@@ -2812,6 +2820,10 @@ async function appendWorkLinkInternal(link: ManualWorkLink, refresh = true): Pro
     shard.hlc = cloneClock(st.device.hlc);
     await port.writeTextAtomic(path, JSON.stringify(shard, null, 2));
   });
+  emitOwnSyncMutation({
+    type: "authored_shard_written",
+    ref: { kind: "links_shard", deviceId: st.device.deviceId },
+  });
   if (refresh) await refreshSyncStateAndShelf();
 }
 
@@ -2846,6 +2858,10 @@ export async function writeOwnStats(log: Record<string, number>): Promise<void> 
     await port.writeTextAtomic(path, JSON.stringify(shard, null, 2));
   });
   await persistDevice();
+  emitOwnSyncMutation({
+    type: "authored_shard_written",
+    ref: { kind: "stats_shard", deviceId: st.device.deviceId },
+  });
 }
 
 export async function loadOwnReadingStats(): Promise<Record<string, number>> {
@@ -4047,6 +4063,11 @@ export async function commitEpubImport(
   await persistDevice();
   await persistLocalLibrary();
   await refreshSyncStateAndShelf();
+  emitOwnSyncMutation({
+    type: "epub_installed",
+    fileHash: identity.fileHash,
+    bookId: ownerBookId,
+  });
   const finalRes = resolveComponentInState(identity.bookId) ?? resolveComponentInState(canonicalBookId);
   const component = finalRes.component ?? {
     canonicalBookId,
@@ -4238,6 +4259,172 @@ export async function retryRelocation(
   return placement;
 }
 
+/* ================= Drive sync adapter hooks (read-only/local-state only) ================= */
+
+export type AuthoredShardMutationRef =
+  | { kind: "book_shard"; bookId: string; deviceId: string }
+  | { kind: "progress_shard"; bookId: string; deviceId: string }
+  | { kind: "links_shard"; deviceId: string }
+  | { kind: "stats_shard"; deviceId: string };
+
+export type OwnSyncMutationEvent =
+  | { type: "authored_shard_written"; ref: AuthoredShardMutationRef }
+  | { type: "epub_installed"; fileHash: HashHex; bookId: string };
+
+const ownSyncMutationListeners = new Set<(event: OwnSyncMutationEvent) => void>();
+
+function emitOwnSyncMutation(event: OwnSyncMutationEvent): void {
+  for (const listener of [...ownSyncMutationListeners]) {
+    try {
+      listener(event);
+    } catch { /* listener failure must not break local persistence */ }
+  }
+}
+
+export function subscribeOwnSyncMutations(
+  listener: (event: OwnSyncMutationEvent) => void,
+): () => void {
+  ownSyncMutationListeners.add(listener);
+  return () => {
+    ownSyncMutationListeners.delete(listener);
+  };
+}
+
+export function getStorageDriveRuntime(): {
+  port: StoragePort;
+  device: DeviceFile;
+  localLibrary: LocalLibraryState;
+  components: BookComponent[];
+  bookShards: DeviceBookShard[];
+  progressShards: DeviceProgressShard[];
+  allLinks: ManualWorkLink[];
+  activeLinks: ManualWorkLink[];
+} | null {
+  if (!state) return null;
+  return {
+    port: state.port,
+    device: state.device,
+    localLibrary: state.localLibrary,
+    components: state.components,
+    bookShards: state.bookShards,
+    progressShards: state.progressShards,
+    allLinks: state.allLinks,
+    activeLinks: state.activeLinks,
+  };
+}
+
+export async function updateLocalEditionRemoteState(
+  fileHash: HashHex,
+  availability: LocalEditionState["availability"],
+  remote?: LocalEditionState["remote"],
+): Promise<void> {
+  if (!state) await initStorage();
+  const st = requireState();
+  let updated = false;
+  for (const lb of Object.values(st.localLibrary.books)) {
+    const ed = lb.editions?.[fileHash];
+    if (!ed) continue;
+    ed.availability = availability;
+    if (remote) ed.remote = { ...remote };
+    updated = true;
+  }
+  if (!updated) {
+    const comp = st.components.find((c) => c.fileHashes.includes(fileHash));
+    if (comp) {
+      const owner = editionOwnerBookId(comp, fileHash);
+      const lb = ensureLocalBook(owner);
+      lb.editions[fileHash] = {
+        fileHash,
+        availability,
+        ...(remote ? { remote: { ...remote } } : {}),
+      };
+      updated = true;
+    }
+  }
+  if (updated) {
+    await persistLocalLibrary();
+    await refreshSyncStateAndShelf();
+  }
+}
+
+export async function installDownloadedEditionFile(
+  fileHash: HashHex,
+  verifiedTempPath: string,
+  remote: NonNullable<LocalEditionState["remote"]>,
+  size?: number,
+): Promise<void> {
+  if (!state) await initStorage();
+  const st = requireState();
+  if (!/^[0-9a-f]{64}$/.test(fileHash)) throw new Error("无效的 edition fileHash");
+  const targetAbs = abs(bookFileRelPath(fileHash));
+  await st.port.mkdir(targetAbs.slice(0, targetAbs.lastIndexOf("/")));
+  const alreadyExists = await st.port.exists(targetAbs);
+  if (alreadyExists) {
+    if (await st.port.exists(verifiedTempPath)) {
+      await st.port.remove(verifiedTempPath).catch(() => {});
+    }
+  } else {
+    try {
+      await st.port.move(verifiedTempPath, targetAbs);
+    } catch {
+      await st.port.copy(verifiedTempPath, targetAbs);
+      await st.port.remove(verifiedTempPath).catch(() => {});
+    }
+  }
+  let fileSize = size;
+  if (fileSize === undefined && st.port.stat) {
+    fileSize = (await st.port.stat(targetAbs))?.size;
+  }
+  const now = nowMs();
+  let matched = false;
+  for (const lb of Object.values(st.localLibrary.books)) {
+    const ed = lb.editions?.[fileHash];
+    if (!ed) continue;
+    ed.localPath = targetAbs;
+    ed.availability = "local";
+    ed.lastVerifiedAt = now;
+    if (fileSize !== undefined) ed.size = fileSize;
+    ed.remote = { ...remote };
+    matched = true;
+  }
+  if (!matched) {
+    const comp = st.components.find((c) => c.fileHashes.includes(fileHash));
+    const owner = comp ? editionOwnerBookId(comp, fileHash) : undefined;
+    if (owner) {
+      const lb = ensureLocalBook(owner);
+      lb.editions[fileHash] = {
+        fileHash,
+        localPath: targetAbs,
+        size: fileSize,
+        availability: "local",
+        lastVerifiedAt: now,
+        remote: { ...remote },
+      };
+    }
+  }
+  await persistLocalLibrary();
+  await refreshSyncStateAndShelf();
+}
+
+export async function createPreSyncBackupInStorage(): Promise<{ backupId: string; path: string }> {
+  if (!state) await initStorage();
+  const st = requireState();
+  return createBackup(st.port, "pre-sync", nowMs());
+}
+
+export async function restoreSyncBackupAndReload(backupId: string): Promise<void> {
+  if (!state) await initStorage();
+  const st = requireState();
+  await restoreBackup(st.port, backupId);
+  const now = nowMs();
+  const device = await ensureDevice(st.port, now);
+  const localLibrary = await loadLocalLibraryForStartup(st.port, device.deviceId, now);
+  st.device = device;
+  st.localLibrary = localLibrary;
+  pendingProgress.clear();
+  await refreshSyncStateAndShelf();
+}
+
 /* re-export backup helpers for future sync engine/tests */
-export { createBackup, pruneBackups } from "./sync/backup";
+export { createBackup, pruneBackups, restoreBackup } from "./sync/backup";
 export { mergeReadingStats } from "./sync/stats";
