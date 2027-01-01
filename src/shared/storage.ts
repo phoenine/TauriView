@@ -2512,11 +2512,14 @@ export async function appendPlacementOnly(
   const bases = await collectDirectoryBaseRecords(homeBookId);
   const base = bases.annotations.find((b) => b.record.id === annotationId || (b.record.aliases ?? []).includes(annotationId));
   if (!base) throw new Error(`placement-only 需要同目录已有基础批注：${homeBookId}/${annotationId}`);
+  // Always anchor the placement-only record on the directory's base record id,
+  // even when the caller used one of its aliases (merged view id).
+  const baseId = base.record.id;
   const normalizedPlacements = await normalizePlacementsForWrite(placements, base.anchor);
   await writeOwnBookShardInternal(homeBookId, (shard) => {
-    let rec = shard.annotations.find((r) => r.id === annotationId);
+    let rec = shard.annotations.find((r) => r.id === baseId || (r.aliases ?? []).includes(baseId));
     if (!rec) {
-      rec = { id: annotationId, revisions: [], placements: {} };
+      rec = { id: baseId, revisions: [], placements: {} };
       if (base.anchor) rec.anchor = JSON.parse(JSON.stringify(base.anchor));
       shard.annotations.push(rec);
     } else if (!rec.anchor && base.anchor) {
@@ -2538,11 +2541,12 @@ export async function appendBookmarkPlacementOnly(
   const bases = await collectDirectoryBaseRecords(homeBookId);
   const base = bases.bookmarks.find((b) => b.record.id === bookmarkId || (b.record.aliases ?? []).includes(bookmarkId));
   if (!base) throw new Error(`placement-only 需要同目录已有基础书签：${homeBookId}/${bookmarkId}`);
+  const baseId = base.record.id;
   const normalizedPlacements = await normalizePlacementsForWrite(placements, base.anchor);
   await writeOwnBookShardInternal(homeBookId, (shard) => {
-    let rec = shard.bookmarks.find((r) => r.id === bookmarkId);
+    let rec = shard.bookmarks.find((r) => r.id === baseId || (r.aliases ?? []).includes(baseId));
     if (!rec) {
-      rec = { id: bookmarkId, revisions: [], placements: {} };
+      rec = { id: baseId, revisions: [], placements: {} };
       if (base.anchor) rec.anchor = JSON.parse(JSON.stringify(base.anchor));
       shard.bookmarks.push(rec);
     } else if (!rec.anchor && base.anchor) {
