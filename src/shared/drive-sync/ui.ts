@@ -1,0 +1,391 @@
+/**
+ * Settings UI pane (`data-pane="sync"`) for Google Drive EPUB sync.
+ * Pure shared DOM logic; zero platform sniffing; safe DOM text construction.
+ */
+import { isTauri } from "../../platform";
+import { getDriveSyncEngine, initDriveSync } from "./index";
+import type { SyncGlobalState, SyncStatusSnapshot } from "./types";
+
+const STATE_LABEL: Record<SyncGlobalState, string> = {
+  disabled: "未开启同步",
+  signed_out: "未连接账号",
+  idle: "已同步",
+  syncing: "正在同步…",
+  paused_offline: "离线等待重连",
+  paused_manual: "已手动暂停",
+  auth_expired: "授权已失效，请重新登录",
+  quota_exceeded: "Google Drive 空间不足",
+  disk_full: "本机磁盘空间不足",
+  error: "同步异常",
+};
+
+function fmtBytes(bytes: number | undefined): string {
+  if (!bytes || !Number.isFinite(bytes)) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let val = bytes;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  return `${val >= 100 || idx === 0 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+}
+
+function fmtDateTime(ms: number | undefined): string {
+  if (!ms) return "尚未同步";
+  try {
+    return new Date(ms).toLocaleString();
+  } catch {
+    return String(ms);
+  }
+}
+
+let wired = false;
+let unsubStatus: (() => void) | null = null;
+let authInProgress = false;
+
+function el<T extends HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+function renderSnapshot(snap: SyncStatusSnapshot): void {
+  const engine = getDriveSyncEngine();
+  const statusEl = el<HTMLElement>("driveSyncStateBadge");
+  const accountEl = el<HTMLElement>("driveSyncAccountDesc");
+  const metaEl = el<HTMLElement>("driveSyncMetaDesc");
+  const transferWrap = el<HTMLElement>("driveSyncTransferWrap");
+  const transferText = el<HTMLElement>("driveSyncTransferText");
+  const transferBar = el<HTMLElement>("driveSyncTransferBar");
+  const connectBtn = el<HTMLButtonElement>("driveSyncConnectBtn");
+  const cancelBtn = el<HTMLButtonElement>("driveSyncCancelAuthBtn");
+  const syncNowBtn = el<HTMLButtonElement>("driveSyncNowBtn");
+  const pauseBtn = el<HTMLButtonElement>("driveSyncPauseBtn");
+  const signOutBtn = el<HTMLButtonElement>("driveSyncSignOutBtn");
+  const enabledSwitch = el<HTMLButtonElement>("driveSyncEnabledSwitch");
+  const thresholdSelect = el<HTMLSelectElement>("driveSyncThresholdSelect");
+  const builtinHint = el<HTMLElement>("driveSyncBuiltinHint");
+  const noticesEl = el<HTMLElement>("driveSyncNoticesList");
+  const devicesEl = el<HTMLElement>("driveSyncDevicesList");
+  const byoClientInput = el<HTMLInputElement>("driveSyncByoClientId");
+
+  if (!statusEl) return;
+
+  statusEl.textContent = authInProgress ? "等待浏览器完成 Google 授权…" : STATE_LABEL[snap.state];
+  statusEl.dataset.state = authInProgress ? "syncing" : snap.state;
+
+  if (snap.auth.connected) {
+    const identity = snap.auth.email
+      ? `${snap.auth.displayName ? `${snap.auth.displayName} (` : ""}${snap.auth.email}${snap.auth.displayName ? ")" : ""}`
+      : snap.auth.displayName || `Google 账号 (${snap.auth.accountId ?? "已连接"})`;
+    const quota =
+      snap.auth.quotaUsageBytes !== undefined
+        ? snap.auth.quotaLimitBytes
+          ? ` · 云端已用 ${fmtBytes(snap.auth.quotaUsageBytes)} / ${fmtBytes(snap.auth.quotaLimitBytes)}`
+          : ` · 云端已用 ${fmtBytes(snap.auth.quotaUsageBytes)}`
+        : "";
+    if (accountEl) accountEl.textContent = `${identity}${quota}`;
+  } else {
+    if (accountEl) {
+      accountEl.textContent = isTauri
+        ? "未连接 Google Drive。仅请求单一 drive.file 权限，数据保存在 My Drive/TauriView/。"
+        : "浏览器开发模式下无法连接桌面钥匙串与 Google Drive。请在桌面客户端中使用。";
+    }
+  }
+
+  if (metaEl) {
+    const parts = [
+      `上次同步：${fmtDateTime(snap.lastSyncedAt)}`,
+      `待上传队列：${snap.pendingOutboxCount} 项`,
+    ];
+    if (snap.lastError) parts.push(`错误：${snap.lastError.message}`);
+    metaEl.textContent = parts.join(" · ");
+  }
+
+  if (transferWrap && transferText && transferBar) {
+    if (snap.activeTransfer) {
+      transferWrap.hidden = false;
+      const dir = snap.activeTransfer.direction === "upload" ? "上传" : "下载";
+      const pct =
+        snap.activeTransfer.totalBytes > 0
+          ? Math.min(100, Math.round((snap.activeTransfer.loadedBytes / snap.activeTransfer.totalBytes) * 100))
+          : 0;
+      transferText.textContent = `正在${dir}《${snap.activeTransfer.title}》 (${fmtBytes(snap.activeTransfer.loadedBytes)} / ${fmtBytes(snap.activeTransfer.totalBytes)}, ${pct}%)`;
+      transferBar.style.width = `${pct}%`;
+    } else {
+      transferWrap.hidden = true;
+    }
+  }
+
+  const cfg = engine?.getConfig();
+  const builtin = engine?.getBuiltinClientInfo();
+
+  if (builtinHint) {
+    if (!isTauri) {
+      builtinHint.textContent = "当前为浏览器开发模式，OAuth 与钥匙串凭据不可用。";
+    } else if (builtin?.configured) {
+      builtinHint.textContent = "已启用官方内置 Google OAuth Client，可直接点击「连接 Google Drive」。";
+    } else {
+      builtinHint.textContent = "当前构建未内置官方 Google OAuth Client（需构建期配置 TAURIVIEW_GDRIVE_CLIENT_ID）；可在下方「高级：自定义 OAuth Client」中填写自己的 Client ID 启用。";
+    }
+  }
+
+  if (connectBtn) {
+    connectBtn.hidden = snap.auth.connected && snap.state !== "auth_expired";
+    connectBtn.disabled = !isTauri || authInProgress;
+    connectBtn.textContent = snap.state === "auth_expired" ? "重新登录 Google" : "连接 Google Drive";
+  }
+  if (cancelBtn) {
+    cancelBtn.hidden = !authInProgress;
+  }
+  if (syncNowBtn) {
+    syncNowBtn.hidden = !snap.auth.connected;
+    syncNowBtn.disabled = !isTauri || snap.state === "syncing" || authInProgress;
+  }
+  if (pauseBtn) {
+    pauseBtn.hidden = !snap.auth.connected || !cfg?.enabled;
+    pauseBtn.textContent = cfg?.pausedManual ? "继续同步" : "暂停同步";
+  }
+  if (signOutBtn) {
+    signOutBtn.hidden = !snap.auth.connected;
+    signOutBtn.disabled = authInProgress;
+  }
+  if (enabledSwitch && cfg) {
+    enabledSwitch.setAttribute("aria-pressed", String(Boolean(cfg.enabled)));
+    enabledSwitch.disabled = !isTauri;
+  }
+  if (thresholdSelect && cfg) {
+    const val = String(cfg.autoDownloadMaxMb);
+    if (Array.from(thresholdSelect.options).some((o) => o.value === val)) {
+      thresholdSelect.value = val;
+    }
+  }
+  if (byoClientInput && cfg?.customClientId && !byoClientInput.value) {
+    byoClientInput.value = cfg.customClientId;
+  }
+
+  // Render active notices
+  if (noticesEl) {
+    const visible = snap.notices.filter((n) => !n.dismissed);
+    noticesEl.replaceChildren();
+    if (!visible.length) {
+      const empty = document.createElement("div");
+      empty.className = "sp-desc";
+      empty.textContent = "暂无待处理的同步提示或冲突。";
+      noticesEl.appendChild(empty);
+    } else {
+      for (const notice of visible) {
+        const row = document.createElement("div");
+        row.className = `drive-sync-item drive-sync-notice-${notice.level}`;
+        const msg = document.createElement("div");
+        msg.className = "drive-sync-item-text";
+        msg.textContent = notice.message;
+        const actions = document.createElement("div");
+        actions.className = "drive-sync-item-actions";
+
+        if (notice.kind === "cloud_file_missing" && notice.fileHash) {
+          const reup = document.createElement("button");
+          reup.type = "button";
+          reup.className = "sp-btn";
+          reup.textContent = "重新上传到云端";
+          reup.addEventListener("click", () => {
+            void engine?.reuploadMissingCloudEpub(notice.fileHash!).catch((e) => {
+              alert(`重新上传失败：${e instanceof Error ? e.message : String(e)}`);
+            });
+          });
+          actions.appendChild(reup);
+        }
+
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "sp-btn";
+        dismiss.textContent = "知道了";
+        dismiss.addEventListener("click", () => {
+          void engine?.dismissNotice(notice.id);
+        });
+        actions.appendChild(dismiss);
+        row.append(msg, actions);
+        noticesEl.appendChild(row);
+      }
+    }
+  }
+
+  // Render known & retired devices
+  if (devicesEl && engine) {
+    const { knownDevices } = engine.getKnownDevicesSnapshot();
+    devicesEl.replaceChildren();
+    if (!knownDevices.length) {
+      const empty = document.createElement("div");
+      empty.className = "sp-desc";
+      empty.textContent = "尚未发现已同步设备。";
+      devicesEl.appendChild(empty);
+    } else {
+      for (const dev of knownDevices) {
+        const row = document.createElement("div");
+        row.className = "drive-sync-item";
+        const info = document.createElement("div");
+        info.className = "drive-sync-item-text";
+        const label = dev.deviceName ? `${dev.deviceName} (${dev.deviceId})` : dev.deviceId;
+        const tags: string[] = [];
+        if (dev.isLocal) tags.push("本机");
+        if (dev.retired) tags.push("已停用");
+        info.textContent = `${label}${tags.length ? ` · ${tags.join(" / ")}` : ""} · 上次同步：${fmtDateTime(dev.lastSyncedAt)}`;
+
+        const actions = document.createElement("div");
+        actions.className = "drive-sync-item-actions";
+        if (!dev.isLocal) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sp-btn";
+          btn.textContent = dev.retired ? "恢复纳入" : "标记已停用";
+          btn.addEventListener("click", () => {
+            if (!dev.retired) {
+              const ok = window.confirm(
+                `确认将设备 ${label} 标记为「已停用」？\n仅在设备永久报废/重装不再上线时启用；若该设备仍在使用，停用可能导致已全局删除书籍在 30 天宽限期后提前进入 Drive 回收站。`,
+              );
+              if (!ok) return;
+            }
+            void engine.setDeviceRetired(dev.deviceId, !dev.retired).then(() => {
+              renderSnapshot(engine.getSnapshot());
+            });
+          });
+          actions.appendChild(btn);
+        }
+        row.append(info, actions);
+        devicesEl.appendChild(row);
+      }
+    }
+  }
+}
+
+async function renderBackupsList(): Promise<void> {
+  const backupsEl = el<HTMLElement>("driveSyncBackupsList");
+  const engine = getDriveSyncEngine();
+  if (!backupsEl || !engine) return;
+  const backups = await engine.listPreSyncBackups();
+  backupsEl.replaceChildren();
+  if (!backups.length) {
+    const empty = document.createElement("div");
+    empty.className = "sp-desc";
+    empty.textContent = "尚无同步前备份（首次同步时将自动创建）。";
+    backupsEl.appendChild(empty);
+    return;
+  }
+  for (const b of backups) {
+    const row = document.createElement("div");
+    row.className = "drive-sync-item";
+    const info = document.createElement("div");
+    info.className = "drive-sync-item-text";
+    info.textContent = `${b.backupId} · ${fmtDateTime(b.createdAt)}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sp-btn";
+    btn.textContent = "回滚并暂停同步";
+    btn.addEventListener("click", () => {
+      const ok = window.confirm(
+        `确认回滚到备份 ${b.backupId}？\n将恢复当时的本地同步分片与书库状态，并自动暂停云同步以便你核对结果。`,
+      );
+      if (!ok) return;
+      void engine.rollbackToBackup(b.backupId).then(
+        () => alert(`已回滚到备份 ${b.backupId}，云同步已自动暂停。`),
+        (err) => alert(`回滚失败：${err instanceof Error ? err.message : String(err)}`),
+      );
+    });
+    row.append(info, btn);
+    backupsEl.appendChild(row);
+  }
+}
+
+async function ensureEngineSubscribed(): Promise<void> {
+  let engine = getDriveSyncEngine();
+  if (!engine) {
+    engine = await initDriveSync();
+  }
+  if (!engine) return;
+  if (!unsubStatus) {
+    unsubStatus = engine.subscribeStatus((snap) => renderSnapshot(snap));
+  } else {
+    renderSnapshot(engine.getSnapshot());
+  }
+  await renderBackupsList();
+}
+
+export function initDriveSyncSettings(): void {
+  if (wired) return;
+  wired = true;
+
+  const startConnect = async (useByo: boolean) => {
+    const engine = getDriveSyncEngine() ?? (await initDriveSync());
+    if (!engine) return;
+    const byoId = el<HTMLInputElement>("driveSyncByoClientId")?.value.trim() ?? "";
+    const byoSecret = el<HTMLInputElement>("driveSyncByoClientSecret")?.value.trim() ?? "";
+    let custom: { clientId: string; clientSecret?: string } | null = null;
+    if (useByo) {
+      if (!byoId) {
+        alert("请先输入自定义 Google OAuth Client ID。");
+        return;
+      }
+      custom = { clientId: byoId, ...(byoSecret ? { clientSecret: byoSecret } : {}) };
+    } else if (!engine.getBuiltinClientInfo().configured && byoId) {
+      custom = { clientId: byoId, ...(byoSecret ? { clientSecret: byoSecret } : {}) };
+    }
+
+    authInProgress = true;
+    renderSnapshot(engine.getSnapshot());
+    try {
+      await engine.connectGoogleDrive(custom);
+      const secInput = el<HTMLInputElement>("driveSyncByoClientSecret");
+      if (secInput) secInput.value = "";
+      await renderBackupsList();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes("取消")) alert(`连接 Google Drive 失败：${msg}`);
+    } finally {
+      authInProgress = false;
+      renderSnapshot(engine.getSnapshot());
+    }
+  };
+
+  el<HTMLButtonElement>("driveSyncConnectBtn")?.addEventListener("click", () => {
+    void startConnect(false);
+  });
+  el<HTMLButtonElement>("driveSyncByoConnectBtn")?.addEventListener("click", () => {
+    void startConnect(true);
+  });
+  el<HTMLButtonElement>("driveSyncCancelAuthBtn")?.addEventListener("click", () => {
+    void getDriveSyncEngine()?.cancelAuth();
+  });
+  el<HTMLButtonElement>("driveSyncNowBtn")?.addEventListener("click", () => {
+    void getDriveSyncEngine()?.syncNow({ reason: "manual_button", forceIgnorePause: true }).then(() => {
+      void renderBackupsList();
+    });
+  });
+  el<HTMLButtonElement>("driveSyncPauseBtn")?.addEventListener("click", () => {
+    const engine = getDriveSyncEngine();
+    if (!engine) return;
+    const paused = Boolean(engine.getConfig().pausedManual);
+    void engine.updateConfig({ pausedManual: !paused });
+  });
+  el<HTMLButtonElement>("driveSyncSignOutBtn")?.addEventListener("click", () => {
+    if (!window.confirm("确认退出 Google Drive 并撤销本机授权？\n本地已下载的所有电子书、批注与阅读记录均会完整保留。")) {
+      return;
+    }
+    void getDriveSyncEngine()?.signOut();
+  });
+  el<HTMLButtonElement>("driveSyncEnabledSwitch")?.addEventListener("click", () => {
+    const engine = getDriveSyncEngine();
+    if (!engine) return;
+    const next = !engine.getConfig().enabled;
+    void engine.updateConfig({ enabled: next, pausedManual: false });
+  });
+  el<HTMLSelectElement>("driveSyncThresholdSelect")?.addEventListener("change", (e) => {
+    const engine = getDriveSyncEngine();
+    if (!engine) return;
+    const mb = Number((e.target as HTMLSelectElement).value);
+    void engine.updateConfig({ autoDownloadMaxMb: Number.isFinite(mb) ? mb : 50 });
+  });
+}
+
+export async function refreshDriveSyncSettings(): Promise<void> {
+  initDriveSyncSettings();
+  await ensureEngineSubscribed();
+}

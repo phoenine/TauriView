@@ -1,6 +1,7 @@
 import { platform, isTauri } from "../platform";
 import { initAiSettings } from "./ai/settings";
 import { initDictionarySettings, refreshDictionarySettings } from "./dictionary/settings";
+import { initDriveSyncSettings, refreshDriveSyncSettings } from "./drive-sync/ui";
 import { refreshListeningSettings } from "./listening/ui";
 import { initObsidianSettings } from "./obsidian-settings";
 import { DEFAULT_TYPO, READER_THEMES, type EpubHandle, type Typography } from "./reader/theme";
@@ -228,7 +229,7 @@ function syncSettingsPage(): void {
   setSpread.value = prefs.spread;
   setStartView.value = prefs.startView;
   setGoal.value = String(prefs.dailyGoal);
-  for (const sw of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-switch"))) {
+  for (const sw of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-switch[data-pref]"))) {
     const key = sw.dataset.pref as "unifiedMargin" | "confirmRemove";
     sw.setAttribute("aria-pressed", String(!!prefs[key]));
   }
@@ -238,6 +239,9 @@ export function selectSettingsPane(pane: string): void {
   if (pane === "dictionary") {
     initDictionarySettings();
     void refreshDictionarySettings();
+  }
+  if (pane === "sync") {
+    void refreshDriveSyncSettings();
   }
   for (const item of Array.from(settingsView.querySelectorAll<HTMLElement>(".sn-item"))) {
     item.classList.toggle("on", item.dataset.pane === pane);
@@ -292,6 +296,7 @@ export function initSettingsUI(context: SettingsCtx): void {
   wired = true;
 
   initObsidianSettings();
+  initDriveSyncSettings();
 
   fontSelect.addEventListener("change", () => {
     applyTypo({ ...typo, font: fontSelect.value });
@@ -330,7 +335,7 @@ export function initSettingsUI(context: SettingsCtx): void {
     ctx?.onGoalChange();
   });
 
-  for (const sw of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-switch"))) {
+  for (const sw of Array.from(settingsView.querySelectorAll<HTMLElement>(".sp-switch[data-pref]"))) {
     sw.addEventListener("click", () => {
       const key = sw.dataset.pref as "unifiedMargin" | "confirmRemove";
       prefs[key] = !prefs[key];
