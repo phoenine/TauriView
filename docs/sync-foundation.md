@@ -1025,7 +1025,7 @@ export interface AnnotationView {
 - **主 edition 选取（组件内外统一，P3-N2）**：`compareEditionPrimary(a, b)` 先比较 `identityComparator`，再比较 `fileHash` 字典序较小者；**不使用 `addedAt`/时间戳**。`§3.10.2` 组件合并与单书合并都使用同一函数选取主 edition，基础 `title/author` 取其 `hints`，不存自动提取值到 `meta`，避免两端打开时自动元数据互相覆盖。
 - 用户编辑只写入 `titleOverride` / `authorOverride` 的 `FieldStamp`；合并按字段取 `(hlc.wall, hlc.counter, deviceId)` 最大者。`originalTitle` 随 `titleOverride` 一起保存；重置标题也产生一个新 stamp，`titleOverride.value = null` 表示“恢复自动标题”，更新 HLC 的 `null` stamp 会覆盖旧 override。
 - `fav`、`folder` 各自独立 `FieldStamp`（LWW）。
-- `deleted` 书籍墓碑同样用 `FieldStamp<boolean>`：true 隐藏书；用户显式重新导入/恢复写更新的 false stamp 复活。删书墓碑只影响书架显示和同步存在性，不自动删除任何批注/书签/进度分片（见 §7）。
+- `deleted` 书籍墓碑同样用 `FieldStamp<boolean>`：true 隐藏书；**只有用户显式 `restoreBookEverywhere` 才对全部当前成员写更新的 false stamp 复活**；普通重新导入命中已删组件时只提示恢复整个组件，取消不导入不改墓碑（§7.3）；新建/普通导入/追加 edition 默认省略 `meta.deleted`，不得写 false（P3-N1）。删书墓碑只影响书架显示和同步存在性，不自动删除任何批注/书签/进度分片（见 §7）。
 - 组件内 `deleted` 按 §3.10.1/§7.2 聚合：对组件全部成员的 `meta.deleted` `FieldStamp` 按 `compareVersion`（`hlc` 再 `deviceId`）取**最新一条**的 `value` 作为组件 `deleted`；没有任何成员有 deleted stamp 时为 `false`。因此对全部成员写 true 即整组件删除；对全部成员写更新的 false 即恢复；**新成员没有 deleted stamp 不会改变组件删除态**（已删除组件仍保持删除，不会因新成员默认 false 复活）。成员 stamp 不一致时以最新版本为准并写 `diagnostics`。全局删除/恢复是对全部成员写同一语义 stamp 的组件级操作，不是只写 canonical 成员。**默认省略规则（P3-N1）**：新建书籍、普通导入、元数据/封面/编辑更新、新 edition 追加都**不得**写入 `meta.deleted`（保持字段缺省）；只有“所有设备删除”写 `true`，只有显式 `restoreBookEverywhere` 写 `false`；任何其他路径写 `false` 都视为违反粘性删除契约。
 - 手工同书链接（`ManualWorkLink`，需用户确认才写）：按 `id`（两个 bookId 排序后哈希）去重，按 HLC LWW 其 `deleted` 状态。它**不是仅展示**：有效链接与共享 `fileHash`/正文 digest 边共同构成同书组件，执行 editions 合并、跨版本重定位、批注/书签/进度合并与去重；不改写磁盘上任何历史分片目录，也不删除任一方数据；可撤销（写 `deleted: true` 新记录）。完整闭环见 §3.10 与 §4.2。
 
@@ -1843,7 +1843,7 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 ### 7.3 本地重复导入已存在的跨设备书籍
 
 1. 计算导入文件 `fileHash` 与 `ContentIdentity`（`sync_install_epub` 返回；若指纹计算失败，不生成同步身份，按 §2.2 作为本地待重试，不写入同步分片）。
-2. 在本地书架/组件视图里**先按 `fileHash` 查找**（硬不变量），再按 `bookId`/`chapterSetDigest` 查找：
+2. 在本地书架/组件视图里**先按 `fileHash` 查找（查找范围包含活跃组件与已全局删除组件）**，再按 `bookId`/`chapterSetDigest` 查找；命中活跃组件按下列活跃分支处理，命中已全局删除组件（无论按 `fileHash` 还是 `bookId`/同 digest 派生 `bookId`）一律先走“提示恢复整个组件”，不得直接打开或另建书：
    - 已有同 edition：先查所属组件 `deleted`。若组件活跃 → 直接打开该书，只更新本地 `LocalBook` 的路径/可用性/`legacyIds`；不新增卡片、不写新 shard、不产生重复 revision、不重置批注。若组件已全局删除 → **不直接打开**，按 §7.3 提示恢复整个组件；确认后对全部当前成员写更新的 `deleted=false` 再打开；取消则不导入、不改墓碑、不另建 `bookId`。
    - 无同 edition 但有同 `bookId`（含不同版本 EPUB 及同 `chapterSetDigest` 派生的同一 `bookId`，P2-1）：若该 `bookId`/组件 `deleted=true` → **只提示恢复整个组件**，确认后对全部当前成员写更新的 `deleted=false` 再加 edition/打开；取消则不导入、不改墓碑、不另建 `bookId`；若活跃 → 把 edition 加入同一本 `bookId` 的 `editions` 并写本地状态/自己的分片（edition manifest）；打开时选择该 edition；批注/进度按 §4 重定位（失败进 pending）；不新增书籍卡片。
    - 仅当强 `chapterSetDigest` 相同但 `bookId` 确实不同（identity 冲突/旧版本派生）且 §3.10.1 阶段 2 因一端已删忽略 text-digest 边时，活跃新书才允许保持独立书籍；正常同 digest 必得同 `bookId`，不得借“独立新书”绕过已删组件恢复。
@@ -1868,7 +1868,7 @@ export function restoreBackup(port: StoragePort, backupId: string): Promise<void
 
 | 判定 | 默认行为 |
 | --- | --- |
-| 同文件字节（SHA-256）视为同一本 | 自动 |
+| 同文件字节（SHA-256）视为同一本 | 命中活跃组件自动复用/打开；命中已全局删除组件时重新导入不直接打开，只提示恢复整个组件（确认恢复后对全部当前成员写更新的 `deleted=false` 再打开；取消不导入不改墓碑不另建 `bookId`） |
 | 同文件字节（SHA-256）不同指纹/不同 metadata | 自动同一组件/同一 edition，记诊断，不拆书；命中已删组件时重新导入只提示恢复整个组件 |
 | 不同文件但章节正文指纹一致，视为同一本的不同版本 | 活跃书自动同一 `bookId` 加 edition（按原文+上下文重定位；失败进待定位）；派生的同一 `bookId` 若所属组件已全局删除 → 只提示恢复整个组件，不另建 `bookId`；仅 digest 同而 `bookId` 确实不同的异常/旧版本分量在阶段 2 忽略 text-digest 边时才可保持独立 |
 | 不同章节正文但 ISBN 相同或书名+作者均相同（强提示 §2.1） | 只提示，**必须用户确认**；确认后建立真实同书组件并执行跨版本重定位+批注合并/去重闭环；拒绝/无确认则保持独立 |
@@ -2056,7 +2056,7 @@ TAURI_ENV_PLATFORM=macos npm run build
 | 用例 | 对应意见 | 通过标准 |
 | --- | --- | --- |
 | 1. 同文件一端指纹失败/回退 file 身份、一端 strong text 身份 | P1-2 / P2-2 | 归入同一工作组件与同一 edition；`bookId` 别名映射一致；不同 `ContentIdentity` 按固定键选 canonical 并记诊断；不出现两本独立书 |
-| 2. 不同 `fileHash`、相同 `chapterSetDigest` | 第 2 层 / P2-1 | 活跃书：自动同一 `bookId`、两个 edition，批注按 `chapterHash` 重定位成功、失败进 pending；若派生的同一 `bookId` 组件已全局删除：只提示恢复整个组件，不另建 `bookId`，取消不导入不改墓碑，确认恢复后再追加 edition/打开 |
+| 2. 不同 `fileHash`、相同 `chapterSetDigest` | 第 2 层 / P2-1 | 活跃书：自动同一 `bookId`、两个 edition，批注按 `chapterHash` 重定位成功、失败进 pending；若派生的同一 `bookId` 组件已全局删除：只提示恢复整个组件，不另建 `bookId`，取消不导入不改墓碑，确认后对全部当前成员写更新的 `deleted=false` 再追加 edition/打开 |
 | 3. 不同 `fileHash`、不同章节指纹、强提示命中 | P3-1 / 第 3 层 | 确认前书架仍两本、批注互不可见；强提示判定表按 ISBN 或“书名+作者”两者都相同才弹出；弱提示不弹 |
 | 4. 用户确认两本指纹不同书为同一本 | P1-1 / P3-2 / R1 / R3 | 写 `ManualWorkLink` 后成一个组件：跨章节按原文+上下文重定位成功写 `placedKey`；共同 edition `placedKey` 相同的两条（即使来源 chapterHash/position/selectionKey 不同）合成一条且 `originAnchors` 保留双方锚点、各能回原版本；笔记多版本保留；失败项两边原文/笔记都在且进 pending；placement-only 只写 `homeBookId` 目录；撤销链接后数据不丢且不泄漏到另一成员书 |
 | 5. 同 `deviceId` 两份内容不同书籍分片 | P1-3 | 两份的 note/revision 全部出现在合并结果（并集+诊断），同 `revId` 不同 payload 两条都保留；不按 mtime/整文件 HLC 丢分片 |
@@ -2071,7 +2071,7 @@ TAURI_ENV_PLATFORM=macos npm run build
 | 14. 同一组分片、不同 `localDeviceId` 合并 | P3-3 | 排除 `progress.local` 后规范 JSON 完全一致；固定 `localDeviceId` 后全量逐字节一致；`progress.local` 只等于 `byDevice[localDeviceId]` |
 | 15. 文档交叉引用与现状核对 | P3-2 / P3-5 | §2.1 强提示引用指向 §2.1/§3.10/§7.1；`remote` 字段路径为 `LocalBook.editions[fileHash].remote`（`LocalEditionState.remote`）；§1.4 `percentFor` 描述与代码一致（取第二段数字、不校验第一段为 6） |
 | 16. 两本指纹不同书确认同书后各有一条相同原文高亮（R1） | R1 | 重定位成功取得共同 edition 相同 `placedKey` 后合成一条逻辑批注：`originAnchors` 同时含两个来源锚点、`placements` 含两个 edition 位置、主锚点确定、id 取最小已有 id；§3.8 不得因 chapterHash/position/selectionKey 不同拆开；两边原版本仍可高亮/跳转；重复 `resolveBookComponents + mergeWorkGroup` 结果稳定 |
-| 17. 已确认组件存在时普通导入另一 EPUB（R2 + P2-1） | R2 / P2-1 | 同 `fileHash` 或同 `bookId`（含同 `chapterSetDigest` 派生）命中活跃组件按自动规则复用/加 edition；命中已删组件只提示恢复整个组件（取消不导入/不改墓碑/不建新 `bookId`）；仅指纹不同才新建独立书，强提示候选排除已删组件，命中活跃候选才确认写 `ManualWorkLink`；显式“添加为本书另一版本”须选定活跃目标并确认（source 记录正确） |
+| 17. 已确认组件存在时普通导入另一 EPUB（R2 + P2-1） | R2 / P2-1 | 同 `fileHash` 或同 `bookId`（含同 `chapterSetDigest` 派生）命中活跃组件按自动规则复用/加 edition；命中已删组件只提示恢复整个组件（取消不导入/不改墓碑/不建新 `bookId`；确认后对全部当前成员写更新的 `deleted=false` 再打开/追加 edition）；仅指纹不同才新建独立书，强提示候选排除已删组件，命中活跃候选才确认写 `ManualWorkLink`；显式“添加为本书另一版本”须选定活跃目标并确认（source 记录正确） |
 | 18. 确认同书后的 placement-only 记录与撤销链接（R3 + P3-1） | R3 / P3-1 | 批注与书签 placement-only 都只写在各自 `homeBookId` 目录的当前设备分片，保留原 id；误写其他成员目录或找不到基础记录的 placement-only 被忽略并记诊断；撤销链接后不物化到另一成员书，原书已算 placement 仍保留不丢 |
 | 19. 对已确认同书组件卡片执行本机移除（R4） | R4 | 全部成员 `LocalBook.hiddenOnThisDevice=true`；组件全部本机 edition 文件/封面/缓存被删除（`books/sync/**` 保留）；不写任何成员全局 `meta.deleted` 或批注墓碑；`listBooks` 隐藏该卡片；恢复显示/重新导入同 fileHash 清除全部成员 hidden；后续新成员加入已隐藏组件时自动 hidden |
 | 20. 对同一组件执行所有设备删除与恢复（R4 + P2-1） | R4 / P2-1 | 组件全部成员分片各写入 `deleted=true` stamp；组件删除态为全部成员 stamp 按 `compareVersion` 最新的 value，成员不一致以最新为准并记诊断；全设备隐藏后组件成员批注/书签/进度/统计分片仍在；重新导入提示恢复整个组件，确认对全部成员写更新的 `deleted=false` 后书架恢复、批注仍在 |
