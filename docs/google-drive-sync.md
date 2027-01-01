@@ -1,6 +1,6 @@
 # Google Drive 书籍同步技术方案
 
-> 状态：设计修订稿（按 `50e9d2e` 复核报告 P1-1 / P1-2 / P2-1 / P3 与老爷已拍板 5 项决策逐条修订，并与合并基座 `docs/sync-foundation.md` `commit 93522fb` 完整对齐）  
+> 状态：设计修订稿（按 `2c9aeba` 复核报告 P2-1 与 P3 逐条修订，并与合并基座 `docs/sync-foundation.md` `commit aa7c0ff` 完整对齐）  
 > 适用范围：macOS / Windows 桌面端（Tauri 2），**仅同步 EPUB 书籍文件本体（`fileHash` editions）、基座 v2 阅读数据分片与按设备分桶的阅读时长统计分片**（PDF 仅留扩展点，不参与同步；Apple Books 批注迁移为独立工具，不并入本方案）。
 
 ---
@@ -9,25 +9,25 @@
 
 ### 0.1 核心目标
 
-1. **书与数据一体同步**：在 macOS 与 Windows 之间通过用户个人 Google Drive 双向同步 EPUB 文件本体（按 `fileHash` 寻址的 edition 文件）、基座 schema v2 阅读数据分片（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`）以及基座按设备分桶的阅读时长统计分片（`DeviceStatsShard`，字段为 `days`，对齐基座 `93522fb` §3.11）。
+1. **书与数据一体同步**：在 macOS 与 Windows 之间通过用户个人 Google Drive 双向同步 EPUB 文件本体（按 `fileHash` 寻址的 edition 文件）、基座 schema v2 阅读数据分片（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`）以及基座按设备分桶的阅读时长统计分片（`DeviceStatsShard`，字段为 `days`，对齐基座 `aa7c0ff` §3.11）。
 2. **本地优先、离线可用**：本地书库（推荐与基座 D1 一致定在 `appDataDir/books/`）始终是阅读与写入的唯一主源；离线完整可用，联网后自动增量拉取分片、由基座物化合并，并推送本机新产生的 authored 分片与缺失 EPUB。
 3. **无自建后端**：桌面端直连 Google OAuth 2.0 与 Google Drive API v3，不引入中心服务器。
 4. **严格遵守双平台分层规范**：遵循 [architecture.md](architecture.md) 与 `tests/platform.test.cjs` 的静态依赖边界约束。
 
-### 0.2 与「跨设备数据合并基座」的职责边界（对齐 `sync-foundation.md@93522fb`）
+### 0.2 与「跨设备数据合并基座」的职责边界（对齐 `sync-foundation.md@aa7c0ff`）
 
-本方案直接衔接同仓库的「跨设备数据合并基座」（Schema v2，`commit 93522fb`），**绝不另起一套身份模型、分片字段、统计契约、删除传播或冲突合并规则**。两者边界如下：
+本方案直接衔接同仓库的「跨设备数据合并基座」（Schema v2，`commit aa7c0ff`），**绝不另起一套身份模型、分片字段、统计契约、删除传播或冲突合并规则**。两者边界如下：
 
 | 层次 | 职责归属 | 明确不做的事 |
 | --- | --- | --- |
-| **跨设备数据合并基座**（`sync-foundation.md@93522fb`） | 三层书籍身份（`fileHash` 标识 edition；正文指纹派生 `bookId` 为逻辑书分片目录键；`fileHash` 硬不变量 + 用户确认 `ManualWorkLink` 构成的 `BookComponent` 工作组件）、批注版本 DAG 与 `originAnchors`/锚点上下文、按设备隔离的 `DeviceBookShard`/`DeviceProgressShard`/`DeviceLinksShard`/`DeviceStatsShard`（`days`）、纯函数合并（`resolveBookComponents` / `mergeWorkGroup` / `mergeBook` / `mergeReadingStats`）、组件级删除与恢复（D12 / D16 / §7.2）、跨版本/跨章节重定位与待定位清单、本机 `state/library.v2.json` 物化、v1→v2 迁移及 `createBackup`/`restoreBackup` | 不碰网络、OAuth、Drive API、云端文件传输调度 |
+| **跨设备数据合并基座**（`sync-foundation.md@aa7c0ff`） | 三层书籍身份（`fileHash` 标识 edition；正文指纹派生 `bookId` 为逻辑书分片目录键；`fileHash` 硬不变量 + 用户确认 `ManualWorkLink` 构成的 `BookComponent` 工作组件）、批注版本 DAG 与 `originAnchors`/锚点上下文、按设备隔离的 `DeviceBookShard`/`DeviceProgressShard`/`DeviceLinksShard`/`DeviceStatsShard`（`days`）、纯函数合并（`resolveBookComponents` / `mergeWorkGroup` / `mergeBook` / `mergeReadingStats`）、组件级删除与恢复（D12 / D16 / §7.2）、跨版本/跨章节重定位与待定位清单、本机 `state/library.v2.json` 物化、v1→v2 迁移及 `createBackup`/`restoreBackup` | 不碰网络、OAuth、Drive API、云端文件传输调度 |
 | **Google Drive 同步层（本方案）** | OAuth 2.0 授权与系统凭据库安全存储、Drive 目录布局（`My Drive/TauriView/{books,data}`）与基座 `books/{files,sync}` 的 1:1 映射、增量变更拉取（`changes.list`）、本地 authored 变更队列（Outbox）与防抖调度、EPUB 分块断点上传与流式下载校验、将远端分片（含 `__drv_` 冲突副本）落盘至 `books/sync/` 并触发基座重新物化、同步状态/异常恢复、调用基座 `createBackup("pre-sync")` 做同步前备份、按可执行收敛条件在 30 天宽限期后将全局已删组件的远端 EPUB 移入回收站 | **不自行定义**书身份、统计 schema 或批注/书签/进度/统计合并规则；**不把合并结果写回本设备 authored 分片**；**不写或读 `state/stats.json`**，不把跨设备统计合计写回 `localStorage`；不把本机绝对路径（`filePath`/`sourcePath`）当作身份或上传到云端 |
 
 ### 0.3 已拍板的产品决策汇总
 
 以下决策均已确认，作为本方案定案执行：
 
-1. **三层身份与工作组件（对齐基座 `93522fb` §2.1、§2.2、§3.10）**：
+1. **三层身份与工作组件（对齐基座 `aa7c0ff` §2.1、§2.2、§3.10）**：
    - **`fileHash`（`SHA-256(完整 EPUB 字节)`）只标识 edition（单个文件版本）**，不是逻辑书主键。
    - **`bookId`（`"bk_" + sha256("tv:book-id:v1\n" + ("text:" + chapterSetDigest | "file:" + fileHash)).slice(0, 32)`）** 是逻辑书分片目录键：不同 `fileHash` 但显著章节正文一致的两个 EPUB 会自动得出相同 `bookId`，成为同一逻辑书下的多个 editions；仅当指纹抽取成功但正文不足（`strong=false`，如纯漫画）才确定性回退到 `file:`；指纹抽取失败（`fingerprintPending`）**禁止**发布同步身份或上传分片。
    - **工作组件（`BookComponent`）**：按基座 §3.10.1 两阶段建图构成连通分量——阶段 1 由共享 `fileHash` 的**硬边**与用户手工确认的 **`ManualWorkLink`**（存于 `books/sync/links/<deviceId>.json`，仅在 ISBN 或「书名+作者」强提示命中后手工确认建立，不改写原 `bookId`、可撤销）建图并计算临时组件粘性删除态；阶段 2 仅在两端删除态一致时合并同 `chapterSetDigest` 边（活跃新书绝不被吞入已删组件）。组件规范 ID 为 `canonicalBookId = min(memberBookIds)`，书架卡片 `BookMeta.id === canonicalBookId`。
@@ -35,12 +35,12 @@
 2. **Drive 目录可见性与权限（已拍板）**：采用可见目录 **`My Drive/TauriView/{books,data}`** + 单一最小权限 **`drive.file`** scope。
 3. **OAuth Client 分发方式（已拍板）**：**官方内置 Client + 设置高级区支持自填自定义 Client（BYO）**。
 4. **云端新书下载策略（已拍板）**：**≤ 50 MB 自动后台下载、> 50 MB 按需点击下载**（同组件本机已有可用 edition 时，远端其他 edition 默认按需下载；策略可在设置页调整）。
-5. **组件级删书语义与远端 EPUB 30 天宽限期（对齐基座 `93522fb` D12 / D16 / §7.2，已拍板）**：
+5. **组件级删书语义与远端 EPUB 30 天宽限期（对齐基座 `aa7c0ff` D12 / D16 / §7.2，已拍板）**：
    - 默认「从书架移除」（`removeLocalBook`）= **组件级本机移除**：对组件**全部成员**写 `LocalBook.hiddenOnThisDevice = true` 并删除该组件**全部**本机 edition 文件、封面与缓存，**不写任何全局墓碑、不删批注分片、不影响其他设备与云端 EPUB**。
-   - 显式「从所有设备删除书籍」（`deleteBookEverywhere`）= **组件级全局删除**：基座对组件**全部成员**的当前设备分片各写 `meta.deleted = FieldStamp(true)`，**默认保留全部成员的批注/书签/进度/统计分片**；组件删除态采用基座 D16 粘性删除规则（全部成员 `meta.deleted` stamp 按 `compareVersion` 取最新一条的 `value`），且已删除组件**关闭新成员入口**（拒绝 `confirmSameWork`/新增链接/显式添加版本，须先调用 `restoreBookEverywhere` 对全部成员写更新的 `deleted = false` 恢复整个组件）。
-   - 远端 EPUB 回收仅在全局删书场景触发：须满足组件已全局删除且全员 `deleted=true` 收敛、无活跃组件引用、满 **30 天宽限期**且满足 §4.6.4 可执行的已知设备收敛条件后，才移入 Google Drive 回收站。
-6. **阅读时长统计同步（对齐基座 `93522fb` D15 / §3.11 / 用例 34，已拍板）**：同步阅读时长统计，**完全遵循基座契约**——每设备只写 `books/sync/stats/<deviceId>.json`（`DeviceStatsShard.days`），Drive 只透传分片并调用基座 `mergeReadingStats(shards)` 读取 `ReadingStatsMerge.totalByDate`，不自定义统计 schema，不写/读 `state/stats.json`，不把跨设备合计写入 `localStorage`。
-7. **设备标识重复处理（对齐基座 `93522fb` §2.4 / D14 / §3.11.2 / §9.1，已拍板）**：Drive 层直接复用基座 `appDataDir/device.json` 中的 `deviceId`（`"dev_" + uuid v4`）；重复靠设置页手动重置，未重置前书籍/链接分片由基座同设备并集保底、统计分片按同日 `max` 去重（重置后旧统计桶保留只读继续参与跨设备求和，新阅读只写新桶）。
+   - 显式「从所有设备删除书籍」（`deleteBookEverywhere`）= **组件级全局删除**：基座对组件**全部成员**的当前设备分片各写 `meta.deleted = FieldStamp(true)`（新建/普通导入/追加 edition 默认省略 `meta.deleted`，不写 `false`），**默认保留全部成员的批注/书签/进度/统计分片**；组件删除态采用基座 D16 粘性删除规则（全部成员 `meta.deleted` stamp 按 `compareVersion` 取最新一条的 `value`），且已删除组件**关闭新成员与解链入口**（拒绝 `confirmSameWork`/新增链接/显式添加版本/`unlinkSameWork`；重新导入命中同 `fileHash` 或同 `bookId` 含同 `chapterSetDigest` 派生的已删组件时，只提示恢复整个组件，取消则不导入不另建 `bookId`；恢复须调用 `restoreBookEverywhere` 对全部当前成员写更新的 `deleted = false`）。
+   - 远端 EPUB 回收仅在全局删书场景触发：须满足组件已全局删除且全员最新 `deleted=true` 一致、无活跃组件引用、满 **30 天宽限期**、全部已知设备满足 §4.6.4 **针对该组件删除版本的强因果确认证据**且回收前实时远端复检确认未出现更新的恢复 stamp 后，才移入 Google Drive 回收站。
+6. **阅读时长统计同步（对齐基座 `aa7c0ff` D15 / §3.11 / 用例 34，已拍板）**：同步阅读时长统计，**完全遵循基座契约**——每设备只写 `books/sync/stats/<deviceId>.json`（`DeviceStatsShard.days`），Drive 只透传分片并调用基座 `mergeReadingStats(shards)` 读取 `ReadingStatsMerge.totalByDate`，不自定义统计 schema，不写/读 `state/stats.json`，不把跨设备合计写入 `localStorage`。
+7. **设备标识重复处理（对齐基座 `aa7c0ff` §2.4 / D14 / §3.11.2 / §9.1，已拍板）**：Drive 层直接复用基座 `appDataDir/device.json` 中的 `deviceId`（`"dev_" + uuid v4`）；重复靠设置页手动重置，未重置前书籍/链接分片由基座同设备并集保底、统计分片按同日 `max` 去重（重置后旧统计桶保留只读继续参与跨设备求和，新阅读只写新桶）。
 8. **仅做 EPUB**：同步严格限定于基座可同步的 EPUB（`syncable === true && kind === "epub"`）；PDF 保留在 `state/legacy/pdf/` 本机阅读，不进入 `books/` 同步根。
 
 ---
@@ -62,7 +62,7 @@
 
 ### 1.2 现状缺口与必须改造点
 
-1. **前置依赖合并基座 v2（`93522fb`）落地**：当前 `main@3849b20` 仍是 v1（随机 UUID、`books/library.json`、`books/<id>.epub`、`books/stats.json`）。Drive 同步引擎必须运行在基座 schema v2 之上（`books/files/<fileHash>.epub`、`books/sync/{books,links,stats}/`、`device.json`、`state/library.v2.json`），启动同步前由基座完成 v1→v2 迁移与备份。
+1. **前置依赖合并基座 v2（`aa7c0ff`）落地**：当前 `main@3849b20` 仍是 v1（随机 UUID、`books/library.json`、`books/<id>.epub`、`books/stats.json`）。Drive 同步引擎必须运行在基座 schema v2 之上（`books/files/<fileHash>.epub`、`books/sync/{books,links,stats}/`、`device.json`、`state/library.v2.json`），启动同步前由基座完成 v1→v2 迁移与备份。
 2. **本机 authored 分片变更通知（Outbox）缺失**：基座写入本机 authored 分片（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`、`DeviceStatsShard`）或安装新 EPUB 时，需要通知 Drive 同步层将对应逻辑路径加入持久化 Outbox，而 Drive 拉取写入其他设备分片时绝不触发 Outbox。
 3. **无外部系统浏览器拉起与本地 Loopback 回调能力（Rust 共享层 + 平台层）**：Google OAuth 禁止嵌入式 WebView 登录（返回 `disallowed_useragent`），必须打开系统默认浏览器并通过本地 `127.0.0.1` 临时端口接收回调。
 4. **无系统安全凭据存储（Rust 平台层）**：现有 `src/shared/ai/config.ts` 将 API Key 存在 `localStorage`，不适用于 Google OAuth `refresh_token`，必须走 macOS Keychain 与 Windows Credential Manager。
@@ -187,7 +187,7 @@ Google Drive API v3 不提供通用的强乐观锁（`If-Match` / CAS）阻止�
 为避免 1000 本书在 Drive 上建 1000 个子文件夹，云端**固定只有 7 个目录节点**，分片文件拍平存放，全部通过 `appProperties` 机器索引：
 
 ```text
-【本地 appDataDir/（对齐基座 93522fb §2.5）】           【Google Drive（固定 7 个目录）】
+【本地 appDataDir/（对齐基座 aa7c0ff §2.5）】           【Google Drive（固定 7 个目录）】
 appDataDir/
 ├── device.json                   (不上传)
 ├── state/                        (不上传；v2 不存在 stats.json)
@@ -207,7 +207,7 @@ appDataDir/
     │   └── <fileHash>.epub       ◀══════════════════════════════▶  ├── books/           [tv_dir="files"]
     │                                                               │   └── <安全书名>__<fileHash前12位>.epub
     └── sync/                                                       └── data/            [tv_dir="sync"]
-        │                                                               ├── devices/     [tv_dir="devices"] (同步心跳)
+        │                                                               ├── devices/     [tv_dir="devices"] (设备状态与删书确认)
         │                                                               │   └── <deviceId>.json
         ├── links/                                                      ├── links/       [tv_dir="links"]
         │   └── <deviceId>.json   ◀══════════════════════════════▶      │   └── <deviceId>.json
@@ -228,15 +228,15 @@ appDataDir/
 | `data/books/<bookId>.progress.<deviceId>.json` | `books/sync/books/<bookId>/progress.<deviceId>.json` | `tv_type="progress_shard"`, `tv_book_id="<bookId>"` (45B), `tv_device="<deviceId>"` (49B), `tv_schema="2"` | 基座 `DeviceProgressShard` 原样透传（含 `editionFileHash`、`chapterHash`、可选 `anchor`、`hlc`） |
 | `data/links/<deviceId>.json` | `books/sync/links/<deviceId>.json` | `tv_type="links_shard"`, `tv_device="<deviceId>"` (49B), `tv_schema="2"` | 基座 `DeviceLinksShard` 原样透传（用户确认/撤销的 `ManualWorkLink`） |
 | `data/stats/<deviceId>.json` | `books/sync/stats/<deviceId>.json` | `tv_type="stats_shard"`, `tv_device="<deviceId>"` (49B), `tv_schema="2"` | 基座 `DeviceStatsShard`（字段为 `days`）原样透传，见 §3.4 |
-| `data/devices/<deviceId>.json` | *(Drive 传输层心跳，不写进 `books/sync/`)* | `tv_type="device_info"`, `tv_device="<deviceId>"` (49B), `tv_schema="2"` | 每次完整 Pull→Materialize→Ack 后更新，记录 `lastPulledAt` / `maxObservedHlc` 供 §4.6.4 远端回收收敛判定与设置页设备展示；`deviceId` 复用基座 `device.json` |
+| `data/devices/<deviceId>.json` | *(Drive 传输层设备状态，不写进 `books/sync/`)* | `tv_type="device_info"`, `tv_device="<deviceId>"` (49B), `tv_schema="2"` | 记录设置页展示用 `lastSyncedAt`（仅展示，不参与回收判定）与针对已删组件的显式因果确认表 `observedDeletions` 供 §4.6.4 回收判定；`deviceId` 复用基座 `device.json` |
 
 > **说明**：
 > 1. **不单独上传封面 `.cover`**：封面由各端从本地 `books/files/<fileHash>.epub` 自动抽取到 `state/covers/<bookId>.cover`。
 > 2. **支持 Drive 冲突副本无损落盘（对齐基座 D14 / §3.1 / §3.11.2 / 用例 29）**：若同一 `(bookId, deviceId)` 或同一 `deviceId` 的链接/统计分片在云端因异常/复制出现多个不同 `fileId` 且内容不同，拉取时将非主副本保存为本地 `<原名前缀>__drv_<fileId前8位>.json`（例如 `books/sync/stats/<deviceId>__drv_a1b2c3d4.json`），交由基座扫描目录内 JSON 按内容 `deviceId` 分组做并集/统计按日 `max` 吸收，**绝不丢弃任一份**。
 
-### 3.3 `data/devices/<deviceId>.json` 设备同步心跳格式
+### 3.3 `data/devices/<deviceId>.json` 设备同步状态与删书确认格式
 
-除基座分片原样透传外，Drive 传输层为每台已登录设备维护一份心跳文件，供设置页查看设备状态以及 §4.6.4 远端 EPUB 回收的收敛判定使用（设备每次完成完整 `Pull → Materialize → Ack` 后更新，节流间隔 ≥ 10 分钟或刚完成关键拉取时更新）：
+除基座分片原样透传外，Drive 传输层为每台已登录设备维护一份设备状态文件，用于设置页设备展示与 §4.6.4 的组件级删书因果确认：
 
 ```json
 {
@@ -245,15 +245,24 @@ appDataDir/
   "deviceId": "dev_550e8400-e29b-41d4-a716-446655440000",
   "deviceName": "MacBook Pro",
   "appVersion": "0.2.0",
-  "lastPulledAt": 1767262000000,
   "lastSyncedAt": 1767262000000,
-  "maxObservedHlc": { "wall": 1767262000000, "counter": 3 }
+  "observedDeletions": {
+    "bk_0123456789abcdef0123456789abcdef": {
+      "memberBookIds": ["bk_0123456789abcdef0123456789abcdef"],
+      "deleteStampDigest": "<sha256 of sorted memberBookId:hlc.wall:hlc.counter:deviceId>",
+      "deletedHlc": { "wall": 1767262000000, "counter": 3 }
+    }
+  }
 }
 ```
 
-### 3.4 阅读时长统计同步对齐（严格遵循基座 `93522fb` D15 / §3.11 / §6.4 / 用例 34）
+> **字段语义约束**：
+> - `lastSyncedAt` **仅作设置页人类可读展示**，因其为设备本地墙钟，**严禁**与 Drive `modifiedTime` 或其他设备时间比较并作为远端回收放行条件；
+> - `observedDeletions[canonicalBookId]` 仅当该设备完成 `Pull → Materialize` 真正观测到组件 `deleted === true && allMembersDeleted === true`、且确认本机没有任何未推送或已落盘的 `deleted = false` 恢复 stamp 时才写入（或更新）；一旦该设备执行 `restoreBookEverywhere` 或观测到组件恢复为活跃，立即移除对应 `canonicalBookId` 条目并同步更新该文件。
 
-阅读时长统计同步**完全使用基座 `93522fb` 已定义的契约，Drive 同步层不自定义任何统计字段、合并函数或独立物化文件**：
+### 3.4 阅读时长统计同步对齐（严格遵循基座 `aa7c0ff` D15 / §3.11 / §6.4 / 用例 34）
+
+阅读时长统计同步**完全使用基座 `aa7c0ff` 已定义的契约，Drive 同步层不自定义任何统计字段、合并函数或独立物化文件**：
 
 1. **分片格式与路径（只透传，不改名）**：
    - 本地路径：`appDataDir/books/sync/stats/<deviceId>.json`
@@ -261,14 +270,14 @@ appDataDir/
    - 分片结构严格为基座 `DeviceStatsShard`（`schemaVersion: 2`, `kind: "device-stats"`, `deviceId`, `updatedAt`, `hlc`, **`days: Record<string, number>`**）。
 2. **合并与展示（只调基座，禁止写 `state/stats.json`）**：
    - Drive 拉取他设备 `stats_shard`（含 `__drv_` 冲突副本）落盘到 `books/sync/stats/` 后，触发基座 `rematerializeLocalLibrary()` 内部调用基座 **`mergeReadingStats(shards: DeviceStatsShard[]): ReadingStatsMerge`**；
-   - UI / 阅读见解统一通过基座 `loadMergedReadingStats()` / `loadSeconds()` 读取 **`ReadingStatsMerge.totalByDate`**（跨不同设备按日期求和，同 `deviceId` 冲突副本按日期取 `max`）；
+   - 展示统一走基座 API：`loadMergedReadingStats()` 返回 **`ReadingStatsMerge`**（其中 `totalByDate` 为各设备分片按日求和、同 `deviceId` 冲突副本按日取 `max` 的纯合并结果），`loadSeconds()` 返回跨设备展示合计（基座 §3.11.1 定义为「其他设备求和 + `max(本机分片, localStorage 本机热账本)`」），Drive 同步层不绕过基座自行拼接或物化统计；
    - **严格禁令（对齐基座 §3.11.2 / §6.4 / 用例 34）**：
      - v2 **不再使用、写入或读取 `books/stats.json` 或 `state/stats.json`**；
      - **严禁**把跨设备合计 `totalByDate` 写回本机 `DeviceStatsShard` 或 `localStorage["tauriview.readseconds"]`（`localStorage` 仅作本机热账本，由基座 `stats.ts` 拆分底账维护，防止重复累加双计）；
      - 同步层推送统计时只读本机 `books/sync/stats/<myDeviceId>.json` 原文上传（与 `progress_shard` 一同采用 15 秒防抖 + 关窗收尾）。
 3. **冲突副本与 `deviceId` 重置边界（对齐基座 §3.11.2 / §9.1 / 用例 29、31）**：
    - **Drive 统计冲突副本**：若云端同一 `deviceId` 出现多个不同内容的 `stats_shard` 文件，Drive 拉取保存为 `books/sync/stats/<deviceId>__drv_<fileId前8位>.json`，基座扫描目录按内容内 `deviceId` 分组并在 `mergeReadingStats` 中对同日期取 `max`、不同日期取并集；
-   - **`deviceId` 重置交互**：两台机器整机拷贝共用同一 `deviceId` 且尚未重置前，同日秒数按 `max` 去重（较小一端可能少计，属基座 §9.2 已知限制）；用户在设置页执行「重置设备标识」后，旧 `books/sync/stats/<oldDeviceId>.json` 及云端对应 `data/stats/<oldDeviceId>.json` **必须保留只读、不得删除或覆盖**，继续参与 `mergeReadingStats` 跨设备求和；重置后的新阅读仅写入 `books/sync/stats/<newDeviceId>.json` 并作为新 `tv_device` 文件上传到 Drive，从此新旧桶按不同 `deviceId` 求和、不再少计。
+   - **`deviceId` 重置交互**：两台机器整机拷贝共用同一 `deviceId` 且尚未重置前，同日秒数按 `max` 去重（较小一端可能少计，属基座 §9.2 已知限制）；用户在设置页执行「重置设备标识」后，旧 `books/sync/stats/<oldDeviceId>.json` 及云端对应 `data/stats/<oldDeviceId>.json` **必须保留只读、不得删除或覆盖**，继续参与 `mergeReadingStats` 跨设备求和；重置后的新阅读仅写入 `books/sync/stats/<newDeviceId>.json` 并作为新 `tv_device` 文件上传到 Drive，从此新旧桶按不同 `deviceId` 求和、不再少计。同时重置向导应提示用户确认将已不再使用的旧 `deviceId` 标为已停用（加入 `retiredDevices`），避免旧 `deviceId` 因继续留在 `knownDevices` 且不再产出新的删书确认而无限阻塞 §4.6.4 的 30 天远端 EPUB 回收。
 
 ### 3.5 Google Drive API v3 能力调用清单（逐项核对官方文档）
 
@@ -299,12 +308,12 @@ flowchart TD
     B --> C[调用基座 createBackup pre-sync]
     C --> D[查找或创建 TauriView/ 及 6 个子目录 按 createdTime 最早去重]
     D --> E[先调用 changes.getStartPageToken 记录 baselineToken]
-    E --> F[循环 files.list 跟随 nextPageToken 建全量远端索引 含 device_info 心跳]
+    E --> F[循环 files.list 跟随 nextPageToken 建全量远端索引 含 device_info 状态]
     F --> G[拉取他设备 book_shard / progress_shard / links_shard / stats_shard 到 books/sync/]
     G --> H[调用基座 rematerializeLocalLibrary 执行 resolveBookComponents + mergeWorkGroup + mergeReadingStats]
     H --> I[仅推送本机已有的 authored 分片 与 远端缺失的本地 EPUB 绝不回写合并结果]
     I --> J[合并结果中缺失本地文件的 fileHash edition 按 ≤50MB 策略入下载队列]
-    J --> K[原子提交 state/drive-sync/state.json pageToken=baselineToken 并更新本机心跳]
+    J --> K[原子提交 state/drive-sync/state.json pageToken=baselineToken 并更新设备状态]
 ```
 
 **关键防竞态细节**：
@@ -315,13 +324,13 @@ flowchart TD
 
 每次增量同步周期在全局单飞同步锁保护下，严格按 5 个阶段执行：
 
-1. **Pull（拉取他设备增量分片、心跳与 EPUB 索引）**：
+1. **Pull（拉取他设备增量分片、设备状态与 EPUB 索引）**：
    - 使用 `state/drive-sync/state.json` 中的 `pageToken` 循环调用 `changes.list` 直到拿到 `newStartPageToken`。
    - 过滤变更项：
      - 忽略 `appProperties.tv_device === myDeviceId` 且 `headRevisionId` 匹配本机已上传记录的自回波变更（若出现同 `myDeviceId` 但 `fileId`/`headRevisionId` 与本机不符的未知远端文件——例如多机复用同一 `deviceId` 冲突副本——则**不忽略**，下载为 `<原名前缀>__drv_<fileId前8位>.json` 交由基座做同设备并集 / 统计同日 `max`，见 §3.2）。
      - `tv_type === "epub"`：更新本地 `remoteEpubIndex[fileHash]`；若发现同 `tv_file_hash` 存在多个未删文件，按 `(createdTime, id)` 选最早且校验通过者作为主文件，将其余重复副本 `trashed=true`。
-     - `tv_type === "device_info"`：更新本地 `remoteDeviceHeartbeats[deviceId]`（记录 `lastPulledAt`、`lastSyncedAt`、`maxObservedHlc`）。
-     - `tv_type` 为 `"book_shard"` / `"progress_shard"` / `"links_shard"` / `"stats_shard"`：对比本地缓存的 `headRevisionId`/`md5Checksum`，仅下载实际变化的他设备分片文件，通过基座适配器写入 `appDataDir/books/sync/` 对应位置（**绝不修改本机 authored 分片**，也绝不触发本地 Outbox）；同时记录对应 `fileId` 的远端 `modifiedTime` 供 §4.6.4 收敛判定使用。
+     - `tv_type === "device_info"`：更新本地 `remoteDeviceStates[deviceId]`（记录 `lastSyncedAt` 与针对已删组件的因果确认表 `observedDeletions`）。
+     - `tv_type` 为 `"book_shard"` / `"progress_shard"` / `"links_shard"` / `"stats_shard"`：对比本地缓存的 `headRevisionId`/`md5Checksum`，仅下载实际变化的他设备分片文件，通过基座适配器写入 `appDataDir/books/sync/` 对应位置（**绝不修改本机 authored 分片**，也绝不触发本地 Outbox）；同时记录对应 `fileId` 的远端 `modifiedTime` 供 §4.6.4 的 30 天宽限起算使用。
    - 若因错误体 `reason` 表明游标不可用（或本地游标丢失），标记 `fullIndexValid = false`，自动降级执行一次「先取新 `startPageToken` + 全量 `files.list`（跟随 `nextPageToken`）重建索引」，重建完成后再恢复 `fullIndexValid = true`。
 2. **Materialize（触发基座重新物化，绝不回写远端分片）**：
    - 若本轮拉取到任何他设备分片：
@@ -332,17 +341,17 @@ flowchart TD
 3. **Push Authored Shards（只推送本机 authored 分片）**：
    - 读取 `state/drive-sync/outbox.json`（仅记录本机用户操作或本机重定位 placement-only 写入所改动的**本机 authored 文件**）：
      - 条目仅限五类：`book_shard(bookId)`、`progress_shard(bookId)`、`links_shard`、`stats_shard`、`epub(fileHash)`。
-     - **原路径保真**：批注与书签的 placement-only 写入由基座按 §3.10.3 / P3-1 写在各自条目的 `homeBookId` 目录（`books/sync/books/<homeBookId>/<myDeviceId>.json`），Drive 只按该 `bookId` 原样上传，绝不改写到 `canonicalBookId` 目录。
+     - **原路径保真**：跨版本重定位产生的批注/书签/进度 placement-only 写入由基座按 `aa7c0ff` §3.10.3 / P3-1 写在各自条目的 `homeBookId` 目录（`books/sync/books/<homeBookId>/<myDeviceId>.json` 等），Drive 只按该 `bookId` 原样上传，绝不改写到 `canonicalBookId` 目录。
    - 对每个脏 JSON 分片：
      - 通过 `adapter.readOwnAuthoredShard(...)` 读取本机 authored 文件原文，计算内容 SHA-256；若与上次已上传的 `lastUploadedSha256` 相同则**跳过上传**；
      - 否则 `PATCH`（已有 `driveFileId`）或 `POST multipart`（首次，metadata part 必填 §3.2 完整 `appProperties`）上传到 `TauriView/data/...`，记录新 `headRevisionId`、`modifiedTime` 与 `lastUploadedSha256`。
    - **关键约束（P1-1）**：合并（Step 2）本身**绝不**向 `outbox.json` 写条目，也**绝不**把合并后的批注/书签/进度/统计总和写回本机 authored 分片！只有用户显式操作（冲突合并/确认、新增编辑批注、翻页、新增阅读时长、确认/撤销 `ManualWorkLink`、组件级 `deleteBookEverywhere`/`restoreBookEverywhere`）或本机完成跨版本重定位写出的 placement-only 记录，才会产生新的本机 authored 分片变化并进入 Outbox。
 4. **Drive Transfer Queue & GC Check（EPUB 传输队列与保守回收检查）**：
    - 后台独立队列执行本地新 EPUB 上传与远端缺失 `fileHash` edition 下载，避免百兆漫画 EPUB 阻塞另一本书的批注秒级同步。
-   - 若满足 §4.6.4 的全部组件级收敛与 30 天宽限条件，将对应全局已删组件的远端 EPUB 移入回收站（`trashed=true`）。
-5. **Ack & Heartbeat（提交游标、清理 Outbox 与更新心跳）**：
+   - 若某已全局删除组件通过 §4.6.4 的全部离线前置条件（30 天宽限 + 强因果确认证据），必须先执行 §4.6.4 步骤 6 的**回收前实时远端复检与复活 stamp 拦截**，全部通过后才将对应远端 EPUB 移入回收站（`trashed=true`）。
+5. **Ack & Device Deletion-Ack Update（提交游标、清理 Outbox 与更新设备删书确认表）**：
    - 本轮 Pull + Materialize + JSON Push 成功后，原子更新 `state/drive-sync/state.json` 的 `pageToken = newStartPageToken`，按入队单调序号（`outboxSeq <= pushedSeq`）清除已推送的 Outbox 条目；
-   - 按节流条件更新本机 `TauriView/data/devices/<myDeviceId>.json`（写入最新 `lastPulledAt` 与 `maxObservedHlc`）。
+   - 按 `rematerializeLocalLibrary()` 产出的最新 `globallyDeletedComponents` 更新本机 `TauriView/data/devices/<myDeviceId>.json` 中的 `observedDeletions`（仅对 `allMembersDeleted === true` 且本机无未推恢复 stamp 的组件写入精确 `deleteStampDigest`；已恢复组件立即删除对应条目）及展示用 `lastSyncedAt`。
 
 **幂等性保证**：
 - 崩溃在 Pull/Materialize 前：`pageToken` 未前进，下次重拉、基座纯函数重新物化得到相同结果。
@@ -410,7 +419,7 @@ flowchart TD
 3. **变更流自过滤**：`changes.list` 忽略 `tv_device === myDeviceId` 且 `headRevisionId` 匹配本机已上传记录的条目。
 4. **内容指纹短路**：上传本机 authored 分片前核对内容 SHA-256，与 `lastUploadedSha256` 一致则直接跳过。
 
-### 4.6 组件级删除、墓碑传播、误删防护与远端 EPUB 回收判定（对齐基座 `93522fb` D9 / D12 / D16 / §7.2）
+### 4.6 组件级删除、墓碑传播、误删防护与远端 EPUB 回收判定（对齐基座 `aa7c0ff` D9 / D12 / D16 / §7.2）
 
 #### 4.6.1 批注与书签删除
 由基座在对应条目的 `homeBookId` 目录下的当前设备 `DeviceBookShard` 追加 `delete` revision 墓碑，Drive 层只负责原样上传该分片；并发「删除 vs 修改」冲突完全由基座裁决。墓碑清理严格遵循基座 D9（默认不自动清理；仅显式维护操作且满足 ≥ 180 天 + 全设备水位覆盖时才允许清理）。
@@ -424,15 +433,15 @@ flowchart TD
 - **Drive 层行为**：不推送任何删书指令、不删除云端 EPUB，且因该组件在本机全部成员均为 `hiddenOnThisDevice === true`，§4.3 下载队列**不会**将该组件下的任何 edition 再重新下回本机。后续若新成员通过链接/同 digest 加入已隐藏组件，基座自动对该新成员写 `hiddenOnThisDevice = true`；用户显式恢复显示或重新导入同 `fileHash` 时，基座清除全部成员 hidden，Drive 随后正常按策略恢复下载。
 
 #### 4.6.3 组件级全局删除与恢复（显式「从所有设备删除书籍」）
-- **全局删除**：调用基座 `deleteBookEverywhere(canonicalBookId, options)`，由基座对组件**全部成员 `memberBookIds`** 的当前设备分片各写入 `meta.deleted = FieldStamp(true)`（默认**不删除**批注/书签/进度/统计分片，除非用户显式勾选同时清除批注）。Drive 层仅负责将这些已被基座更新的成员 `DeviceBookShard` 推送到 Drive，**Drive 层自身不直接写 `meta.deleted`**。
-- **粘性组件删除与关闭新成员入口（对齐基座 D16 / §3.10.1 / §7.2）**：
+- **全局删除**：调用基座 `deleteBookEverywhere(canonicalBookId, options)`，由基座对组件**全部成员 `memberBookIds`** 的当前设备分片各写入 `meta.deleted = FieldStamp(true)`（新建/普通导入/追加 edition 默认省略 `meta.deleted`，绝不主动写 `false`；删除默认**不删除**批注/书签/进度/统计分片，除非用户显式勾选同时清除批注）。Drive 层仅负责将这些已被基座更新的成员 `DeviceBookShard` 推送到 Drive，**Drive 层自身不直接写 `meta.deleted`**。
+- **粘性组件删除、关闭新成员/解链入口与重新导入规则（对齐基座 `aa7c0ff` D16 / §2.2 / §3.10 / §7.2 / §7.3）**：
   - 组件 `BookComponent.deleted` / `MergedBook.deleted` 按全部成员 `meta.deleted` stamp 的 `compareVersion(hlc, deviceId)` 最新 `value` 判定（无 stamp 为 `false`）；新成员缺 stamp 或旧 `false` stamp 不会复活已删组件；
-  - 已全局删除组件（`deleted === true`）**关闭新成员入口**：拒绝 `confirmSameWork` / 新增 `ManualWorkLink` / 显式添加版本（返回 `COMPONENT_DELETED_RESTORE_FIRST`），强提示候选排除已删组件，§3.10.1 阶段 2 忽略跨删除态的 `text-digest` 自动边；
-  - **组件级恢复**：必须通过基座 `restoreBookEverywhere(canonicalBookId)` 对组件**全部当前成员**写入更新的 `meta.deleted = FieldStamp(false)` stamp（同步到 Drive 后各端粘性最新值转为 `false`），恢复整个组件书架卡片与既有批注，之后才允许链接或添加新版本。
+  - 已全局删除组件（`deleted === true`）**关闭新成员与解链入口**：拒绝 `confirmSameWork` / 新增 `ManualWorkLink` / 显式添加版本 / `unlinkSameWork`（返回 `COMPONENT_DELETED_RESTORE_FIRST`），强提示候选排除已删组件；重新导入命中同 `fileHash` 或同 `bookId`（含同 `chapterSetDigest` 派生的同一 `bookId`）的已删组件时，**只提示恢复整个组件**（确认后对全部当前成员写更新的 `deleted = false` 再打开/追加 edition，取消则不导入、不改墓碑、不另建 `bookId`；仅极少数 `chapterSetDigest` 相同但 `bookId` 确实不同的异常分量在 §3.10.1 阶段 2 忽略 `text-digest` 边保持独立）；
+  - **组件级恢复**：必须通过基座 `restoreBookEverywhere(canonicalBookId)` 对组件**全部当前成员**写入更新的 `meta.deleted = FieldStamp(false)` stamp（同步到 Drive 后各端粘性最新值转为 `false`，同时该设备立即清除 `data/devices/<deviceId>.json` 中对应的 `observedDeletions` 条目），恢复整个组件书架卡片与既有批注，之后才允许链接或添加新版本。
 
 #### 4.6.4 远端 EPUB 30 天宽限期与「已知设备已收敛」可执行判定（P2-1）
 
-为了彻底杜绝「组件仅部分成员同步到删书」「已知设备清单不完整」「长期离线设备尚未拉到墓碑或稍后恢复」时提前移走云端 EPUB，Drive 层执行远端 EPUB 移入回收站（`PATCH {"trashed": true}`）必须**同时满足以下全部 5 项可执行条件，任一不满足即一律不回收**：
+为了彻底杜绝「其他设备只写了别的书进度/统计导致 HLC 前进」「设备墙钟快于 Drive 导致心跳时间误判」「恢复 stamp 在途或尚未拉取」「组件仅部分成员同步到删书」「已知设备清单不完整」时提前移走云端 EPUB，Drive 层执行远端 EPUB 移入回收站（`PATCH {"trashed": true}`）必须**同时满足以下全部 6 项可执行条件，任一不满足即一律不回收**：
 
 1. **全量索引可信**：本机 `state/drive-sync/state.json` 中 `fullIndexValid === true`（至少完成过一次完整的 `files.list` 翻页扫描且当前 `changes.list` 游标健康）；游标重建中或拉取异常时**禁止执行回收**。
 2. **已知设备集合 `knownDevices` 的可执行定义**：
@@ -440,28 +449,47 @@ flowchart TD
    knownDevices = (
        本机 books/sync/{books,links,stats}/ 下全部已落盘分片 JSON 内的 deviceId
      ∪ state/drive-sync/state.json 远端索引中全部未移除分片的 appProperties.tv_device
-     ∪ My Drive/TauriView/data/devices/*.json 中全部未移入回收站的心跳 deviceId
+     ∪ My Drive/TauriView/data/devices/*.json 中全部未移入回收站的 deviceId
      ∪ { localDeviceId }
-   ) \ retiredDevices   // 仅扣除用户在设置页显式手动移除的已停用设备
+   ) \ retiredDevices   // 仅扣除用户在设置页显式手动停用的旧设备
    ```
-   - `data/devices/` 心跳文件虽允许旧版本或偶发离线设备缺失，但只要某设备在任意基座分片中出现过，就**必然**进入 `knownDevices`（绝不会因为没发心跳就被漏算！）。
+   - 只要某设备在任意基座分片中出现过，即使没有 `data/devices/` 文件，也**必然**进入 `knownDevices`（绝不会因缺设备状态文件而被漏算）。
 3. **组件级删除完全成立且无活跃引用**：
    - 基座物化该组件 `component.deleted === true`（D16 粘性删除态为 `true`）；
-   - **且组件全部成员 `memberBookIds` 的合并态均已观测到最新 `meta.deleted.value === true`**（即全员一致，若仅部分成员有 `deleted=true` 而其余成员仍缺删除 stamp 或存在不一致——例如另一端分片正在分批上传中途——**一律暂缓，不得回收**！）；
-   - 取该组件全部成员最新 `deleted=true` stamp 中的最大 `deletedHlc`、对应本地删除时间 `deletedAt`，以及该批删除分片在 Drive 上的最晚上传时间 `remoteDeletedAt`（取所有成员删除分片 `modifiedTime` 的最大值）；
+   - **且组件全部成员 `memberBookIds` 的合并态均已观测到最新 `meta.deleted.value === true`**（`allMembersDeleted === true`；若仅部分成员有 `deleted=true` 而其余成员仍缺删除 stamp 或存在不一致——例如另一端分片正在分批上传中途——**一律暂缓，不得回收**）；
+   - 计算该组件本次删除的确定性摘要：
+     ```text
+     deleteStampDigest = sha256(
+       sorted(memberBookIds).map(m =>
+         `${m}:${latestDeletedStamp[m].hlc.wall}:${latestDeletedStamp[m].hlc.counter}:${latestDeletedStamp[m].deviceId}`
+       ).join("\n")
+     )
+     ```
+     并记录全部成员最新 `deleted=true` stamp 中按基座 `compareVersion` 最大者的 `deletedHlc`、对应本地删除时间 `deletedAt`，以及该批成员删除分片在 Drive 上的最晚 `modifiedTime`（记为 `remoteDeletedAt`）；
    - 目标 `fileHash` **未被**任何 `deleted === false` 的活跃组件的 `editions` 引用。
 4. **满 30 天宽限期**：
-   - `now - max(deletedAt, remoteDeletedAt) >= 30 * 24 * 3600 * 1000`（30 天从组件删除 stamp 与云端可见时间中较晚者起算）。
-5. **所有已知设备已收敛（`allKnownDevicesConverged` 可执行规则）**：
-   - 对**每一个**其他已知设备 `d ∈ knownDevices \ {localDeviceId}`，必须至少满足以下两条强收敛证据之一：
-     - **证据 A（基座 HLC 水位覆盖）**：计算设备 `d` 在本机已拉取的全部基座分片（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`、`DeviceStatsShard`）中的最大 HLC `deviceMaxHlc(d)`，满足 `compareHlc(deviceMaxHlc(d), deletedHlc) >= 0`（证明设备 `d` 在逻辑时钟推进到该删除事件之后仍有同步活动，且未写复活 stamp）；**或**
-     - **证据 B（心跳拉取水位覆盖）**：存在设备 `d` 的未删心跳文件 `data/devices/<d>.json`，且 `heartbeat.lastPulledAt >= remoteDeletedAt`（证明设备 `d` 在全部成员删除分片上传到 Drive 之后完成过至少一次完整 `Pull → Materialize → Ack` 周期，且未写复活 stamp）。
-   - **保守原则（无法确认一律不回收）**：若存在任意一个 `d ∈ knownDevices` 既不满足证据 A 也不满足证据 B（例如长期离线、未发心跳或从未确认拉取过删除后变更），则 `allKnownDevicesConverged = false`，**严禁自动回收该远端 EPUB**。用户如需强行释放空间，只能在设置页手动将确认不再使用的旧设备移入 `retiredDevices` 或手动清理回收站。
-   - **回收动作边界**：满足全部 5 项条件后，仅对 `TauriView/books/<安全书名>__<fileHash12>.epub` 执行 `PATCH {"trashed": true}`（留有 Google Drive 回收站最后一层缓冲）；**永不删除**任何 `data/books/`、`data/links/`、`data/stats/` 分片。
+   - `now - max(deletedAt, remoteDeletedAt) >= 30 * 24 * 3600 * 1000`（仅作 30 天冷却期下界，不单独充当收敛证明）。
+5. **所有已知设备针对本次组件删除的强因果收敛证据（严禁弱 HLC 与跨墙钟时间比较）**：
+   - 对**每一个**其他已知设备 `d ∈ knownDevices \ {localDeviceId}`，必须至少满足以下两条**针对该组件本次删除版本的直接因果证据**之一：
+     - **证据 A（显式组件删书确认 `observedDeletions`）**：在设备 `d` 的未删状态文件 `My Drive/TauriView/data/devices/<d>.json` 中存在 `observedDeletions[canonicalBookId]`，且：
+       1. `memberBookIds` 与当前组件的 `sorted(memberBookIds)` **完全一致**；
+       2. `deleteStampDigest` 与步骤 3 计算出的本次删除摘要**完全一致**（仅当设备 `d` 真正拉取并物化了该组件全部成员的本次删除分片、且确认其本机不存在未推送或已生效的 `deleted=false` 恢复 stamp 时，才会写出并保留该摘要）。
+     - **证据 B（直接成员分片删书证据）**：设备 `d` 自身对组件**每一个** `memberBookId` 的已落盘 `DeviceBookShard` 均包含 `meta.deleted.value === true` 且其版本按基座 `compareVersion` 不落后于该成员当前最新删除 stamp（例如设备 `d` 就是本次 `deleteBookEverywhere` 的执行方或重复确认删除方），且设备 `d` 未对任何成员写出更新的 `deleted = false`。
+   - **明确禁令（以下弱信号一律不得视为已收敛）**：
+     - **禁止**用设备 `d` 在其他书籍、阅读进度或阅读统计分片上的最大 HLC（因 HLC `wall = max(Date.now(), last.wall)` 会随本机写其他书/统计自然前进，不能证明已拉到被删组件分片）；
+     - **禁止**用设备本地墙钟 `lastSyncedAt` / `lastPulledAt` 与 Drive `modifiedTime` 直接比较放行（跨时钟偏差不可信，且不能证明已观察到该组件删除）；
+     - 任意一个 `d ∈ knownDevices` 既不满足证据 A 也不满足证据 B（包括长期离线、仅同步过其他书、未上报 `observedDeletions` 或摘要不匹配），均判定为未收敛，**一律不回收**。
+6. **回收前强制实时远端复检与复活 stamp 拦截（Pre-Trash Verification Gate）**：
+   - 严禁仅凭本地缓存直接发出 `trashed=true`！通过条件 1～5 后、发出 `PATCH {"trashed": true}` **之前**，回收端必须同步执行一次实时远端复检：
+     1. 强制调用 `changes.list` 拉至最新 `newStartPageToken`，并按 `appProperties` 复查目标组件全部 `memberBookIds` 在 `TauriView/data/books/` 下的最新分片、`TauriView/data/links/` 下的最新链接分片，以及所有 `knownDevices` 的 `TauriView/data/devices/*.json` 是否有新变更或新增文件；若有任意新到达分片/链接/设备状态，先落盘并重新执行 `adapter.rematerializeLocalLibrary()`；
+     2. **显式复活 stamp 扫描**：遍历目标组件全部 `memberBookIds` 的所有设备分片，检查是否存在**任一**设备对**任一**成员写出了 `meta.deleted.value === false` 且按基座 `compareVersion` 晚于该成员本次 `deleted=true` stamp（或存在任何导致组件 `deleted` 变为 `false` / `allMembersDeleted` 变为 `false` / 新增成员或链接的变更）；同时检查是否任一已知设备已撤回 `observedDeletions[canonicalBookId]` 或其 `deleteStampDigest` 不再匹配；
+     3. 只要步骤 1～2 发现**任何**恢复 stamp、撤回确认、新增成员/链接或活跃引用，**立即中止回收**并按最新物化态处理；
+     4. 仅当实时复检完成后条件 1～5 仍全部成立，才对 `TauriView/books/<安全书名>__<fileHash12>.epub` 执行 `PATCH {"trashed": true}`；**永不删除**任何 `data/books/`、`data/links/`、`data/stats/` 分片。
+   - **极窄在途并发窗口兜底**：若某已确认过删除的设备恰好在回收端复检完成后的毫秒级网络窗口内才开始上传恢复分片，因为回收操作只做可逆的 `trashed=true`（绝不永久 `DELETE`），恢复后的活跃组件在后续同步若发现其所需 `fileHash` 的远端 EPUB 在回收站中，可自动尝试 `PATCH {"trashed": false}` 恢复该文件（校验 `tv_file_hash` 与大小）或由仍持有本地副本的设备重传，且全部批注/书签/进度/统计分片始终完好。
 
 #### 4.6.5 Drive 端外部手动误删防护与停用设备管理
 - **Drive 网页误删防护**：用户在 Google Drive 网页版手动删除 `TauriView/` 里的 `.epub` 或分片 JSON，在 `changes.list` 收到 `trashed=true` / `removed=true` 时，**严禁映射为 `meta.deleted` 墓碑去删除本地书籍或本地分片**；本地书库与分片原封不动，状态发出 `cloud_file_missing` 告警并提供「一键重新上传修复云端」。
-- **停用设备管理**：本期**不做**自动 90 天清理（避免破坏基座 D9 墓碑水位与统计旧桶）；仅在设置页提供手动「标记设备已停用（移出 `knownDevices` 收敛等待）」操作，且保留其历史分片只读参与合并（特别保障重置 `deviceId` 后的旧 `DeviceStatsShard` 持续计入 `totalByDate`）。
+- **停用设备管理与风险提示**：本期**不做**自动 90 天清理（避免破坏基座 D9 墓碑水位与统计旧桶）；仅在设置页提供手动「标记设备已停用（移入 `retiredDevices`，移出 `knownDevices` 收敛等待）」操作，且保留其历史分片只读参与合并（保障重置 `deviceId` 后的旧 `DeviceStatsShard` 持续计入 `totalByDate`）。操作确认框必须明确提示：**移出收敛等待后，已全局删除满 30 天的远端 EPUB 可能被移入 Drive 回收站；若该停用设备日后重新上线且本地无文件，需从 Drive 回收站找回或由其他持有端重新上传**。
 
 ### 4.7 异常场景与恢复矩阵
 
@@ -477,7 +505,7 @@ flowchart TD
 | **游标不可用 / 损坏** | `changes.list` 返回错误体指示 token 无效或本地丢失 | 置 `fullIndexValid = false`（暂停自动回收），先调 `changes.getStartPageToken` 获取新基线，再循环 `files.list`（跟随 `nextPageToken`）全量重建索引后恢复 |
 | **EPUB 校验失败** | 本地下载后 SHA-256 != `fileHash` 或上传后 `sha256Checksum` 不匹配 | 下载删 `.part` 重试；上传将残件 `trashed=true` 后重传 |
 
-### 4.8 同步前本地备份与回滚（复用基座 `93522fb` §5.2 / §5.6）
+### 4.8 同步前本地备份与回滚（复用基座 `aa7c0ff` §5.2 / §5.6）
 
 Drive 同步层直接调用基座统一备份机制，不另建独立备份目录：
 
@@ -549,13 +577,20 @@ export interface SyncTransferProgress {
   totalBytes: number;
 }
 
-export interface DeviceHeartbeatInfo {
+export interface ObservedDeletionAck {
+  memberBookIds: BookId[];
+  deleteStampDigest: HashHex;
+  deletedHlc: HybridClock;
+}
+
+export interface DeviceSyncStateInfo {
   deviceId: DeviceId;
   deviceName?: string;
   appVersion?: string;
-  lastPulledAt: number;
+  /** 仅作设置页展示，严禁参与 §4.6.4 回收判定 */
   lastSyncedAt: number;
-  maxObservedHlc?: HybridClock;
+  /** 针对已删组件的精确因果确认表，key = canonicalBookId */
+  observedDeletions: Record<BookId, ObservedDeletionAck>;
 }
 
 export interface SyncNotice {
@@ -593,9 +628,9 @@ export interface SyncStatusSnapshot {
 }
 ```
 
-### 4.10 与合并基座的适配接口契约（完全对齐 `sync-foundation.md@93522fb`）
+### 4.10 与合并基座的适配接口契约（完全对齐 `sync-foundation.md@aa7c0ff`）
 
-Drive 同步引擎通过如下 `SyncFoundationAdapter` 接入基座，**所有类型、字段与方法名均直接引用基座 `93522fb` 既有定义（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`、`DeviceStatsShard`、`ReadingStatsMerge`、`BookComponent`、`WorkMergeOutput`、`mergeReadingStats`），与 §4.2 / §4.6 正文调用逐一对应**：
+Drive 同步引擎通过如下 `SyncFoundationAdapter` 接入基座，**所有类型、字段与方法名均直接引用基座 `aa7c0ff` 既有定义（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`、`DeviceStatsShard`、`ReadingStatsMerge`、`BookComponent`、`WorkMergeOutput`、`mergeReadingStats`），与 §4.2 / §4.6 正文调用逐一对应**：
 
 ```ts
 import type {
@@ -636,9 +671,18 @@ export interface GloballyDeletedComponentInfo {
   componentDeleted: true;
   /** 是否全部 memberBookIds 的最新 meta.deleted stamp 均为 true（部分成员删除时为 false，禁止回收） */
   allMembersDeleted: boolean;
-  /** 全部成员最新 deleted=true stamp 中的最大 HLC 与对应时间戳 */
+  /** 全部成员最新 deleted=true stamp 构成的确定性摘要（§4.6.4 步骤 3） */
+  deleteStampDigest: HashHex;
+  /** 全部成员最新 deleted=true stamp 中按 compareVersion 最大者的 HLC 与对应时间戳 */
   deletedHlc: HybridClock;
   deletedAt: number;
+  /**
+   * 满足 §4.6.4 证据 B 的设备列表：对组件每个 memberBookId 均写出了
+   * compareVersion 不落后于当前删除 stamp 的 deleted=true 且未写出更新 deleted=false 的设备
+   */
+  directDeletingDevices: DeviceId[];
+  /** 是否已观测到任意成员存在比本次 deletedHlc 更新的 deleted=false 恢复 stamp（为 true 则绝不回收） */
+  hasNewerRestoreStamp: boolean;
   /** 该组件引用的、且未被任何 deleted=false 活跃组件引用的 edition fileHash 列表 */
   unreferencedFileHashes: HashHex[];
 }
@@ -686,10 +730,8 @@ export interface SyncFoundationAdapter {
     mergedStats: ReadingStatsMerge;
     /** 仅包含未全局删除且未组件级本机隐藏的组件中缺失本地文件的 editions */
     missingEditions: EditionDownloadCandidate[];
-    /** 组件级全局删除摘要，供 Drive 按 §4.6.4 判定 30 天宽限与已知设备收敛 */
+    /** 组件级全局删除摘要，供 Drive 按 §4.6.4 判定 30 天宽限、强因果确认与复活 stamp 拦截 */
     globallyDeletedComponents: GloballyDeletedComponentInfo[];
-    /** 从本地 books/sync/ 全部分片提取的每个已知设备最大 HLC 水位，供 §4.6.4 证据 A 判定 */
-    observedDeviceMaxHlc: Record<DeviceId, HybridClock>;
     notices: SyncNotice[];
   }>;
 
@@ -756,7 +798,7 @@ src-tauri/src/
     └── drive_sync_bridge.rs         # 【Windows 平台层】ShellExecuteW 拉起白名单 URL + CredMan SecretStore (keyring windows-native)
 
 src/shared/
-├── sync/                            # 【基座模块 93522fb】schema/text/clock/identity/merge/stats/relocate/layout/backup/migrate
+├── sync/                            # 【基座模块 aa7c0ff】schema/text/clock/identity/merge/stats/relocate/layout/backup/migrate
 ├── drive-sync/                      # 【Drive TS 共享层：零平台判断】
 │   ├── types.ts                     # SyncStatusSnapshot、BookSyncStatus、EditionTransferState、SyncFoundationAdapter
 │   ├── foundation-adapter.ts        # 连接 storage.ts 与 src/shared/sync/* 实现 SyncFoundationAdapter
@@ -782,7 +824,7 @@ src/shared/
 | `drive_ensure_layout()` | TS → Rust | 查找/创建 `TauriView/{books,data}` 7 个固定目录（按 `createdTime` 去重） |
 | `drive_get_start_token()` / `drive_list_changes(pageToken)` | TS → Rust | 获取增量基线与循环拉取 `changes.list` |
 | `drive_list_files(query)` | TS → Rust | 循环跟随 `nextPageToken` 返回全量匹配文件（含 `createdTime` / `modifiedTime`） |
-| `drive_read_json(fileId)` / `drive_upsert_json(...)` / `drive_trash_file(fileId)` | TS → Rust | 基座分片/心跳 JSON 读写与回收站操作（multipart 新建必填 `name`/`parents`/`appProperties`） |
+| `drive_read_json(fileId)` / `drive_upsert_json(...)` / `drive_trash_file(fileId)` | TS → Rust | 基座分片/设备状态 JSON 读写与回收站操作（multipart 新建必填 `name`/`parents`/`appProperties`） |
 | `drive_epub_upload(fileHash, localPath, fileName, folderId, progressChannel)` | TS → Rust | Resumable 初始化（含 `name/parents/appProperties`）+ 4 MiB 分块上传 + 校验（处理 `sha256Checksum` 缺失分支） |
 | `drive_epub_download(fileHash, fileId, tempPartPath, expectedSize, progressChannel)` | TS → Rust | 磁盘余量检查 + Range 断点下载 + Rust 流式 SHA-256 校验 |
 | `drive_cancel_transfers()` | TS → Rust | 关窗或暂停时优雅取消传输并保留断点 |
@@ -796,7 +838,7 @@ src/shared/
 | OAuth `refresh_token` / 可选自定义 `client_secret` | macOS Keychain / Windows Credential Manager | 否 | 系统安全凭据库（Windows ≤ 2560 B） |
 | OAuth `access_token` | Rust 进程内存 | 否 | 永不落盘 |
 | Drive 用户设置（开关、50 MB 阈值、自定义 `client_id`） | `appDataDir/state/drive-sync/config.json` | 否 | 位于 `books/` 之外，遵守基座 D1 |
-| Drive 同步状态（`activeAccountId`, `rootFolderId`, `pageToken`, `fullIndexValid`, `remoteIndex`, `remoteDeviceHeartbeats`, `retiredDevices`, `resumableSessions`） | `appDataDir/state/drive-sync/state.json` | 否 | 位于 `books/` 之外，原子写入 |
+| Drive 同步状态（`activeAccountId`, `rootFolderId`, `pageToken`, `fullIndexValid`, `remoteIndex`, `remoteDeviceStates`, `retiredDevices`, `resumableSessions`） | `appDataDir/state/drive-sync/state.json` | 否 | 位于 `books/` 之外，原子写入 |
 | 本地待推送 Outbox | `appDataDir/state/drive-sync/outbox.json` | 否 | 仅记录本机 authored 分片与新 EPUB |
 | EPUB 下载临时分片 | `appDataDir/state/drive-sync/tmp/<fileHash>.epub.part` | 否 | 校验通过后原子 `rename` 至 `books/files/<fileHash>.epub` |
 | 同步前备份 | `appDataDir/backups/sync-<ts>/` | 否 | 直接复用基座 `createBackup("pre-sync")` |
@@ -809,7 +851,7 @@ src/shared/
 ### 6.1 分阶段实施路线
 
 #### Phase 0：契约锁定与前置条件
-- 依赖基座 `93522fb` 完成 Schema v2 落地（`books/files/`、`books/sync/{books,links,stats}/`、`resolveBookComponents`、`mergeWorkGroup`、`mergeReadingStats`、`removeLocalBook` / `deleteBookEverywhere` / `restoreBookEverywhere`、`createBackup`）。
+- 依赖基座 `aa7c0ff` 完成 Schema v2 落地（`books/files/`、`books/sync/{books,links,stats}/`、`resolveBookComponents`、`mergeWorkGroup`、`mergeReadingStats`、`removeLocalBook` / `deleteBookEverywhere` / `restoreBookEverywhere`、`createBackup`）。
 - 锁定本文 §4.10 `SyncFoundationAdapter` 接口与字段签名。
 - 准备 Google Cloud Console Desktop OAuth Client 并规划 Production 同意屏幕验证材料。
 
@@ -824,8 +866,11 @@ src/shared/
     - 组件仅部分成员 `deleted=true`（`allMembersDeleted === false`）→ 不回收；
     - 有活跃组件引用同 `fileHash` → 不回收；
     - 未满 30 天宽限期 → 不回收；
-    - 存在未知状态/长期离线已知设备（不满足 HLC 水位且无有效心跳 `lastPulledAt`）→ 不回收；
-    - 全部条件满足（证据 A 或证据 B 覆盖所有非停用已知设备）→ 仅 `trashed=true` 远端 EPUB，不删任何分片。
+    - **设备写其他书进度或阅读统计导致其任意分片 HLC 超过 `deletedHlc`、但未拉取被删组件并写出匹配 `observedDeletions[canonicalBookId].deleteStampDigest` → 不回收**；
+    - **设备墙钟偏快导致 `lastSyncedAt` 晚于 `remoteDeletedAt`、但未写出匹配 `deleteStampDigest` → 不回收**；
+    - **存在恢复 stamp（`deleted=false`）在途或于回收前实时远端复检中发现新恢复分片 / 撤回 `observedDeletions` → 立即中止、不回收**；
+    - **存在未知状态 / 长期离线已知设备（既无匹配的 `observedDeletions` 证据 A，也非直接全成员删除方证据 B）→ 无法确认、一律不回收**；
+    - 全部条件满足（证据 A 或证据 B 覆盖所有非停用已知设备，且回收前实时远端复检确认无恢复 stamp）→ 仅 `trashed=true` 远端 EPUB，不删任何分片。
   - 真实 Google 账号冒烟测试：实测 loopback `redirect_uri` 与 `client_secret` Optional 行为、完成授权/重启恢复/退出撤销。
 
 #### Phase 2：接入合并基座的阅读数据与统计双向同步（多 edition + 工作组件）
@@ -874,8 +919,8 @@ npm run build:desktop
 - [ ] **阅读时长统计按设备分桶求和与契约核验（对齐基座用例 22/29/31/34）**：同一天在 macOS 读 10 分钟、Windows 读 15 分钟 → 检查云端 `data/stats/<deviceId>.json` 字段为基座 `days`（无自造字段）、本机 `state/` 下不存在 `state/stats.json` → 双向同步后两端 `loadSeconds()` 均显示今日 25 分钟，继续阅读累加只增本机桶不翻倍；模拟同 `deviceId` 统计冲突副本 `__drv_` 按日取 `max` 不双计；在设置重置 `deviceId` 后旧桶保留只读继续计入 `totalByDate`，新阅读写入新桶正常累加。
 - [ ] **不回写校验与防回环**：双端离线分别编辑同一本书的不同章节批注、同文本不同笔记、同笔记不同版本 → 同时联网同步 → 验证合并不修改本机 authored 分片（`DeviceBookShard` 只含本设备 authored revisions）、无覆盖丢失、无同步死循环。
 - [ ] **大文件断点续传与 50 MB 分级下载**：导入 > 30 MB EPUB，上传至 ~50% 断网/杀进程 → 恢复后从断点续传且落地 SHA-256 一致；> 50 MB 书籍在另一端呈 `cloud_only`，离线点击给出清晰提示，联网点击立即优先下载并打开。
-- [ ] **组件级本机移除、全局删除、关闭新成员入口与恢复（对齐基座 D12/D16/§7.2）**：对已确认同书的多成员组件卡片，在 macOS 执行默认「从书架移除」→ 确认全部成员写 `hiddenOnThisDevice=true`、组件全部本机 edition 被删除且不会触发后台重新下载、Windows 书架与云端 EPUB 均不受影响；再执行「从所有设备删除书籍」→ 确认全部成员分片写入 `meta.deleted=true`、Windows 书架隐藏该卡片且批注分片未删；期间尝试向该已删组件添加版本/确认同书被拒绝（`COMPONENT_DELETED_RESTORE_FIRST`）；执行「恢复整个组件」→ 全部成员写更新 `deleted=false` 后双端恢复卡片与原有批注。
-- [ ] **远端 EPUB 30 天回收保守条件（P2-1）**：模拟（或调短测试时钟验证）组件仅部分成员有 `deleted=true` 时不得回收远端 EPUB；模拟存在另一台长期离线已知设备（无满足 HLC 水位且无最新心跳）时即使满 30 天也不得回收；全部已知设备满足 HLC 或心跳 `lastPulledAt` 覆盖且满 30 天后，仅将远端 EPUB 移入 Drive 回收站且批注/书签/进度/统计分片完好保留。
+- [ ] **组件级本机移除、全局删除、关闭新成员/解链入口与恢复（对齐基座 `aa7c0ff` D12/D16/§7.2/§7.3）**：对已确认同书的多成员组件卡片，在 macOS 执行默认「从书架移除」→ 确认全部成员写 `hiddenOnThisDevice=true`、组件全部本机 edition 被删除且不会触发后台重新下载、Windows 书架与云端 EPUB 均不受影响；再执行「从所有设备删除书籍」→ 确认全部成员分片写入 `meta.deleted=true`、Windows 书架隐藏该卡片且批注分片未删；期间尝试向该已删组件添加版本/确认同书/撤销链接均被拒绝（`COMPONENT_DELETED_RESTORE_FIRST`），重新导入同 `fileHash`/同 `bookId`（含同 `chapterSetDigest` 派生）只提示恢复整个组件且取消不建新书；执行「恢复整个组件」→ 全部成员写更新 `deleted=false` 并清除 `observedDeletions` 后双端恢复卡片与原有批注。
+- [ ] **远端 EPUB 30 天回收强因果收敛与在途恢复拦截（P2-1）**：模拟（或调短测试时钟）验证以下五类场景：① 组件仅部分成员有 `deleted=true` → 不回收；② 另一设备在删书后只继续写其他书进度/统计使 HLC 越过 `deletedHlc`（或本机墙钟偏快使 `lastSyncedAt` 晚于 `remoteDeletedAt`），但未拉取删书分片写出匹配 `deleteStampDigest` → 不回收；③ 长期离线/未知状态设备未确认 → 即使满 30 天也不回收；④ 恢复 stamp（`deleted=false`）已上传但在本地旧缓存尚未拉取时触发回收 → 回收前强制实时远端复检截获恢复分片并中止回收；⑤ 全部非停用已知设备均满足针对该组件的证据 A（精确 `deleteStampDigest`）或证据 B（直接全成员删书）且实时复检无恢复 stamp 且满 30 天后 → 仅将远端 EPUB 移入 Drive 回收站，批注/书签/进度/统计分片完好保留。
 - [ ] **PDF 隔离**：本地导入 1 本 PDF → 同步后确认 Drive `TauriView/` 中无该 PDF 文件与分片，本机 PDF 阅读不受影响。
 - [ ] **Drive 端误删防护**：在 Drive 网页版手动删除 `TauriView/data/` 或 `books/` 内某文件 → 客户端增量同步 → 本地书库与分片未被清空，出现 `cloud_file_missing` 提示并可一键修复上传。
 - [ ] **撤权恢复与同步前备份回滚**：在 Google 安全页撤销授权 → 本地离线继续写批注 → 重新授权后离线批注无损上传；执行基座 `restoreBackup` 回滚 → 恢复到 `backups/sync-<ts>/` 且同步自动保持 `paused_manual`。
@@ -887,7 +932,7 @@ npm run build:desktop
 1. **Google OAuth 同意屏幕验证与 7 天测试期**：Testing 状态外部应用的 `refresh_token` 7 天过期；公开分发前需切至 Production（选 `drive.file` 避免 CASA 高门槛审计）。
 2. **macOS ad-hoc 签名与 Keychain**：开发版 `"signingIdentity": "-"` 重编后 Keychain 可能重新弹窗授权；正式发布需配置 Developer ID 签名。
 3. **用户手动往 Drive `TauriView/books/` 拖书**：受限于最小权限 `drive.file` scope，外部拖入文件对应用不可见，须在 `README.txt` 与设置页提示通过应用导入。
-4. **基座阶段耦合**：Drive 同步依赖基座 `93522fb` Schema v2 与冲突 UI（基座 P2-4 门禁）先行就绪；Phase 2 不得在基座冲突 UI 未落地前对含冲突分片开放兼容写路径。
+4. **基座阶段耦合**：Drive 同步依赖基座 `aa7c0ff` Schema v2 与冲突 UI（基座 P2-4 门禁）先行就绪；Phase 2 不得在基座冲突 UI 未落地前对含冲突分片开放兼容写路径。
 
 #### 决策确认总表
 
@@ -897,5 +942,5 @@ npm run build:desktop
 | 2 | **OAuth Client 分发方式** | **已拍板** | 官方内置 Client + 设置高级区支持自填自定义 Client（Phase 1 实测纯 PKCE 可省略 `client_secret` 则省略） |
 | 3 | **云端新书下载策略** | **已拍板** | ≤ 50 MB 自动后台下载、> 50 MB 按需点击下载（同组件已有本地 edition 时远端额外 edition 默认按需下载，设置可改） |
 | 4 | **跨设备删书后远端 EPUB 处理** | **已拍板** | 组件级默认「移除」仅本机不传播；显式「从所有设备删除书籍」覆盖组件全部成员，满足 30 天宽限 + 全员删除 + 已知设备收敛条件后移入 Drive 回收站，批注/统计分片不删 |
-| 5 | **阅读时长统计同步** | **已拍板** | 同步，严格复用基座 `93522fb` 按设备分桶求和契约（`books/sync/stats/<deviceId>.json` ↔ `TauriView/data/stats/<deviceId>.json`，`DeviceStatsShard.days` + `mergeReadingStats` + `totalByDate`，禁用 `state/stats.json`） |
+| 5 | **阅读时长统计同步** | **已拍板** | 同步，严格复用基座 `aa7c0ff` 按设备分桶求和契约（`books/sync/stats/<deviceId>.json` ↔ `TauriView/data/stats/<deviceId>.json`，`DeviceStatsShard.days` + `mergeReadingStats` + `totalByDate`，禁用 `state/stats.json`） |
 | 6 | **本地同步根目录位置**（接续基座 D1） | **待老爷最终确认** | **推荐采用 `appDataDir/books/` 作为本机书库与同步根**（`state/`、`backups/`、`device.json` 与 `state/drive-sync/` 均在 `books/` 外），云端对应 `My Drive/TauriView/{books,data}`；备选为 `Documents/TauriView/` |
