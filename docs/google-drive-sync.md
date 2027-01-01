@@ -1,6 +1,6 @@
 # Google Drive 书籍同步技术方案
 
-> 状态：设计修订稿（按 `2c9aeba` 复核报告 P2-1 与 P3 逐条修订，并与合并基座 `docs/sync-foundation.md` `commit aa7c0ff` 完整对齐）  
+> 状态：实现中（基于 `main@f5f67fe` / 合并基座 `docs/sync-foundation.md@aa7c0ff`，全部设计项与本地同步根均已确认定稿）  
 > 适用范围：macOS / Windows 桌面端（Tauri 2），**仅同步 EPUB 书籍文件本体（`fileHash` editions）、基座 v2 阅读数据分片与按设备分桶的阅读时长统计分片**（PDF 仅留扩展点，不参与同步；Apple Books 批注迁移为独立工具，不并入本方案）。
 
 ---
@@ -10,13 +10,13 @@
 ### 0.1 核心目标
 
 1. **书与数据一体同步**：在 macOS 与 Windows 之间通过用户个人 Google Drive 双向同步 EPUB 文件本体（按 `fileHash` 寻址的 edition 文件）、基座 schema v2 阅读数据分片（`DeviceBookShard`、`DeviceProgressShard`、`DeviceLinksShard`）以及基座按设备分桶的阅读时长统计分片（`DeviceStatsShard`，字段为 `days`，对齐基座 `aa7c0ff` §3.11）。
-2. **本地优先、离线可用**：本地书库（推荐与基座 D1 一致定在 `appDataDir/books/`）始终是阅读与写入的唯一主源；离线完整可用，联网后自动增量拉取分片、由基座物化合并，并推送本机新产生的 authored 分片与缺失 EPUB。
+2. **本地优先、离线可用**：本地书库（已确认与基座 D1 一致定在 `appDataDir/books/`）始终是阅读与写入的唯一主源；离线完整可用，联网后自动增量拉取分片、由基座物化合并，并推送本机新产生的 authored 分片与缺失 EPUB。
 3. **无自建后端**：桌面端直连 Google OAuth 2.0 与 Google Drive API v3，不引入中心服务器。
 4. **严格遵守双平台分层规范**：遵循 [architecture.md](architecture.md) 与 `tests/platform.test.cjs` 的静态依赖边界约束。
 
-### 0.2 与「跨设备数据合并基座」的职责边界（对齐 `sync-foundation.md@aa7c0ff`）
+### 0.2 与「跨设备数据合并基座」的职责边界（对齐 `main@f5f67fe` / `sync-foundation.md@aa7c0ff`）
 
-本方案直接衔接同仓库的「跨设备数据合并基座」（Schema v2，`commit aa7c0ff`），**绝不另起一套身份模型、分片字段、统计契约、删除传播或冲突合并规则**。两者边界如下：
+本方案直接衔接已合入 `main@f5f67fe` 的「跨设备数据合并基座」（Schema v2，`commit aa7c0ff` / 实现 `91924b7`），**绝不另起一套身份模型、分片字段、统计契约、删除传播或冲突合并规则**。两者边界如下：
 
 | 层次 | 职责归属 | 明确不做的事 |
 | --- | --- | --- |
@@ -78,7 +78,7 @@
 | HTTP 客户端与流式大文件 | 在现有 `reqwest 0.13` 增加 `stream` feature；`multipart/related` 上传手动拼装（~25 行） | 引入 `google-drive3` / `yup-oauth2` | **推荐方案增量极小**（复用现有 HTTP/TLS 栈）；`google-drive3` 绑定重型代码生成且难控断点续传与单飞刷新 |
 | 异步 IO / Loopback 监听 / 定时取消 | 将已在 `Cargo.lock` 中的 `tokio` 提升为直接依赖（`net`, `io-util`, `fs`, `time`, `sync`） | 引入 `axum` / `tiny_http` 做回调服务 | **近乎零额外依赖**；一次性回调只需解析 HTTP/1.1 请求行（~60 行） |
 | PKCE / SHA-256 / URL 编解码 | 将已在 `Cargo.lock` 中的 `sha2`、`base64`、`rand`、`url` 提升为直接依赖（`sha2` 同时为基座 `sync.rs` 共用） | 前端 WebCrypto | Rust 流式计算大 EPUB SHA-256 避免百兆文件进 WebView 堆内存 |
-| 系统安全凭据库（Keychain / CredMan） | 在 Rust **平台层**封装 `SecretStore` trait，底层使用 `keyring` v3（macOS 启用 `apple-native`，Windows 启用 `windows-native`） | 在 `macos/` 用 `security-framework`、`windows/` 用 `windows-sys` (`Win32_Security_Credentials`) 手写 FFI | `keyring` v3 复用依赖树已有的 `security-framework` / `windows-sys`，免手写 unsafe FFI；通过 trait 注入 `shared/`，既严格通过 `tests/platform.test.cjs` 又支持单测注入 `MemorySecretStore`（具体包体增量以实现后实测为准） |
+| 系统安全凭据库（Keychain / CredMan） | 在 Rust **平台层**封装 `SecretStore` trait：macOS 复用 `Cargo.lock` 已有的 `security-framework`（Keychain），Windows 复用 `Cargo.lock` 已有的 `windows-sys`（`Win32_Security_Credentials` Credential Manager） | 引入外部 `keyring` crate | **零新增第三方 crate、完全离线可锁死构建（`cargo test --locked`）**，通过 trait 注入 `shared/` 严格满足 `tests/platform.test.cjs` 并支持单测注入 `MemorySecretStore` |
 | 打开系统浏览器 | 在 Rust **平台层**实现受白名单限制的 `open_auth_url`（macOS 调 `open`，Windows 调 `windows-sys` `ShellExecuteW`） | 引入 `tauri-plugin-opener` | **零新插件/前端权限**，且强限制只能打开 `https://accounts.google.com/o/oauth2/v2/auth`，攻击面最小；后续若应用需要通用外链再切至 `tauri-plugin-opener` |
 
 ---
@@ -127,7 +127,8 @@ sequenceDiagram
 按已确认决策，采用 **「官方内置 Client + 高级区支持自填自定义 Client（BYO）」**，不自建中心 Token Proxy。
 
 按 RFC 8252，桌面原生应用属于公共客户端（Public Client），客户端二进制中无法保密静态密钥。**现行 Google OAuth 2.0 for Desktop Apps 文档已将 token 交换与刷新请求中的 `client_secret` 标为 Optional（可选）**，部分旧建或特定配置的 Desktop Client 仍可能使用 `client_secret`：
-- 开源仓库**不提交**任何真实 `client_id` / `client_secret`，官方发布构建通过 CI 环境变量注入；
+- 开源仓库**不提交**任何真实 `client_id` / `client_secret`；官方发布构建通过构建期环境变量 `TAURIVIEW_GDRIVE_CLIENT_ID`（及可选 `TAURIVIEW_GDRIVE_CLIENT_SECRET`）经 `option_env!` 注入内置 Client 配置位；未注入时应用启动与设置页安全提示「未内置官方 OAuth 凭据，可在高级选项填写自定义 Client ID 或由官方构建注入后启用」；
+- 启用官方 Client 方式：在 Google Cloud Console 创建 **Desktop App** 类型 OAuth Client（启用 Google Drive API、同意屏幕切至 Production、仅申请 `drive.file`），构建发布包时设置 `TAURIVIEW_GDRIVE_CLIENT_ID`（按实测需要可选设置 `TAURIVIEW_GDRIVE_CLIENT_SECRET`）即可；
 - Phase 1 在真实 Google Desktop OAuth Client 上**实测纯 PKCE（省略 `client_secret`）**：若目标端点实测允许省略则默认不携带 `client_secret`，仅在端点要求或用户 BYO 自定义配置显式提供了 `client_secret` 时附带；
 - 官方分发前须将 Google Cloud OAuth 同意屏幕切至 **Production**（Testing 状态下外部应用 `refresh_token` 7 天过期）。
 
@@ -168,11 +169,11 @@ sequenceDiagram
 
 ---
 
-## 3. 本地同步根目录推荐、Drive 布局、统计同步对齐与 API v3 映射
+## 3. 本地同步根目录、Drive 布局、统计同步对齐与 API v3 映射
 
-### 3.1 本地同步根目录推荐（对齐基座 D1，待老爷最终确认）
+### 3.1 本地同步根目录定稿（已确认，对齐基座 D1）
 
-针对老爷此前暂缓拍板的「本地同步根目录位置」，结合 Google Drive API v3 方案，**本方案正式推荐采用 `appDataDir/books/` 作为本机书库与同步根（`state/`、`backups/`、`device.json` 与 `state/drive-sync/` 在外），云端为 `My Drive/TauriView/{books,data}`**，与基座 D1 完全对齐：
+本机书库与同步根已正式定稿为 **`appDataDir/books/`**（`state/`、`backups/`、`device.json` 与 `state/drive-sync/` 均在 `books/` 之外），云端对应 **`My Drive/TauriView/{books,data}`**，与基座 D1 完全对齐：
 
 - **推荐理由**：
   1. **权限零放宽**：当前 `src-tauri/capabilities/default.json` 已将前端 FS scope 严格收紧在 `$APPDATA/**`，采用 `appDataDir/books/` 无需放开用户文档目录权限，避免 macOS TCC「文稿文件夹」隐私弹窗以及 Windows 用户目录被手工移动或 OneDrive 冲突接管的风险。
@@ -341,7 +342,7 @@ flowchart TD
 3. **Push Authored Shards（只推送本机 authored 分片）**：
    - 读取 `state/drive-sync/outbox.json`（仅记录本机用户操作或本机重定位 placement-only 写入所改动的**本机 authored 文件**）：
      - 条目仅限五类：`book_shard(bookId)`、`progress_shard(bookId)`、`links_shard`、`stats_shard`、`epub(fileHash)`。
-     - **原路径保真**：跨版本重定位产生的批注/书签/进度 placement-only 写入由基座按 `aa7c0ff` §3.10.3 / P3-1 写在各自条目的 `homeBookId` 目录（`books/sync/books/<homeBookId>/<myDeviceId>.json` 等），Drive 只按该 `bookId` 原样上传，绝不改写到 `canonicalBookId` 目录。
+     - **原路径保真**：跨版本重定位产生的**批注与书签** placement-only 写入由基座按 `aa7c0ff` §3.10.3 / P3-1 写在各自条目的 `homeBookId` 目录（`books/sync/books/<homeBookId>/<myDeviceId>.json`），阅读进度则按基座 §3.5 写入 `books/sync/books/<homeBookId>/progress.<myDeviceId>.json`（进度不属于 placement-only）；Drive 均只按实际 authored `bookId` 路径原样上传，绝不改写到 `canonicalBookId` 目录。
    - 对每个脏 JSON 分片：
      - 通过 `adapter.readOwnAuthoredShard(...)` 读取本机 authored 文件原文，计算内容 SHA-256；若与上次已上传的 `lastUploadedSha256` 相同则**跳过上传**；
      - 否则 `PATCH`（已有 `driveFileId`）或 `POST multipart`（首次，metadata part 必填 §3.2 完整 `appProperties`）上传到 `TauriView/data/...`，记录新 `headRevisionId`、`modifiedTime` 与 `lastUploadedSha256`。
@@ -349,9 +350,9 @@ flowchart TD
 4. **Drive Transfer Queue & GC Check（EPUB 传输队列与保守回收检查）**：
    - 后台独立队列执行本地新 EPUB 上传与远端缺失 `fileHash` edition 下载，避免百兆漫画 EPUB 阻塞另一本书的批注秒级同步。
    - 若某已全局删除组件通过 §4.6.4 的全部离线前置条件（30 天宽限 + 强因果确认证据），必须先执行 §4.6.4 步骤 6 的**回收前实时远端复检与复活 stamp 拦截**，全部通过后才将对应远端 EPUB 移入回收站（`trashed=true`）。
-5. **Ack & Device Deletion-Ack Update（提交游标、清理 Outbox 与更新设备删书确认表）**：
+5. **Ack & Device Deletion-Ack Update（提交游标、清理 Outbox 与设备状态文件上传时机）**：
    - 本轮 Pull + Materialize + JSON Push 成功后，原子更新 `state/drive-sync/state.json` 的 `pageToken = newStartPageToken`，按入队单调序号（`outboxSeq <= pushedSeq`）清除已推送的 Outbox 条目；
-   - 按 `rematerializeLocalLibrary()` 产出的最新 `globallyDeletedComponents` 更新本机 `TauriView/data/devices/<myDeviceId>.json` 中的 `observedDeletions`（仅对 `allMembersDeleted === true` 且本机无未推恢复 stamp 的组件写入精确 `deleteStampDigest`；已恢复组件立即删除对应条目）及展示用 `lastSyncedAt`。
+   - **设备状态文件 `TauriView/data/devices/<myDeviceId>.json` 上传时机**：① `observedDeletions` 集合发生任意新增、摘要变化或因 `restoreBookEverywhere` 撤回条目时**立即**上传；② 无 `observedDeletions` 变化时按 ≥ 10 分钟节流仅在成功完成同步后刷新展示用 `lastSyncedAt`；③ 首次初始化或执行 `restoreBookEverywhere` 后必须确保先移除对应 `observedDeletions[canonicalBookId]` 并尽快同步到云端。
 
 **幂等性保证**：
 - 崩溃在 Pull/Materialize 前：`pageToken` 未前进，下次重拉、基座纯函数重新物化得到相同结果。
@@ -482,7 +483,7 @@ flowchart TD
 6. **回收前强制实时远端复检与复活 stamp 拦截（Pre-Trash Verification Gate）**：
    - 严禁仅凭本地缓存直接发出 `trashed=true`！通过条件 1～5 后、发出 `PATCH {"trashed": true}` **之前**，回收端必须同步执行一次实时远端复检：
      1. 强制调用 `changes.list` 拉至最新 `newStartPageToken`，并按 `appProperties` 复查目标组件全部 `memberBookIds` 在 `TauriView/data/books/` 下的最新分片、`TauriView/data/links/` 下的最新链接分片，以及所有 `knownDevices` 的 `TauriView/data/devices/*.json` 是否有新变更或新增文件；若有任意新到达分片/链接/设备状态，先落盘并重新执行 `adapter.rematerializeLocalLibrary()`；
-     2. **显式复活 stamp 扫描**：遍历目标组件全部 `memberBookIds` 的所有设备分片，检查是否存在**任一**设备对**任一**成员写出了 `meta.deleted.value === false` 且按基座 `compareVersion` 晚于该成员本次 `deleted=true` stamp（或存在任何导致组件 `deleted` 变为 `false` / `allMembersDeleted` 变为 `false` / 新增成员或链接的变更）；同时检查是否任一已知设备已撤回 `observedDeletions[canonicalBookId]` 或其 `deleteStampDigest` 不再匹配；
+     2. **显式复活 stamp 扫描（恢复 stamp 比较键严格使用基座 `compareVersion`）**：遍历目标组件全部 `memberBookIds` 的所有设备分片，以基座 `compareVersion(a, b)`（比较键依次为 `hlc.wall`、`hlc.counter`、`deviceId` 字典序）检查是否存在**任一**设备对**任一**成员写出了 `meta.deleted.value === false` 且 `compareVersion(restoreStamp, memberLatestDeletedStamp) > 0`（或存在任何导致组件 `deleted` 变为 `false` / `allMembersDeleted` 变为 `false` / 新增成员或链接的变更）；同时检查是否任一已知设备已撤回 `observedDeletions[canonicalBookId]` 或其 `deleteStampDigest` 不再匹配；
      3. 只要步骤 1～2 发现**任何**恢复 stamp、撤回确认、新增成员/链接或活跃引用，**立即中止回收**并按最新物化态处理；
      4. 仅当实时复检完成后条件 1～5 仍全部成立，才对 `TauriView/books/<安全书名>__<fileHash12>.epub` 执行 `PATCH {"trashed": true}`；**永不删除**任何 `data/books/`、`data/links/`、`data/stats/` 分片。
    - **极窄在途并发窗口兜底**：若某已确认过删除的设备恰好在回收端复检完成后的毫秒级网络窗口内才开始上传恢复分片，因为回收操作只做可逆的 `trashed=true`（绝不永久 `DELETE`），恢复后的活跃组件在后续同步若发现其所需 `fileHash` 的远端 EPUB 在回收站中，可自动尝试 `PATCH {"trashed": false}` 恢复该文件（校验 `tv_file_hash` 与大小）或由仍持有本地副本的设备重传，且全部批注/书签/进度/统计分片始终完好。
@@ -726,7 +727,7 @@ export interface SyncFoundationAdapter {
   rematerializeLocalLibrary(): Promise<{
     components: BookComponent[];
     mergedWorks: WorkMergeOutput[];
-    /** 来自基座 mergeReadingStats()，展示读取 totalByDate */
+    /** 来自基座 mergeReadingStats()；`loadMergedReadingStats()` 读取其 `totalByDate`，UI 展示合计走基座 `loadSeconds()`（其他设备求和 + max(本机分片, localStorage)） */
     mergedStats: ReadingStatsMerge;
     /** 仅包含未全局删除且未组件级本机隐藏的组件中缺失本地文件的 editions */
     missingEditions: EditionDownloadCandidate[];
@@ -792,10 +793,10 @@ src-tauri/src/
 │       └── transfer.rs              # Resumable Upload & Range Download、4 MiB 分块、重试退避、磁盘余量检查
 ├── macos/
 │   ├── mod.rs                       # 暴露 drive_sync_bridge()
-│   └── drive_sync_bridge.rs         # 【macOS 平台层】open 拉起白名单授权 URL + Keychain SecretStore (keyring apple-native)
+│   └── drive_sync_bridge.rs         # 【macOS 平台层】open 拉起白名单授权 URL + Keychain SecretStore (security-framework) + statvfs
 └── windows/
     ├── mod.rs                       # 暴露 drive_sync_bridge()
-    └── drive_sync_bridge.rs         # 【Windows 平台层】ShellExecuteW 拉起白名单 URL + CredMan SecretStore (keyring windows-native)
+    └── drive_sync_bridge.rs         # 【Windows 平台层】ShellExecuteW 拉起白名单 URL + CredMan SecretStore (windows-sys) + GetDiskFreeSpaceExW
 
 src/shared/
 ├── sync/                            # 【基座模块 aa7c0ff】schema/text/clock/identity/merge/stats/relocate/layout/backup/migrate
@@ -943,4 +944,4 @@ npm run build:desktop
 | 3 | **云端新书下载策略** | **已拍板** | ≤ 50 MB 自动后台下载、> 50 MB 按需点击下载（同组件已有本地 edition 时远端额外 edition 默认按需下载，设置可改） |
 | 4 | **跨设备删书后远端 EPUB 处理** | **已拍板** | 组件级默认「移除」仅本机不传播；显式「从所有设备删除书籍」覆盖组件全部成员，满足 30 天宽限 + 全员删除 + 已知设备收敛条件后移入 Drive 回收站，批注/统计分片不删 |
 | 5 | **阅读时长统计同步** | **已拍板** | 同步，严格复用基座 `aa7c0ff` 按设备分桶求和契约（`books/sync/stats/<deviceId>.json` ↔ `TauriView/data/stats/<deviceId>.json`，`DeviceStatsShard.days` + `mergeReadingStats` + `totalByDate`，禁用 `state/stats.json`） |
-| 6 | **本地同步根目录位置**（接续基座 D1） | **待老爷最终确认** | **推荐采用 `appDataDir/books/` 作为本机书库与同步根**（`state/`、`backups/`、`device.json` 与 `state/drive-sync/` 均在 `books/` 外），云端对应 `My Drive/TauriView/{books,data}`；备选为 `Documents/TauriView/` |
+| 6 | **本地同步根目录位置**（接续基座 D1） | **已拍板** | 定稿采用 `appDataDir/books/` 作为本机书库与同步根（`state/`、`backups/`、`device.json` 与 `state/drive-sync/` 均在 `books/` 外），云端对应 `My Drive/TauriView/{books,data}` |
