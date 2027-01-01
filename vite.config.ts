@@ -35,7 +35,13 @@ function devDictionaries() {
   };
 }
 
+// Tauri 在 beforeBuildCommand/beforeDevCommand 中传入目标系统。
+const target = process.env.TAURI_ENV_PLATFORM;
+const desktop = target === "darwin" || target === "macos" ? "macos" :
+  target === "windows" || target === "win32" ? "windows" : "browser";
+
 export default defineConfig({
+  define: { __DESKTOP_TARGET__: JSON.stringify(desktop) },
   plugins: [devDictionaries(), devListening()],
   clearScreen: false,
   server: {
@@ -55,10 +61,10 @@ export default defineConfig({
     },
   },
   build: {
-    // 目标环境固定是 WebView2（Chromium），不需要降级语法；
+    // 同一份产物在 Windows WebView2 和 macOS WKWebView 中运行。
     // 而且这台机器上 esbuild 对 2 MB 的整包做 minify 时会因临时文件删不掉报
     // "Access is denied"，所以降级交给 terser，esbuild 只做单文件转译。
-    target: "esnext",
+    target: ["chrome105", "safari16"],
     minify: "terser",
     outDir: "dist",
     emptyOutDir: true,

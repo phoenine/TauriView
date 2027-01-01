@@ -2,12 +2,12 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm"), zlib = require("node:zlib"), ts = require("typescript");
 const context = vm.createContext({ exports: {}, TextDecoder });
-vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/dictionary/stardict.ts"), "utf8"), {
+vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/shared/dictionary/stardict.ts"), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText, context);
 const { StarDictionary, parseSections, normalizeQuery, wordCandidates } = context.exports;
 const pinyinContext = vm.createContext({ exports: {} });
-vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/dictionary/pinyin.ts"), "utf8"), {
+vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/shared/dictionary/pinyin.ts"), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText, pinyinContext);
 const { pinyinFromBopomofo } = pinyinContext.exports;

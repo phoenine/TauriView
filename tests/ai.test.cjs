@@ -3,7 +3,10 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const ts = require("typescript");
+const { createLoader } = require("./helpers/load-ts-module.cjs");
+const { createNodePort } = require("./helpers/node-port.cjs");
 function load(file, globals = {}) {
   const context = vm.createContext({ exports: {}, URL, AbortController, AbortSignal, DOMException, TextDecoder, ...globals });
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -12,7 +15,7 @@ function load(file, globals = {}) {
   } }).outputText, context);
   return context.exports;
 }
-const context = load("src/ai/context.ts");
+const context = load("src/shared/ai/context.ts");
 const anchor = { bookId: "book", title: "书名", author: "作者", chapter: "第一章", cfi: "selected-cfi", text: "选中内容", percent: 0.2, passage: { before: "前文".repeat(15000) } };
 
 test("context scopes have bounded source text and always preserve the original selection", () => {
@@ -151,7 +154,7 @@ function readingDocument(blocks) {
 
 function readingIndex(chapters, { loader, globals, storage } = {}) {
   const reads = [];
-  const api = load("src/reader/reading-index.ts", {
+  const api = load("src/shared/reader/reading-index.ts", {
     window: { setTimeout, clearTimeout },
     NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
     Node: { TEXT_NODE: 3 },
@@ -323,11 +326,96 @@ test("reading block parsing stops at the next yield after cancellation", async (
 });
 
 function client(globals = {}) {
-  return load("src/ai/client.ts", {
-    require: () => ({ isTauri: false }), localStorage: { getItem: () => null, setItem() {} },
+  const localStorage = globals.localStorage ?? { getItem: () => null, setItem() {}, removeItem() {} };
+  const config = load("src/shared/ai/config.ts", { localStorage });
+  return load("src/shared/ai/client.ts", {
     window: { setTimeout, clearTimeout }, ...globals,
+    require: name => name === "./config" ? config : globals.require?.(name) ?? { isTauri: false },
   });
 }
+
+test("legacy custom configuration survives migration and profiles stay isolated across restarts", () => {
+  const data = new Map([
+    ["tauriview.ai.base", "https://custom.example/api"],
+    ["tauriview.ai.model", "old-model"],
+    ["tauriview.ai.key", "old-key"],
+  ]);
+  const localStorage = { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  const api = client({ localStorage });
+  assert.equal(api.loadAiConfig().provider, "custom");
+  const openai = api.loadAiConfig("openai");
+  assert.equal(openai.key, "");
+  assert.equal(openai.base, "https://api.openai.com/v1");
+  assert.equal(api.saveAiConfig({ ...openai, key: "new-key", model: "personal-model" }), true);
+  assert.ok(!data.has("tauriview.ai.key"));
+  const restarted = client({ localStorage });
+  assert.equal(restarted.loadAiConfig().key, "new-key");
+  assert.equal(restarted.loadAiConfig().model, "personal-model");
+  assert.equal(restarted.loadAiConfig("custom").key, "old-key");
+  assert.equal(restarted.loadAiConfig("custom").model, "old-model");
+  assert.equal(restarted.loadAiConfig("lmstudio").key, "");
+  assert.equal(restarted.loadAiConfig("ollama").base, "http://127.0.0.1:11434/v1");
+  assert.equal(restarted.loadAiConfig("deepseek").model, "deepseek-chat");
+  const store = load("src/shared/ai/config.ts", { localStorage });
+  store.saveAiProfile(store.loadAiConfig("lmstudio"));
+  const incomplete = client({ localStorage }).loadAiConfig();
+  assert.equal(incomplete.provider, "lmstudio");
+  assert.throws(() => api.validateAiConfig(incomplete), /模型/);
+  store.saveAiProfile({ ...incomplete, base: "https://host/v1?token=private", key: "sensitive" });
+  assert.doesNotMatch(data.get("tauriview.ai.profiles"), /private|sensitive/);
+  assert.equal(client({ localStorage }).loadAiConfig().base, "");
+});
+
+test("LM Studio discovery is keyless, sends no text and handles unsupported catalogs", async () => {
+  const api = client({ fetch: async (url, options) => {
+    assert.equal(url, "http://127.0.0.1:1234/v1/models");
+    assert.equal(options.headers.Authorization, undefined);
+    assert.equal(options.body, undefined);
+    assert.equal(options.redirect, "error");
+    return Response.json({ data: [{ id: "local" }, null, { id: " " }, { id: "local" }, { id: "model2" }] });
+  } });
+  const local = api.loadAiConfig("lmstudio");
+  assert.deepEqual(Array.from(await api.listAiModels(local)), ["local", "model2"]);
+  assert.equal(api.validateAiConfig({ base: "http://localhost:1234/v1/", model: "m", key: "" }).provider, "lmstudio");
+  await assert.rejects(client({fetch: async () => Response.json({ data: [] })}).listAiModels(local), /未找到/);
+  await assert.rejects(api.listAiModels({ ...local, base: "https://host/v1?key=bad" }), /HTTP/);
+  await assert.rejects(api.listAiModels({ ...local, base: "http://localhost/v1/chat/completions" }), /去掉/);
+});
+
+test("OpenAI validates credentials before sending and uses the completion budget", async () => {
+  const calls = [];
+  const api = client({ fetch: async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({ data: [{ id: "text" }], choices: [{ message: { content: "ok" } }] });
+  } });
+  const profile = api.loadAiConfig("openai");
+  const signal = new AbortController().signal;
+  await assert.rejects(api.listAiModels(profile), /API Key/);
+  await assert.rejects(api.requestReadingAi(profile, [], signal), /API Key/);
+  assert.equal(calls.length, 0);
+  profile.key = "test-only";
+  await api.listAiModels(profile);
+  await api.requestReadingAi(profile, [], signal, undefined, { maxTokens: 1600 });
+  assert.equal(calls[0].url, "https://api.openai.com/v1/models");
+  assert.equal(calls[1].url, "https://api.openai.com/v1/chat/completions");
+  assert.ok(calls.every(c => c.headers.Authorization === "Bearer test-only" && c.redirect === "error"));
+  const body = JSON.parse(calls[1].body);
+  assert.equal(body.max_completion_tokens, 1600);
+  assert.equal(body.max_tokens, undefined);
+  assert.equal(body.temperature, undefined);
+});
+
+test("desktop model discovery invokes the shared command with endpoint and key only", async () => {
+  const api = client({ require: name => name.endsWith("platform") ? { isTauri: true } : {
+    invoke: async (command, args) => {
+      assert.equal(command, "list_ai_models");
+      assert.deepEqual({ ...args }, { base: "http://127.0.0.1:1234/v1", key: "" });
+      return { data: [{ id: "local" }] };
+    },
+  } });
+  assert.deepEqual(Array.from(await api.listAiModels(api.loadAiConfig("lmstudio"))), ["local"]);
+});
+
 test("settings support keyless local models and survive unavailable localStorage for the session", () => {
   const api = client({ localStorage: { getItem() { throw Error(); }, setItem() { throw Error(); } } });
   assert.equal(api.saveAiConfig({ base: "http://localhost:11434/v1/", key: "", model: "local" }), false);
@@ -467,29 +555,32 @@ test("cancelling during native startup cancels the backend once it starts", asyn
   assert.deepEqual(calls, ["start_ai_request", "cancel_ai_request"]);
 });
 
-test("annotation save reports transaction failure even after the write request succeeded", async () => {
-  let closed = false;
-  const storage = load("src/storage.ts", {
-    require: () => ({ isTauri: false }),
-    indexedDB: { open() {
-      const open = {};
-      queueMicrotask(() => { open.result = {
-        close() { closed = true; },
-        transaction() {
-          const request = { result: "book" };
-          const transaction = { error: new Error("quota exceeded"), objectStore: () => ({ put: () => request }) };
-          setImmediate(() => {
-            request.onsuccess?.();
-            transaction.onabort();
-          });
-          return transaction;
-        },
-      }; open.onsuccess(); });
-      return open;
-    } },
-  });
-  await assert.rejects(storage.saveAnnotations("book", []), /quota exceeded/);
-  assert.equal(closed, true);
+test("annotation save reports storage write failure and recovers once writes succeed", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tv-ai-store-"));
+  try {
+    const loader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+    const port = createNodePort(root);
+    const storage = loader.load("src/shared/storage.ts");
+    storage.__setStoragePortForTests(port);
+    await storage.initStorage();
+    const book = await storage.importLegacyLocalBook({
+      kind: "pdf", title: "失败重试", author: "作者",
+      bytes: new TextEncoder().encode("%PDF-1.4"),
+    });
+    const origWrite = port.writeTextAtomic;
+    let failed = 0;
+    port.writeTextAtomic = async () => { failed++; throw new Error("quota exceeded"); };
+    await assert.rejects(storage.saveAnnotations(book.id, []), /quota exceeded/);
+    assert.equal(failed, 1);
+    const hasDiskError = await storage.loadAnnotations(book.id).then(() => false, () => true);
+    void hasDiskError;
+    port.writeTextAtomic = origWrite;
+    await storage.saveAnnotations(book.id, []);
+    assert.equal(failed, 1);
+    storage.__setStoragePortForTests(null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("output budget is sent upstream without silently truncating the response", async () => {
@@ -536,3 +627,23 @@ test("native JSON fallback reports truncated output instead of treating it as co
   await assert.rejects(api.requestReadingAi(streamConfig, [], new AbortController().signal, text => updates.push(text)), /尚未完整/);
   assert.deepEqual(updates, ['部分内容，']);
 });
+
+// Opt in with a local chat model ID. Never send book data or credentials.
+if (process.env.TAURIVIEW_LM_STUDIO_MODEL) {
+  test("live LM Studio discovers a model and answers both connection and streaming requests", async () => {
+    const api = client({ fetch });
+    const cfg = api.loadAiConfig("lmstudio");
+    assert.equal(cfg.base, "http://127.0.0.1:1234/v1");
+    assert.equal(cfg.key, "");
+    const models = await api.listAiModels(cfg);
+    cfg.model = process.env.TAURIVIEW_LM_STUDIO_MODEL;
+    assert.ok(models.includes(cfg.model), "local model missing from /models");
+    const messages = [{ role: "user", content: "只回复：连接成功" }];
+    const signal = new AbortController().signal;
+    assert.match(await api.requestReadingAi(cfg, messages, signal), /连接成功/);
+    const updates = [];
+    const result = await api.requestReadingAi(cfg, messages, signal, text => updates.push(text));
+    assert.match(result, /连接成功/);
+    assert.equal(updates.at(-1).trim(), result);
+  });
+}

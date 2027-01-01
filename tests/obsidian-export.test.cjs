@@ -12,8 +12,8 @@ function setup(native, configured) {
     getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value),
   },
   mockInvoke: async (command, args) => { calls.push({ command, args }); return { books: 1, cards: 1, skipped: 2 }; } });
-  const source = fs.readFileSync(path.join(__dirname, '../src/obsidian-export.ts'), 'utf8')
-    .replace('import { isTauri } from "./platform";', `const isTauri = ${native};`)
+  const source = fs.readFileSync(path.join(__dirname, '../src/shared/obsidian-export.ts'), 'utf8')
+    .replace('import { isTauri } from "../platform";', `const isTauri = ${native};`)
     .replace('await import("@tauri-apps/plugin-dialog")', '({ open: picker })')
     .replaceAll('await import("@tauri-apps/api/core")', '({ invoke: mockInvoke })');
   vm.runInContext(ts.transpileModule(source, { compilerOptions: {

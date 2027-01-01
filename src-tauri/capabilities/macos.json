@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "macos-close",
+  "description": "允许主窗口在原生关闭请求完成落盘后执行 Tauri onCloseRequested 的 destroy 步骤",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": ["core:window:allow-destroy"]
+}

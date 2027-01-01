@@ -99,12 +99,12 @@ async function epub() {
     await expect(page.locator('#listenPlay')).toHaveAttribute('aria-label', '暂停朗读');
     await page.locator('#listenPlayer').screenshot({ path: path.join(output, 'player-light.png') });
     const readingBefore = await page.evaluate(async () => {
-      const storage = await import('/src/storage.ts'); return storage.getProgress(storage.listBooks()[0].id);
+      const storage = await import('/src/shared/storage.ts'); return storage.getProgress(storage.listBooks()[0].id);
     });
     await page.locator('#listenNext').click();
     await expect.poll(() => requests.filter(r => r.action === 'seek').length).toBe(1);
     const readingAfter = await page.evaluate(async () => {
-      const storage = await import('/src/storage.ts'); return storage.getProgress(storage.listBooks()[0].id);
+      const storage = await import('/src/shared/storage.ts'); return storage.getProgress(storage.listBooks()[0].id);
     });
     assert.deepEqual(readingAfter, readingBefore);
     // A paragraph's union rectangle spans several columns and still overlaps the
@@ -153,7 +153,7 @@ async function epub() {
     await page.locator('#listenPlayer').screenshot({ path: path.join(output, 'player-dark.png') });
     // Detached XML documents retain inline words, ignore ruby readings/scripts, and cap long input.
     const segments = await page.evaluate(async () => {
-      const { speechSegments } = await import('/src/listening/segments.ts');
+      const { speechSegments } = await import('/src/shared/listening/segments.ts');
       const doc = new DOMParser().parseFromString('<html><body><p>第一句。第二句包含<b>加粗</b>文字。</p><p hidden="hidden">隐藏内容。</p><script>脚本。</script><p>汉<ruby>字<rt>zi</rt></ruby>读音。</p><p>' + '很长的原文'.repeat(100) + '</p></body></html>', 'application/xhtml+xml');
       return speechSegments(doc, range => `offset:${range.startOffset}`);
     });

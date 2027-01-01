@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("typescript");
+const { createLoader } = require("./helpers/load-ts-module.cjs");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -22,55 +23,127 @@ function functions(file, names) {
   return source.statements.filter((node) => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
     .map((node) => node.getFullText(source).replace(/^export /m, "")).join("\n");
 }
+function nativeMockFs(disk, overrides = {}) {
+  const keysUnder = (dir) => [...disk.keys()].filter((k) => k.startsWith(`${dir}/`)).map((k) => k.slice(dir.length + 1));
+  return {
+    mkdir: async () => {},
+    exists: async (p) => disk.has(p) || [...disk.keys()].some((k) => k.startsWith(`${p}/`)),
+    readTextFile: async (p) => {
+      if (!disk.has(p)) throw new Error(`missing ${p}`);
+      const v = disk.get(p);
+      return typeof v === "string" ? v : Buffer.from(v).toString("utf8");
+    },
+    readFile: async (p) => {
+      const v = disk.get(p);
+      return typeof v === "string" ? new TextEncoder().encode(v) : new Uint8Array(v);
+    },
+    writeTextFile: async (p, data) => { disk.set(p, data); },
+    writeFile: async (p, data) => { disk.set(p, data); },
+    rename: async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); },
+    remove: async (p) => {
+      disk.delete(p);
+      for (const k of [...disk.keys()]) if (k.startsWith(`${p}/`)) disk.delete(k);
+    },
+    readDir: async (dir) => {
+      const names = new Set();
+      for (const rest of keysUnder(dir)) names.add(rest.split("/")[0]);
+      return [...names].map((name) => ({
+        name,
+        isDirectory: keysUnder(`${dir}/${name}`).length > 0 || !disk.has(`${dir}/${name}`),
+        isFile: disk.has(`${dir}/${name}`),
+        isSymlink: false,
+      }));
+    },
+    copyFile: async (from, to) => { disk.set(to, disk.get(from)); },
+    stat: async (p) => {
+      if (!disk.has(p)) {
+        if (keysUnder(p).length) return { size: 0, isFile: false, isDirectory: true };
+        throw new Error(`missing ${p}`);
+      }
+      const v = disk.get(p);
+      const size = typeof v === "string" ? new TextEncoder().encode(v).length : v?.byteLength ?? 0;
+      return { size, isFile: true, isDirectory: false };
+    },
+    ...overrides,
+  };
+}
+
 function storageContext(mockFs) {
-  const context = vm.createContext({ exports: {}, mockFs });
-  const source = read("src/storage.ts")
-    .replace('import { isTauri } from "./platform";', "const isTauri = true;")
-    .replace('await import("@tauri-apps/plugin-fs")', "mockFs")
-    .replace('await import("@tauri-apps/api/path")', '({ appDataDir: async () => "appdata" })');
-  run(source, context);
-  return context.exports;
+  const loader = createLoader({
+    mocks: {
+      "../platform": { isTauri: true, platform: {}, readerHooks: {} },
+      "@tauri-apps/plugin-fs": mockFs,
+      "@tauri-apps/api/path": { appDataDir: async () => "appdata" },
+      "@tauri-apps/api/core": { invoke: async () => { throw new Error("invoke not mocked"); } },
+    },
+  });
+  return loader.load("src/shared/storage.ts");
 }
 
 test("native writes are serialized and publish complete snapshots", async () => {
   const firstWrite = deferred(), entered = deferred();
   const disk = new Map();
-  let calls = 0;
-  const storage = storageContext({
-    mkdir: async () => {}, exists: async () => false,
+  let shardWrites = 0;
+  const fs = nativeMockFs(disk, {
     writeTextFile: async (file, data) => {
-      if (++calls === 1) { entered.resolve(); await firstWrite.promise; }
+      if (file.includes("/books/sync/books/")) {
+        shardWrites++;
+        if (shardWrites === 1) { entered.resolve(); await firstWrite.promise; }
+      }
       disk.set(file, data);
     },
-    rename: async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); },
   });
+  const storage = storageContext(fs);
   await storage.initStorage();
-  const first = storage.setProgress("a", "page-1", 0.1);
+  const bookId = "bk_" + "a".repeat(32);
+  const first = storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.fav = { value: true, hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1 };
+  });
   await entered.promise;
-  const second = storage.setProgress("a", "page-2", 0.2);
+  const second = storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.folder = { value: "Folder", hlc: { wall: 2, counter: 0 }, deviceId: "dev_x", updatedAt: 2 };
+  });
   await tick();
-  assert.equal(calls, 1);
-  assert.equal(disk.has("appdata/books/library.json"), false);
+  assert.equal(shardWrites, 1);
   firstWrite.resolve();
   await Promise.all([first, second]);
-  assert.equal(JSON.parse(disk.get("appdata/books/library.json")).progress.a.loc, "page-2");
+  const shardKey = [...disk.keys()].find((k) => k.includes(`/books/sync/books/${bookId}/`) && k.endsWith(".json"));
+  assert.ok(shardKey);
+  const shard = JSON.parse(disk.get(shardKey));
+  assert.equal(shard.meta.fav.value, true);
+  assert.equal(shard.meta.folder.value, "Folder");
+  assert.equal(shard.meta.deleted, undefined);
+  assert.equal([...disk.keys()].some((k) => k.includes("/library.json")), false);
 });
 
-test("a failed temporary write preserves the library and does not poison the queue", async () => {
-  const disk = new Map([["appdata/books/library.json", "original"]]);
-  let fail = true;
-  const storage = storageContext({
-    mkdir: async () => {},
+test("a failed temporary write preserves the shard and does not poison the queue", async () => {
+  const disk = new Map();
+  let fail = false;
+  const fs = nativeMockFs(disk, {
     writeTextFile: async (file, data) => {
-      if (fail) { fail = false; throw new Error("disk full"); }
+      if (fail && file.includes("/books/sync/books/")) { fail = false; throw new Error("disk full"); }
       disk.set(file, data);
     },
-    rename: async (from, to) => disk.set(to, disk.get(from)),
   });
-  await assert.rejects(storage.setProgress("a", "1", 0.1), /disk full/);
-  assert.equal(disk.get("appdata/books/library.json"), "original");
-  await storage.setProgress("a", "2", 0.2);
-  assert.equal(JSON.parse(disk.get("appdata/books/library.json")).progress.a.loc, "2");
+  const storage = storageContext(fs);
+  await storage.initStorage();
+  const bookId = "bk_" + "b".repeat(32);
+  await storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.folder = { value: "original", hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1 };
+  });
+  const shardKey = [...disk.keys()].find((k) => k.includes(`/books/sync/books/${bookId}/`) && k.endsWith(".json"));
+  const original = disk.get(shardKey);
+  fail = true;
+  await assert.rejects(storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.folder = { value: "broken", hlc: { wall: 2, counter: 0 }, deviceId: "dev_x", updatedAt: 2 };
+  }), /disk full/);
+  assert.equal(disk.get(shardKey), original);
+  await storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.fav = { value: true, hlc: { wall: 3, counter: 0 }, deviceId: "dev_x", updatedAt: 3 };
+  });
+  const next = JSON.parse(disk.get(shardKey));
+  assert.equal(next.meta.folder.value, "original");
+  assert.equal(next.meta.fav.value, true);
 });
 
 function element() {
@@ -92,7 +165,7 @@ function pdfContext(getPage) {
     }) }) },
     document: { createElement: element }, window: { addEventListener() {}, removeEventListener() {} },
   });
-  const source = read("src/reader/pdf.ts");
+  const source = read("src/shared/reader/pdf.ts");
   run(source.slice(source.indexOf("export interface PdfHandle")), context);
   return { container, reports, open: () => context.exports.openPdf(container, new ArrayBuffer(0), {
     onRendered: (report) => reports.push(report),
@@ -163,9 +236,11 @@ function mainContext(overrides = {}) {
     setWindowTitle: async () => {}, refreshTocCache() {}, persistTocMap: async () => {},
     renderShelf() {}, renderAnnView: async () => {}, setProgress: async () => {},
     alert(message) { throw new Error(`Unexpected alert: ${message}`); },
+    findComponentByBookId: () => undefined,
+    setRelocationResolver: () => {},
     ...overrides,
   });
-  run(functions("src/main.ts", ["openBook", "closeReader", "showLibrary"]), context);
+  run(functions("src/shared/main.ts", ["openBook", "closeReader", "showLibrary"]), context);
   return context;
 }
 
@@ -207,7 +282,7 @@ test("annotation loads cannot restore state after leaving the book", async () =>
     loadAnnotations: () => loaded.promise, loadBookmarks: async () => [],
     panel: element(), filterMenu: element(), hideBar() {}, hideNote() {}, hidePreview() {}, renderCount() {}, closeReadingAi() {}, closeDictionary() {},
   });
-  run(functions("src/annotations-ui.ts", ["annLoadFor", "annClear"]), context);
+  run(functions("src/shared/annotations-ui.ts", ["annLoadFor", "annClear"]), context);
   const loading = context.annLoadFor("a");
   context.annClear(); loaded.resolve([{ id: "stale" }]); await loading;
   assert.equal(context.bookId, null);
@@ -220,7 +295,7 @@ test("annotation filters distinguish plain highlights and notes", async () => {
     listBooks: () => [{ id: "a" }],
     loadAnnotations: async () => [{ id: "plain", createdAt: 1 }, { id: "note", note: "memo", createdAt: 2 }],
   });
-  run(functions("src/main.ts", ["collectAnnGroups"]), context);
+  run(functions("src/shared/main.ts", ["collectAnnGroups"]), context);
   assert.equal((await context.collectAnnGroups())[0].items.map((a) => a.id).join(), "plain");
   context.annFilterKind = "note";
   assert.equal((await context.collectAnnGroups())[0].items.map((a) => a.id).join(), "note");
@@ -232,7 +307,7 @@ test("back button and Escape both return to annotations, including while loading
   context.prevBtn = context.nextBtn = { addEventListener() {} };
   context.backBtn = { addEventListener(event, fn) { back = fn; } };
   context.window.addEventListener = (event, fn) => { keydown = fn; };
-  const source = read("src/main.ts");
+  const source = read("src/shared/main.ts");
   run(source.slice(source.indexOf('prevBtn.addEventListener("click"'), source.indexOf("function annPanelVisible")), context);
   back();
   assert.equal(context.annView.hidden, false);
@@ -252,7 +327,7 @@ test("imports are serialized so double-clicked files cannot race into two copies
       order.push(`end:${src}`);
     },
   });
-  run(functions("src/main.ts", ["enqueueImport"]), context);
+  run(functions("src/shared/main.ts", ["enqueueImport"]), context);
   await Promise.all([context.enqueueImport("a"), context.enqueueImport("b")]);
   assert.deepEqual(order, ["start:a", "end:a", "start:b", "end:b"]);
 });
@@ -273,7 +348,9 @@ test("opening the same source file again reuses the library entry instead of imp
     context.currentId = id;
     context.readerView.hidden = false;
   };
-  run(functions("src/main.ts", ["sourceKey", "findBySource", "enqueueImport", "importNativePath"]), context);
+  run(functions("src/windows/index.ts", ["sourceKey"]), context);
+  context.platform = { sourceKey: context.sourceKey };
+  run(functions("src/shared/main.ts", ["findBySource", "enqueueImport", "importNativePath"]), context);
   await context.enqueueImport("c:\\books\\ONE.epub");
   await context.enqueueImport("C:/Books/One.epub");
   assert.deepEqual(opened, ["book-1"]);
@@ -284,7 +361,7 @@ test("EPUB last spread and end-of-book always resolve to 100% progress", () => {
   const context = vm.createContext({
     sum: (a) => a.reduce((x, y) => x + y, 0),
   });
-  run(functions("src/reader/epub.ts", ["resolveEpubProgress"]), context);
+  run(functions("src/shared/reader/epub.ts", ["resolveEpubProgress"]), context);
   const resolve = (params) => ({ ...context.resolveEpubProgress(params) });
 
   // Two-column spread on the last spread: start is page 124 of 125 (99.2%), atEnd is true.
@@ -359,7 +436,7 @@ test("hero card treats finished books as 已读完 while keeping active books in
     lastRead: () => recent,
     listBooks: () => [{ id: "b1", title: "纳瓦尔宝典", author: "埃里克·乔根森", kind: "epub" }],
   });
-  run(functions("src/main.ts", ["statusOf", "renderHero"]), context);
+  run(functions("src/shared/main.ts", ["statusOf", "renderHero"]), context);
 
   context.renderHero();
   assert.equal(context.continueSection.hidden, false);
@@ -378,4 +455,80 @@ test("hero card treats finished books as 已读完 while keeping active books in
   assert.equal(context.heroFill.style.width, "45.0%");
   assert.equal(context.heroSub.textContent, "上次读到 45.0% · 12月31日");
   assert.equal(cta.textContent, "继续阅读 →");
+});
+
+test("POSIX source filenames retain case, spaces and literal backslashes", () => {
+  const context = vm.createContext({});
+  run(functions("src/macos/index.ts", ["sourceKey"]), context);
+  const key = context.sourceKey;
+  assert.notEqual(key("/Books/A.epub"), key("/Books/a.epub"));
+  assert.notEqual(key("/Books/A\\B.epub"), key("/Books/A/B.epub"));
+  assert.equal(key("/书架/书 名.epub"), "/书架/书 名.epub");
+  const win = vm.createContext({});
+  run(functions("src/windows/index.ts", ["sourceKey"]), win);
+  assert.equal(win.sourceKey("D:/Books/Title.epub"), win.sourceKey("d:\\books\\title.epub"));
+});
+
+test("changing only the font invalidates saved page counts", () => {
+  const context = vm.createContext({ exports: {} });
+  run(read("src/shared/reader/theme.ts"), context);
+  const { signatureOf, DEFAULT_TYPO } = context.exports;
+  const stage = { clientWidth: 1280, clientHeight: 800 };
+  const signature = font => signatureOf(stage, true, { ...DEFAULT_TYPO, font });
+  assert.notEqual(signature("Songti SC"), signature("PingFang SC"));
+  assert.equal(signature("system"), signature(""));
+});
+
+test("native close waits for pending shard and link writes", async () => {
+  const shardWrite = deferred(), linkWrite = deferred();
+  const disk = new Map();
+  const fs = nativeMockFs(disk, {
+    writeTextFile: async (file, data) => {
+      if (file.includes("/books/sync/books/")) await shardWrite.promise;
+      else if (file.includes("/books/sync/links/")) await linkWrite.promise;
+      disk.set(file, data);
+    },
+  });
+  const storage = storageContext(fs);
+  await storage.initStorage();
+  const bookId = "bk_" + "c".repeat(32);
+  const writes = [
+    storage.writeOwnBookShard(bookId, (shard) => {
+      shard.meta.fav = { value: true, hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1 };
+    }),
+    storage.appendWorkLink({
+      kind: "confirmed-same-work", id: "wl_" + "1".repeat(32),
+      bookIdA: bookId, bookIdB: "bk_" + "d".repeat(32),
+      hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1,
+    }),
+  ];
+  let closed = false;
+  const close = storage.flushStorage().then(() => { closed = true; });
+  await tick();
+  assert.equal(closed, false);
+  shardWrite.resolve();
+  await tick();
+  assert.equal(closed, false);
+  linkWrite.resolve();
+  await Promise.all([...writes, close]);
+  assert.equal(closed, true);
+});
+
+test("Windows installer keeps all voice assets and Mac package only shares dictionaries", () => {
+  const base = JSON.parse(read("src-tauri/tauri.conf.json"));
+  const win = JSON.parse(read("src-tauri/tauri.windows.conf.json"));
+  const mac = JSON.parse(read("src-tauri/tauri.macos.conf.json"));
+  assert.equal(base.bundle.resources["../resources/dictionaries/"], "dictionaries/");
+  assert.ok(win.bundle.targets.includes("nsis"));
+  assert.ok(win.bundle.icon.includes("icons/icon.ico"));
+  assert.equal(win.bundle.windows.nsis.installerHooks, "installer-hooks.nsh");
+  for (const asset of ["worker.py", "model.json", "setup.ps1", "requirements.txt",
+    "references/Serena.wav", "references/Uncle_Fu.wav", "references/Fairy.wav"]) {
+    assert.equal(win.bundle.resources["../resources/tts/" + asset], "tts/" + asset);
+  }
+  assert.deepEqual(mac.bundle.targets, ["app", "dmg"]);
+  assert.ok(mac.bundle.icon.includes("icons/icon.icns"));
+  assert.equal(mac.app.windows[0].decorations, true);
+  assert.equal(base.app.windows[0].decorations, false);
+  assert.deepEqual(Object.values({ ...base.bundle.resources, ...mac.bundle.resources }), ["dictionaries/"]);
 });

@@ -30,7 +30,7 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", "import {cr
     });
     async function lookup(word) {
       await page.evaluate(async ({ word, cfi }) => {
-        const { annOnSelect } = await import("/src/annotations-ui.ts");
+        const { annOnSelect } = await import("/src/shared/annotations-ui.ts");
         annOnSelect({ cfi, text: word, passage: { before: "正在读的原文。" }, rect: { left: 500, top: 200, width: 60, height: 20 } });
         document.getElementById("hlDictionary").click();
       }, { word, cfi });
@@ -42,13 +42,13 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", "import {cr
     await expect(page.locator("#dictionaryBody")).toContainText("金融");
     await page.locator("#dictionaryBox").screenshot({ path: path.join(output, "chinese.png") });
     await page.evaluate(async () => {
-      const { annOnSelect } = await import("/src/annotations-ui.ts");
+      const { annOnSelect } = await import("/src/shared/annotations-ui.ts");
       annOnSelect({ cfi: "different", text: "别的词", rect: { left: 20, top: 20, width: 10, height: 10 } });
     });
     await page.locator("#dictionarySave").click();
     await expect(page.locator("#dictionarySave")).toHaveText("已补充");
     const saved = await page.evaluate(async () => {
-      const { listBooks, loadAnnotations } = await import("/src/storage.ts"); return loadAnnotations(listBooks()[0].id);
+      const { listBooks, loadAnnotations } = await import("/src/shared/storage.ts"); return loadAnnotations(listBooks()[0].id);
     });
     assert.equal(saved[0].text, "银行"); assert.equal(saved[0].cfi, cfi);
     assert.match(saved[0].dictionary.pronunciation, /háng/);
@@ -81,7 +81,7 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", "import {cr
     const toggle = page.locator('#dictionaryPacks button[aria-label="停用ECDICT 常用英汉词典"]');
     await toggle.click();
     await expect(page.locator('#dictionaryPacks button[aria-label="启用ECDICT 常用英汉词典"]')).toBeVisible();
-    const disabled = await page.evaluate(async () => (await (await import("/src/dictionary/client.ts")).lookupDictionary("hello")).some((entry) => entry.dictionaryId === "ecdict-core"));
+    const disabled = await page.evaluate(async () => (await (await import("/src/shared/dictionary/client.ts")).lookupDictionary("hello")).some((entry) => entry.dictionaryId === "ecdict-core"));
     assert.equal(disabled, false);
     await page.locator('#dictionaryPacks button[aria-label="启用ECDICT 常用英汉词典"]').click();
     // Import an ordinary HTML StarDict; active content must remain inert.
@@ -92,7 +92,7 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", "import {cr
     const files = [["custom.ifo", ifo], ["custom.idx", index], ["custom.dict", data]].map(([name, bytes]) => { const file = path.join(output, name); fs.writeFileSync(file, bytes); return file; });
     await page.locator("#dictionaryFiles").setInputFiles(files);
     await expect(page.locator("#dictionaryPacks .sp-row")).toHaveCount(4);
-    await page.evaluate(async () => { const { listBooks } = await import("/src/storage.ts"); await window.__tauriview.openBook(listBooks()[0].id); });
+    await page.evaluate(async () => { const { listBooks } = await import("/src/shared/storage.ts"); await window.__tauriview.openBook(listBooks()[0].id); });
     await lookup("tauriview");
     await expect(page.locator("#dictionaryBody")).toContainText("Custom definition.");
     await expect(page.locator("#dictionaryBody")).not.toContainText("dictionaryInjected");
@@ -102,7 +102,7 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", "import {cr
       for (const [key, value] of Object.entries({ "--sheet-bg": "#23262c", "--sheet-fg": "#e7eaf0", "--sheet-sub": "#9aa4b4", "--sheet-line": "rgba(255,255,255,.08)", "--sheet-hover": "rgba(255,255,255,.07)" })) document.documentElement.style.setProperty(key, value);
     });
     await page.locator("#dictionaryBox").screenshot({ path: path.join(output, "dark.png") });
-    await page.evaluate(async () => { (await import("/src/ai/client.ts")).saveAiConfig({ base: "https://ai.example/v1", key: "test-only", model: "test" }); });
+    await page.evaluate(async () => { (await import("/src/shared/ai/client.ts")).saveAiConfig({ base: "https://ai.example/v1", key: "test-only", model: "test" }); });
     await page.locator("#dictionaryAi").click();
     await expect(page.locator("#aiBody")).toContainText("结合原文");
     assert.match(aiRequests[0].messages[1].content, /Custom definition/);

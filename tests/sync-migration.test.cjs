@@ -1,0 +1,867 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const fsp = fs.promises;
+const path = require("node:path");
+const os = require("node:os");
+const crypto = require("node:crypto");
+const { createLoader } = require("./helpers/load-ts-module.cjs");
+const { createNodePort } = require("./helpers/node-port.cjs");
+
+function loadSync() {
+  const loader = createLoader();
+  const text = loader.load("src/shared/sync/text.ts");
+  const identity = loader.load("src/shared/sync/identity.ts");
+  const schema = loader.load("src/shared/sync/schema.ts");
+  const merge = loader.load("src/shared/sync/merge.ts");
+  const migrate = loader.load("src/shared/sync/migrate.ts");
+  const backup = loader.load("src/shared/sync/backup.ts");
+  return { text, identity, schema, merge, migrate, backup };
+}
+
+function tempRoot(prefix = "tv-mig-") {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function rmTree(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+function makeIdentity(filePath, info, modules) {
+  const bytes = fs.readFileSync(filePath);
+  const fileHash = crypto.createHash("sha256").update(bytes).digest("hex");
+  const { identity } = modules;
+  const digest = modules.text.sha256HexSync(`tv:chapter-set:v1\ntest:${info.digestKey}`);
+  const chapters = [{ index: 0, href: "c1.xhtml", textHash: modules.text.sha256HexSync(`tv:chapter-text:v1\n${info.digestKey}`), charCount: 300 }];
+  const content = {
+    scheme: "epub-text-v1",
+    normalizerVersion: 1,
+    spineCount: 1,
+    chapters,
+    chapterSetDigest: digest,
+    textDigest: modules.text.sha256HexSync(`tv:text:v1\n${info.digestKey}`),
+    totalChars: 300,
+    strong: true,
+    computedAt: 0,
+  };
+  return {
+    bookId: identity.bookIdFromIdentity(fileHash, content),
+    fileHash,
+    size: bytes.length,
+    content,
+    hints: { title: info.title, author: info.author, ...(info.isbn13 ? { isbn13: info.isbn13 } : {}) },
+  };
+}
+
+function makeFakeInstall(root, spec, modules) {
+  const port = createNodePort(root);
+  const closure = async (src, destBooksRoot) => {
+    const base = path.basename(src).replace(/\.epub$/i, "");
+    let info = spec[base];
+    if (!info) {
+      // fallback by content marker
+      const text = fs.readFileSync(src, "utf8");
+      const key = /KEY:([^\n]+)/.exec(text)?.[1];
+      info = key ? spec[key] : undefined;
+    }
+    if (!info || info.fail) throw new Error(info?.fail ?? `无法解析 EPUB: ${base}`);
+    const identity = makeIdentity(src, info, modules);
+    const target = path.join(destBooksRoot, "files", `${identity.fileHash}.epub`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (!fs.existsSync(target) || !fs.readFileSync(target).equals(fs.readFileSync(src))) {
+      fs.copyFileSync(src, target);
+    }
+    return identity;
+  };
+  return { installEpub: closure, inspectEpub: closure, verifyEdition: async () => ({ ok: true, size: 0, sha256: "" }), port };
+}
+
+function writeV1Fixture(root, modules) {
+  const booksDir = path.join(root, "books");
+  fs.mkdirSync(booksDir, { recursive: true });
+  const write = (name, data) => {
+    const p = path.join(booksDir, name);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, data);
+  };
+  const uuid1 = "11111111-1111-4111-8111-111111111111";
+  const uuid2 = "22222222-2222-4222-8222-222222222222";
+  const uuid3 = "33333333-3333-4333-8333-333333333333";
+  const uuid4 = "44444444-4444-4444-8444-444444444444";
+  const uuid5 = "55555555-5555-4555-8555-555555555555";
+  write(`${uuid1}.epub`, "EPUB-CONTENT-ONE-KEY:same\n");
+  write(`${uuid2}.epub`, "EPUB-CONTENT-TWO-DIFFERENT-BYTES-KEY:same\n");
+  write(`${uuid3}.pdf`, "%PDF-1.4 fake pdf");
+  write(`${uuid5}.epub`, "CORRUPT");
+  write(`${uuid1}.cover`, "cover-one");
+  write(`${uuid2}.cover`, "cover-two");
+  write(`${uuid3}.cover`, "cover-pdf");
+  const ann = (id, text, cfi = "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:11)", note = "note") => ({
+    id, cfi, text, color: "1", note, fav: true, createdAt: 50, updatedAt: 60, chapter: "Chapter 1", percent: 0.1,
+  });
+  write(`${uuid1}.annotations.json`, JSON.stringify([ann("hl-legacy-1", "Hello world")]));
+  write(`${uuid1}.bookmarks.json`, JSON.stringify([{ id: "bm-legacy-1", cfi: "epubcfi(/6/2!/4/2/1:0)", chapter: "Chapter 1", percent: 0.1, createdAt: 40 }]));
+  write(`${uuid2}.annotations.json`, JSON.stringify([ann("hl-legacy-2", "Bad cfi", "not-a-cfi", "bad")]));
+  write(`${uuid2}.bookmarks.json`, JSON.stringify([{ id: "bm-legacy-2", cfi: "epubcfi(/6/2!/4/2/1:0)", percent: 0.2, createdAt: 45 }]));
+  write(`${uuid3}.annotations.json`, JSON.stringify([av1PdfAnnotation()]));
+  write(`${uuid3}.bookmarks.json`, JSON.stringify([{ id: "bm-pdf-1", cfi: "12", chapter: "Page 12", percent: 0.3, createdAt: 70 }]));
+  write("stats.json", JSON.stringify({ "2026-11-05": 120, "2026-11-06": 30, "2026-02-30": 99, "2026-11-07": -5 }));
+  write("orphan.epub", "ORPHAN-EPUB");
+  write("orphan.annotations.json", "[]");
+  write("empty-dir/.keep", "");
+  const library = {
+    version: 1,
+    books: [
+      {
+        id: uuid1, title: "Book One", author: "Author One", kind: "epub", size: 20, addedAt: 100,
+        sourcePath: "/Users/someone/Book One.epub", titleEdited: true, originalTitle: "Orig One",
+        fav: true, folder: "Folder", pagination: { signature: "sig", perSpine: [3, 4] },
+        pageMap: { sig: "pm", paths: ["a"] }, tocMap: { "ch1.xhtml": "Chapter 1" },
+      },
+      { id: uuid2, title: "Book Two", author: "Author Two", kind: "epub", size: 30, addedAt: 200 },
+      { id: uuid3, title: "PDF One", author: "PDF Author", kind: "pdf", size: 20, addedAt: 300, filePath: "/Users/someone/PDF One.pdf" },
+      { id: uuid4, title: "Missing EPUB", author: "Nobody", kind: "epub", size: 10, addedAt: 400 },
+      { id: uuid5, title: "Corrupt EPUB", author: "Broken", kind: "epub", size: 7, addedAt: 500 },
+    ],
+    progress: {
+      [uuid1]: { loc: "epubcfi(/6/2!/4/2/1:0)", percent: 0.25, at: 150 },
+      [uuid2]: { loc: "epubcfi(/6/2!/4/2/1:0)", percent: 0.55, at: 250 },
+      [uuid3]: { loc: "12", percent: 0.4, at: 350 },
+    },
+  };
+  write("library.json", JSON.stringify(library, null, 2));
+  const spec = {
+    [uuid1]: { digestKey: "same", title: "Book One", author: "Author One" },
+    [uuid2]: { digestKey: "same", title: "Book Two", author: "Author Two" },
+    [uuid5]: { fail: "corrupt EPUB" },
+    orphan: { digestKey: "orphan", title: "Orphan", author: "None" },
+  };
+  return { booksDir, uuid1, uuid2, uuid3, uuid4, uuid5, library, spec };
+}
+
+function av1PdfAnnotation() {
+  return { id: "pdf-hl-1", cfi: "5", text: "PDF highlighted", color: "2", note: "pdf note", chapter: "Page 5", percent: 0.2, createdAt: 80 };
+}
+
+function snapshotBooks(root) {
+  const dir = path.join(root, "books");
+  const out = new Map();
+  const walk = (abs, rel) => {
+    if (!fs.existsSync(abs)) return;
+    for (const name of fs.readdirSync(abs).sort()) {
+      const childAbs = path.join(abs, name);
+      const childRel = rel ? `${rel}/${name}` : name;
+      const st = fs.statSync(childAbs);
+      if (st.isDirectory()) walk(childAbs, childRel);
+      else out.set(childRel, crypto.createHash("sha256").update(fs.readFileSync(childAbs)).digest("hex"));
+    }
+  };
+  walk(dir, "");
+  return out;
+}
+
+test("migration happy path converts v1 books, annotations, bookmarks, stats, legacy PDF and backups", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    const fake = makeFakeInstall(root, fixture.spec, modules);
+    const port = fake.port;
+    const now = Date.UTC(2026, 10, 5, 9, 15, 0);
+    const result = await modules.migrate.runMigrationV1ToV2(port, { now, installEpub: fake.installEpub, inspectEpub: fake.inspectEpub });
+    assert.equal(result.state, "migrated");
+    assert.equal(result.backupId, "v1-20261105T091500Z");
+    assert.equal(result.counts.books, 5);
+    assert.equal(result.counts.pdfLegacy, 1);
+    assert.equal(result.counts.missing, 1);
+    assert.equal(result.counts.skipped, 1);
+    assert.equal(result.counts.mergedDuplicateBooks, 1);
+
+    // device / state / marker
+    const device = JSON.parse(fs.readFileSync(path.join(root, "device.json"), "utf8"));
+    assert.equal(device.schemaVersion, 2);
+    assert.match(device.deviceId, /^dev_[0-9a-f-]{36}$/);
+    assert.ok(device.nextSeq > 1);
+    const marker = JSON.parse(fs.readFileSync(path.join(root, "state/migration.json"), "utf8"));
+    assert.equal(marker.schemaVersion, 2);
+    assert.equal(marker.backupId, result.backupId);
+    assert.equal(marker.freshInstall, undefined);
+    assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+    const library = JSON.parse(fs.readFileSync(path.join(root, "state/library.v2.json"), "utf8"));
+    assert.equal(library.schemaVersion, 2);
+    assert.equal(library.deviceId, device.deviceId);
+
+    // backup has plan, source, done status
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, `backups/${result.backupId}/manifest.json`), "utf8"));
+    assert.equal(manifest.status, "done");
+    assert.ok(manifest.plan.entries.every((e) => e.type === "dir" || (typeof e.size === "number" && /^[0-9a-f]{64}$/.test(e.sha256))));
+    assert.ok(manifest.plan.entries.some((e) => e.relPath === "library.json" && e.type === "file"));
+    assert.ok(manifest.plan.entries.some((e) => e.relPath === "orphan.epub"));
+    assert.ok(manifest.plan.entries.some((e) => e.relPath === "empty-dir" && e.type === "dir"));
+    assert.ok(manifest.orphans.includes("orphan.epub"));
+    assert.ok(fs.existsSync(path.join(root, `backups/${result.backupId}/source/orphan.epub`)));
+    assert.ok(fs.existsSync(path.join(root, `backups/${result.backupId}/source/library.json`)));
+    assert.ok(manifest.stageVerification.v2Files.length > 0);
+    assert.match(manifest.stageVerification.libraryV2Sha256, /^[0-9a-f]{64}$/);
+
+    // books/ is v2 only
+    assert.equal(fs.existsSync(path.join(root, "books/library.json")), false);
+    assert.equal(fs.existsSync(path.join(root, `books/${fixture.uuid1}.epub`)), false);
+    assert.ok(fs.existsSync(path.join(root, "books/files")));
+    assert.ok(fs.existsSync(path.join(root, "books/sync/links")));
+
+    // sync shards validation + no absolute paths in sync JSON
+    const syncRoot = path.join(root, "books/sync");
+    const syncJsons = [];
+    const walk = (abs) => {
+      for (const name of fs.readdirSync(abs)) {
+        const child = path.join(abs, name);
+        const st = fs.statSync(child);
+        if (st.isDirectory()) walk(child);
+        else if (name.endsWith(".json")) syncJsons.push(child);
+      }
+    };
+    walk(syncRoot);
+    assert.ok(syncJsons.length > 0);
+    for (const file of syncJsons) {
+      const raw = fs.readFileSync(file, "utf8");
+      assert.ok(!raw.includes('"filePath"'), file);
+      assert.ok(!raw.includes('"sourcePath"'), file);
+      assert.ok(!raw.includes("/Users/"), file);
+      assert.ok(!raw.includes(root), file);
+      const parsed = JSON.parse(raw);
+      assert.equal(parsed.schemaVersion, 2);
+      assert.ok(!/C:\\\\/.test(raw));
+    }
+
+    // find same-digest bookId shard with both editions
+    const bookDirRoot = path.join(root, "books/sync/books");
+    const shardFiles = [];
+    for (const bookId of fs.readdirSync(bookDirRoot)) {
+      const dir = path.join(bookDirRoot, bookId);
+      for (const name of fs.readdirSync(dir)) {
+        if (name.endsWith(".json") && !name.startsWith("progress.")) shardFiles.push({ bookId, file: path.join(dir, name) });
+      }
+    }
+    const shards = shardFiles.map(({ bookId, file }) => ({ bookId, shard: JSON.parse(fs.readFileSync(file, "utf8")) }));
+    const mergedShard = shards.find((s) => s.shard.editions.length === 2);
+    assert.ok(mergedShard, "two editions should share one bookId shard");
+    const shard = mergedShard.shard;
+    assert.equal(shard.bookId, mergedShard.bookId);
+    assert.equal(shard.kind, "device-book");
+    assert.equal(shard.deviceId, device.deviceId);
+    assert.deepEqual([...shard.editions.map((e) => e.fileHash)].sort(), shard.editions.map((e) => e.fileHash).sort());
+    assert.equal(shard.meta.deleted, undefined);
+    assert.equal(shard.meta.titleOverride.value.title, "Book One");
+    assert.equal(shard.meta.titleOverride.value.originalTitle, "Orig One");
+    assert.equal(shard.meta.fav.value, true);
+    assert.equal(shard.meta.folder.value, "Folder");
+    assert.equal(shard.annotations.length, 2);
+    const rec1 = shard.annotations.find((r) => r.id === "hl-legacy-1");
+    assert.ok(rec1);
+    assert.equal(rec1.anchor.quote, "Hello world");
+    assert.equal(rec1.anchor.normalizerVersion, 1);
+    assert.equal(rec1.anchor.originFileHash != null, true);
+    assert.equal(rec1.revisions[0].source, "migration-v1");
+    assert.equal(rec1.revisions[0].op, "create");
+    assert.equal(rec1.revisions[0].note, "note");
+    assert.equal(rec1.revisions[0].fav, true);
+    assert.equal(rec1.revisions[0].createdAt, 50);
+    assert.equal(rec1.placements[rec1.anchor.originFileHash].status, "located");
+    assert.equal(rec1.placements[rec1.anchor.originFileHash].method, "legacy-cfi");
+    assert.equal(rec1.placements[rec1.anchor.originFileHash].chapterTitle, "Chapter 1");
+    assert.equal(rec1.anchor.chapterTitle, "Chapter 1");
+    const rec2 = shard.annotations.find((r) => r.id === "hl-legacy-2");
+    assert.ok(rec2);
+    assert.equal(Object.values(rec2.placements)[0].status, "pending");
+    assert.equal(Object.values(rec2.placements)[0].reason, "invalid-cfi");
+    assert.equal(Object.values(rec2.placements)[0].chapterTitle, "Chapter 1");
+    assert.equal(shard.bookmarks.length, 2);
+    assert.ok(shard.bookmarks.some((b) => b.id === "bm-legacy-1"));
+
+    // local library: merged book legacyIds + caches; PDF legacy; pending/missing books
+    const mergedLocal = Object.values(library.books).find((b) => b.legacyIds.includes(fixture.uuid1));
+    assert.ok(mergedLocal);
+    assert.deepEqual(mergedLocal.legacyIds.slice().sort(), [fixture.uuid1, fixture.uuid2].sort());
+    assert.equal(mergedLocal.hiddenOnThisDevice, undefined);
+    assert.equal(Object.keys(mergedLocal.editions).length, 2);
+    assert.ok(mergedLocal.caches.pagination.editionFileHash in mergedLocal.editions);
+    assert.equal(mergedLocal.caches.tocMap["ch1.xhtml"], "Chapter 1");
+    assert.equal(mergedLocal.editions[mergedLocal.activeEditionHash].availability, "local");
+    const localFiles = fs.readdirSync(path.join(root, "books/files"));
+    assert.equal(localFiles.filter((f) => f.endsWith(".epub")).length, 2);
+
+    const pdfLocal = Object.values(library.books).find((b) => b.legacyLocal?.legacyId === fixture.uuid3);
+    assert.ok(pdfLocal);
+    assert.equal(pdfLocal.legacyLocal.kind, "pdf");
+    assert.equal(pdfLocal.legacyLocal.annotations.length, 1);
+    assert.equal(pdfLocal.legacyLocal.annotations[0].text, "PDF highlighted");
+    assert.equal(pdfLocal.legacyLocal.bookmarks.length, 1);
+    assert.equal(pdfLocal.legacyLocal.progress.at, 350);
+    const pdfPath = path.join(pdfLocal.legacyLocal.filePath);
+    assert.ok(fs.existsSync(pdfPath));
+    assert.ok(fs.existsSync(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.annotations.json`)));
+    assert.ok(fs.existsSync(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.bookmarks.json`)));
+
+    const missingLocal = Object.values(library.books).find((b) => b.legacyIds.includes(fixture.uuid4));
+    assert.ok(missingLocal);
+    assert.equal(missingLocal.legacyLocal.kind, "epub");
+    const corruptLocal = Object.values(library.books).find((b) => b.legacyIds.includes(fixture.uuid5));
+    assert.ok(corruptLocal);
+    assert.ok(corruptLocal.fingerprintPending);
+    assert.equal(corruptLocal.fingerprintPending.fileHash.length, 64);
+    assert.equal(library.books[corruptLocal.bookId].legacyLocal.filePath, path.join(root, `backups/${result.backupId}/source/${fixture.uuid5}.epub`));
+
+    // progress: max at for merged bookId; no progress for missing/corrupt
+    const progressFiles = fs.readdirSync(path.join(bookDirRoot, mergedShard.bookId)).filter((f) => f.startsWith("progress."));
+    assert.equal(progressFiles.length, 1);
+    const progress = JSON.parse(fs.readFileSync(path.join(bookDirRoot, mergedShard.bookId, progressFiles[0]), "utf8"));
+    assert.equal(progress.kind, "device-progress");
+    assert.equal(progress.progress.at, 250);
+    assert.equal(progress.progress.percent, 0.55);
+    assert.equal(fs.existsSync(path.join(bookDirRoot, pdfLocal.bookId)), false);
+
+    // stats shard cleaned
+    const statsFile = path.join(root, `books/sync/stats/${device.deviceId}.json`);
+    const statsShard = JSON.parse(fs.readFileSync(statsFile, "utf8"));
+    assert.equal(statsShard.kind, "device-stats");
+    assert.deepEqual(statsShard.days, { "2026-11-05": 120, "2026-11-06": 30 });
+    assert.equal(fs.existsSync(path.join(root, "books/stats.json")), false);
+    assert.equal(fs.existsSync(path.join(root, "state/stats.json")), false);
+
+    // covers copied; first for same bookId wins; PDF cover mapped
+    const coverFiles = fs.readdirSync(path.join(root, "state/covers")).sort();
+    assert.ok(coverFiles.includes(`${mergedShard.bookId}.cover`));
+    assert.ok(coverFiles.includes(`${pdfLocal.bookId}.cover`));
+    assert.equal(fs.readFileSync(path.join(root, `state/covers/${mergedShard.bookId}.cover`), "utf8"), "cover-one");
+
+    // idempotency: prepareV2Storage on migrated root does not create a new backup or rewrite v2 files
+    const backupBefore = fs.readdirSync(path.join(root, "backups")).sort();
+    const libraryBefore = fs.readFileSync(path.join(root, "state/library.v2.json"), "utf8");
+    const markerBefore = fs.readFileSync(path.join(root, "state/migration.json"), "utf8");
+    const prep = await modules.migrate.prepareV2Storage(port, { now: now + 5000, installEpub: fake.installEpub });
+    assert.equal(prep.state, "v2");
+    assert.deepEqual(fs.readdirSync(path.join(root, "backups")).sort(), backupBefore);
+    assert.equal(fs.readFileSync(path.join(root, "state/library.v2.json"), "utf8"), libraryBefore);
+    assert.equal(fs.readFileSync(path.join(root, "state/migration.json"), "utf8"), markerBefore);
+
+    // reimported v1 library.json gets quarantined, not overwriting v2
+    fs.writeFileSync(path.join(root, "books/library.json"), JSON.stringify({ version: 1, books: [], progress: {} }));
+    const prep2 = await modules.migrate.prepareV2Storage(port, { now: now + 6000, installEpub: fake.installEpub });
+    assert.equal(prep2.state, "v2");
+    assert.equal(fs.existsSync(path.join(root, "books/library.json")), false);
+    assert.ok(fs.readdirSync(path.join(root, "backups")).some((n) => n.startsWith("v1-reimport-")));
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("migration failures roll back to byte-identical v1 at plan/move/stage/commit phases", async () => {
+  const modules = loadSync();
+  const now = Date.UTC(2026, 10, 5, 10, 0, 0);
+  const cases = [
+    { name: "manifest-write", fail: (port, root) => wrapWrite(port, (p) => p.endsWith("/manifest.json"), root) },
+    { name: "move-second-file", fail: (port) => wrapMove(port, 2) },
+    { name: "stage-json-write", fail: (port) => wrapWrite(port, (p) => p.includes("books.stage.") && p.endsWith(".json")) },
+    { name: "commit-marker-write", fail: (port) => wrapWrite(port, (p) => p.endsWith("/state/migration.json")) },
+  ];
+  for (const c of cases) {
+    const root = tempRoot();
+    try {
+      const fixture = writeV1Fixture(root, modules);
+      const baseline = snapshotBooks(root);
+      const fake = makeFakeInstall(root, fixture.spec, modules);
+      const port = c.fail(fake.port, root);
+      await assert.rejects(
+        modules.migrate.runMigrationV1ToV2(port, { now, installEpub: fake.installEpub, inspectEpub: fake.inspectEpub }),
+        undefined,
+        c.name,
+      );
+      assert.deepEqual(snapshotBooks(root), baseline, `${c.name}: books must be byte-identical`);
+      assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false, `${c.name}: lock released`);
+      assert.equal(fs.existsSync(path.join(root, "state/migration.json")), false, `${c.name}: no v2 marker`);
+      assert.equal(fs.existsSync(path.join(root, "state/library.v2.json")), false, `${c.name}: no library.v2`);
+      assert.equal(fs.existsSync(path.join(root, "state/covers")), false, `${c.name}: covers cleaned`);
+      assert.equal(fs.existsSync(path.join(root, "state/legacy")), false, `${c.name}: legacy cleaned`);
+      const staging = fs.readdirSync(root).filter((n) => n.startsWith("books.stage."));
+      assert.deepEqual(staging, [], `${c.name}: staging cleaned`);
+      const backups = fs.readdirSync(path.join(root, "backups"));
+      if (c.name === "manifest-write") {
+        assert.equal(backups.length, 0, `${c.name}: empty backup cleaned before any move`);
+      } else {
+        assert.equal(backups.length, 1, `${c.name}: backup retained`);
+        const manifest = JSON.parse(fs.readFileSync(path.join(root, "backups", backups[0], "manifest.json"), "utf8"));
+        assert.equal(manifest.status, "rolled-back", `${c.name}: rolled-back status`);
+      }
+      // 回滚完成后再次启动仍能识别为 v1 并重新迁移成功
+      const retry = await modules.migrate.prepareV2Storage(fake.port, { now: now + 1000, installEpub: fake.installEpub, inspectEpub: fake.inspectEpub });
+      assert.equal(retry.state, "migrated", `${c.name}: retry migrates`);
+      assert.equal(fs.existsSync(path.join(root, "state/migration.json")), true);
+      const manifest2 = JSON.parse(fs.readFileSync(path.join(root, `backups/${retry.backupId}/manifest.json`), "utf8"));
+      assert.equal(manifest2.status, "done");
+    } finally {
+      rmTree(root);
+    }
+  }
+});
+
+function wrapWrite(port, predicate, root) {
+  let failed = false;
+  return {
+    ...port,
+    async writeTextAtomic(p, text) {
+      if (!failed && predicate(p, text, root)) { failed = true; throw new Error("injected disk full"); }
+      return port.writeTextAtomic(p, text);
+    },
+  };
+}
+
+function wrapMove(port, failOnNth) {
+  let count = 0;
+  let copyFailed = false;
+  return {
+    ...port,
+    async move(src, dest) {
+      count++;
+      if (count === failOnNth) throw new Error("injected rename failure");
+      return port.move(src, dest);
+    },
+    async copy(src, dest) {
+      // fail the backup fallback copy for the injected move once; rollback copies must succeed
+      if (!copyFailed && dest.includes("/source/")) {
+        copyFailed = true;
+        throw new Error("injected copy failure");
+      }
+      return port.copy(src, dest);
+    },
+  };
+}
+
+test("crash recovery: mid-move planned/backup-moving restores v1 from plan + real scan", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    const baseline = snapshotBooks(root);
+    const port = createNodePort(root);
+    // build plan and manifest as if crashed mid-move with movedEntries empty
+    const now = Date.UTC(2026, 10, 6, 8, 0, 0);
+    const plan = await modules.backup.buildBooksPlan(port, path.join(root, "books"));
+    const backupId = "v1-20261106T080000Z";
+    const backupDir = path.join(root, "backups", backupId);
+    fs.mkdirSync(path.join(backupDir, "source"), { recursive: true });
+    const manifest = {
+      schemaVersion: 1, kind: "migration-v1-backup", backupId, createdAt: now, deviceId: "", appDataDir: root,
+      status: "backup-moving", plan, movedEntries: [],
+    };
+    fs.writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2));
+    fs.mkdirSync(path.join(root, "state"), { recursive: true });
+    fs.writeFileSync(path.join(root, "state/migrate.lock"), JSON.stringify({ backupId, startedAt: now }));
+    // move first 3 files manually to backup/source (manifest not updated)
+    const files = plan.entries.filter((e) => e.type === "file").slice(0, 3);
+    for (const entry of files) {
+      const src = path.join(root, "books", entry.relPath);
+      const dest = path.join(backupDir, "source", entry.relPath);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(src, dest);
+    }
+    const recovered = await modules.migrate.recoverMigration(port, { now: now + 100 });
+    assert.equal(recovered.state, "v1");
+    assert.deepEqual(snapshotBooks(root), baseline);
+    assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+    const m = JSON.parse(fs.readFileSync(path.join(backupDir, "manifest.json"), "utf8"));
+    assert.equal(m.status, "rolled-back");
+    // startup then migrates normally
+    const fake = makeFakeInstall(root, fixture.spec, modules);
+    const prep = await modules.migrate.prepareV2Storage(fake.port, { now: now + 200, installEpub: fake.installEpub });
+    assert.equal(prep.state, "migrated");
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("crash recovery: orphan lock or empty backup dir does not block normal startup", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    fs.mkdirSync(path.join(root, "books"), { recursive: true });
+    fs.mkdirSync(path.join(root, "state"), { recursive: true });
+    fs.writeFileSync(path.join(root, "state/migrate.lock"), JSON.stringify({ backupId: "v1-20261106T080000Z", startedAt: 1 }));
+    fs.mkdirSync(path.join(root, "backups/v1-20261106T080000Z"), { recursive: true });
+    const port = createNodePort(root);
+    const recovered = await modules.migrate.recoverMigration(port, { now: 100 });
+    assert.equal(recovered.state, "v1");
+    assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+    assert.equal(fs.existsSync(path.join(root, "backups/v1-20261106T080000Z")), false);
+    const prep = await modules.migrate.prepareV2Storage(port, { now: 200 });
+    assert.equal(prep.state, "fresh");
+    assert.equal(fs.existsSync(path.join(root, "state/migration.json")), true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, "state/migration.json"), "utf8")).freshInstall, true);
+    // fresh install empty books dirs and empty stats bucket created
+    assert.ok(fs.existsSync(path.join(root, "books/files")));
+    assert.ok(fs.existsSync(path.join(root, "books/sync/books")));
+    const device = JSON.parse(fs.readFileSync(path.join(root, "device.json"), "utf8"));
+    assert.ok(fs.existsSync(path.join(root, `books/sync/stats/${device.deviceId}.json`)));
+    assert.equal(fs.existsSync(path.join(root, "backups/v1-20261106T100000Z")), false);
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("crash recovery: committing/committed roll forward; missing marker repaired; stale staged rolls back", async () => {
+  const modules = loadSync();
+  const now = Date.UTC(2026, 10, 7, 9, 0, 0);
+  // First produce a valid v2 root via normal migration
+  async function migratedRoot() {
+    const root = tempRoot();
+    const fixture = writeV1Fixture(root, modules);
+    const fake = makeFakeInstall(root, fixture.spec, modules);
+    const result = await modules.migrate.runMigrationV1ToV2(fake.port, { now, installEpub: fake.installEpub, inspectEpub: fake.inspectEpub });
+    return { root, fixture, fake, result };
+  }
+
+  // A) committed, books renamed, marker missing -> roll forward
+  {
+    const { root, fake, result, fixture } = await migratedRoot();
+    try {
+      fs.rmSync(path.join(root, "state/migration.json"));
+      const manifestPath = path.join(root, `backups/${result.backupId}/manifest.json`);
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      manifest.status = "committed";
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      fs.writeFileSync(path.join(root, "state/migrate.lock"), JSON.stringify({ backupId: result.backupId }));
+      const rec = await modules.migrate.recoverMigration(fake.port, { now: now + 500 });
+      assert.equal(rec.state, "v2");
+      assert.equal(JSON.parse(fs.readFileSync(path.join(root, "state/migration.json"), "utf8")).schemaVersion, 2);
+      assert.equal(JSON.parse(fs.readFileSync(manifestPath, "utf8")).status, "done");
+      assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+      assert.ok(fs.existsSync(path.join(root, "books/files")));
+      const fake2 = makeFakeInstall(root, fixture.spec, modules);
+      const prep = await modules.migrate.prepareV2Storage(fake2.port, { now: now + 600, installEpub: fake2.installEpub });
+      assert.equal(prep.state, "v2");
+    } finally { rmTree(root); }
+  }
+
+  // B) committing, books not yet renamed, stage dir complete + library.v2 present -> roll forward via rename
+  {
+    const { root, fake, result, fixture } = await migratedRoot();
+    try {
+      fs.rmSync(path.join(root, "state/migration.json"));
+      fs.renameSync(path.join(root, "books"), path.join(root, `books.stage.${result.backupId}`));
+      const manifestPath = path.join(root, `backups/${result.backupId}/manifest.json`);
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      manifest.status = "committing";
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      fs.writeFileSync(path.join(root, "state/migrate.lock"), JSON.stringify({ backupId: result.backupId }));
+      const rec = await modules.migrate.recoverMigration(fake.port, { now: now + 500 });
+      assert.equal(rec.state, "v2");
+      assert.equal(rec.action, "rolled-forward-renamed");
+      assert.ok(fs.existsSync(path.join(root, "books/files")));
+      assert.equal(fs.existsSync(path.join(root, `books.stage.${result.backupId}`)), false);
+      assert.equal(JSON.parse(fs.readFileSync(manifestPath, "utf8")).status, "done");
+      assert.equal(fs.existsSync(path.join(root, "state/migration.json")), true);
+      assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+      void fixture;
+    } finally { rmTree(root); }
+  }
+
+  // C) done but marker missing -> repair marker only if v2 verified
+  {
+    const { root, fake, result } = await migratedRoot();
+    try {
+      fs.rmSync(path.join(root, "state/migration.json"));
+      const rec = await modules.migrate.recoverMigration(fake.port, { now: now + 500 });
+      assert.equal(rec.state, "v2");
+      assert.equal(rec.action, "repaired-marker");
+      assert.equal(JSON.parse(fs.readFileSync(path.join(root, "state/migration.json"), "utf8")).backupId, result.backupId);
+    } finally { rmTree(root); }
+  }
+
+  // D) staged crash -> roll back to v1
+  {
+    const root = tempRoot();
+    try {
+      const fixture = writeV1Fixture(root, modules);
+      const baseline = snapshotBooks(root);
+      const port = createNodePort(root);
+      const plan = await modules.backup.buildBooksPlan(port, path.join(root, "books"));
+      const backupId = "v1-20261107T090000Z";
+      const backupDir = path.join(root, "backups", backupId);
+      fs.mkdirSync(path.join(backupDir, "source"), { recursive: true });
+      for (const entry of plan.entries) {
+        if (entry.type !== "file") continue;
+        const src = path.join(root, "books", entry.relPath);
+        const dest = path.join(backupDir, "source", entry.relPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.renameSync(src, dest);
+      }
+      fs.rmSync(path.join(root, "books"), { recursive: true, force: true });
+      fs.mkdirSync(path.join(root, "state"), { recursive: true });
+      fs.mkdirSync(path.join(root, `books.stage.${backupId}`), { recursive: true });
+      fs.writeFileSync(path.join(root, "state/library.v2.json"), "{}");
+      fs.writeFileSync(path.join(root, "state/migrate.lock"), JSON.stringify({ backupId }));
+      fs.writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify({
+        schemaVersion: 1, kind: "migration-v1-backup", backupId, createdAt: now, deviceId: "", appDataDir: root,
+        status: "staged", plan, stageDir: `books.stage.${backupId}`,
+      }, null, 2));
+      const rec = await modules.migrate.recoverMigration(port, { now: now + 100 });
+      assert.equal(rec.state, "v1");
+      assert.deepEqual(snapshotBooks(root), baseline);
+      assert.equal(fs.existsSync(path.join(root, "state/library.v2.json")), false);
+      assert.equal(fs.existsSync(path.join(root, `books.stage.${backupId}`)), false);
+      assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(backupDir, "manifest.json"), "utf8")).status, "rolled-back");
+      void fixture;
+    } finally { rmTree(root); }
+  }
+});
+
+test("fresh install vs interrupted migration and partial residue are distinguished", async () => {
+  const modules = loadSync();
+  // partial v2 residue with no backup/lock/v1: must NOT initialize empty v2
+  {
+    const root = tempRoot();
+    try {
+      fs.mkdirSync(path.join(root, "books/files"), { recursive: true });
+      fs.writeFileSync(path.join(root, "books/files/residue.txt"), "x");
+      const port = createNodePort(root);
+      await assert.rejects(modules.migrate.prepareV2Storage(port, { now: 100 }), /不完整|拒绝/);
+      assert.equal(fs.existsSync(path.join(root, "state/library.v2.json")), false);
+      assert.equal(fs.existsSync(path.join(root, "state/migration.json")), false);
+    } finally { rmTree(root); }
+  }
+  // empty books + non-terminal backup -> recover rolls back but is not fresh install
+  {
+    const root = tempRoot();
+    try {
+      fs.mkdirSync(path.join(root, "books"), { recursive: true });
+      const plan = { entries: [], totalFiles: 0, totalBytes: 0 };
+      const backupId = "v1-20261108T000000Z";
+      fs.mkdirSync(path.join(root, "backups", backupId), { recursive: true });
+      fs.writeFileSync(path.join(root, "backups", backupId, "manifest.json"), JSON.stringify({
+        schemaVersion: 1, kind: "migration-v1-backup", backupId, createdAt: 1, deviceId: "", appDataDir: root,
+        status: "backup-moving", plan,
+      }, null, 2));
+      const port = createNodePort(root);
+      await assert.rejects(modules.migrate.prepareV2Storage(port, { now: 100 }), /不完整|拒绝/);
+      assert.equal(fs.existsSync(path.join(root, "state/library.v2.json")), false);
+      assert.equal(fs.existsSync(path.join(root, "state/migration.json")), false);
+    } finally { rmTree(root); }
+  }
+  // clean empty root -> fresh install
+  {
+    const root = tempRoot();
+    try {
+      const port = createNodePort(root);
+      const prep = await modules.migrate.prepareV2Storage(port, { now: 100 });
+      assert.equal(prep.state, "fresh");
+      assert.equal(fs.existsSync(path.join(root, "state/library.v2.json")), true);
+      assert.equal(fs.existsSync(path.join(root, "backups")), true);
+      assert.equal(fs.readdirSync(path.join(root, "backups")).length, 0);
+    } finally { rmTree(root); }
+  }
+});
+
+test("backup retention: keep 3 v1 (newest never pruned, non-terminal kept) and 5/30d sync", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const port = createNodePort(root);
+    fs.mkdirSync(path.join(root, "backups"), { recursive: true });
+    const day = 86400000;
+    const base = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const writeManifest = (id, createdAt, status) => {
+      const dir = path.join(root, "backups", id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({
+        schemaVersion: 1, kind: "migration-v1-backup", backupId: id, createdAt, deviceId: "", appDataDir: root,
+        status, plan: { entries: [], totalFiles: 0, totalBytes: 0 },
+      }));
+    };
+    for (let i = 0; i < 5; i++) {
+      writeManifest(`v1-2026110${i + 1}T000000Z`, base + i * day, i === 4 ? "done" : i === 1 ? "rolling-back" : "done");
+    }
+    const writeSync = (id, createdAt) => {
+      const dir = path.join(root, "backups", id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({
+        schemaVersion: 1, kind: "pre-sync", backupId: id, createdAt, appDataDir: root, files: [], syncFiles: [],
+      }));
+    };
+    for (let i = 0; i < 8; i++) {
+      writeSync(`sync-2026100${i + 1}T000000Z`, base + i * day);
+    }
+    const now = base + 20 * day;
+    const result = await modules.backup.pruneBackups(port, now);
+    const remaining = fs.readdirSync(path.join(root, "backups")).sort();
+    // v1: newest done kept, rolling-back kept, plus 1 more done = at least 3; oldest done removed
+    assert.ok(remaining.includes("v1-20261105T000000Z"));
+    assert.ok(remaining.includes("v1-20261102T000000Z")); // rolling-back never pruned
+    assert.ok(!remaining.includes("v1-20261101T000000Z"));
+    // sync: newest kept; older than 30d pruned; recent within 5 kept
+    assert.ok(remaining.includes("sync-20261008T000000Z"));
+    assert.ok(!remaining.includes("sync-20261001T000000Z"));
+    const recent = remaining.filter((n) => n.startsWith("sync-"));
+    assert.ok(recent.length <= 5);
+    assert.ok(result.deleted.length > 0);
+  } finally {
+    rmTree(root);
+  }
+});
+
+function makeFakeIndexedDb(initialEntries = []) {
+  const records = new Map();
+  for (const { key, value } of initialEntries) records.set(JSON.stringify(key), { key, value });
+  const objectStoreNames = { contains: (name) => name === "terms" };
+  const makeTx = () => {
+    let scheduled = false;
+    const scheduleComplete = () => {
+      if (scheduled) return;
+      scheduled = true;
+      setImmediate(() => { try { tx.oncomplete?.(); } catch { /* ignore */ } });
+    };
+    const tx = {
+      error: null,
+      oncomplete: null,
+      onabort: null,
+      objectStore(name) {
+        assert.equal(name, "terms");
+        return {
+          clear() { records.clear(); scheduleComplete(); },
+          put(value, key) { records.set(JSON.stringify(key), { key, value }); scheduleComplete(); },
+          delete() { scheduleComplete(); },
+        };
+      },
+    };
+    return tx;
+  };
+  const indexedDB = {
+    open() {
+      const req = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null, transaction: null };
+      setImmediate(() => {
+        const db = {
+          objectStoreNames,
+          createObjectStore() { return {}; },
+          deleteObjectStore() {},
+          close() {},
+          transaction() { const tx = makeTx(); req.transaction = tx; return tx; },
+        };
+        req.result = db;
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+  const IDBKeyRange = { bound(lower, upper) { return { lower, upper }; } };
+  return { indexedDB, IDBKeyRange, records };
+}
+
+test("initStorage migration clears old UUID reading index and rebuilds under the new bookId", async () => {
+  // Runtime migration + real initStorage path (result.state === "migrated" triggers cleanup).
+  const modules = loadSync();
+  const root = tempRoot();
+  const prevIndexedDB = globalThis.indexedDB;
+  const prevKeyRange = globalThis.IDBKeyRange;
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    const fake = makeFakeInstall(root, fixture.spec, modules);
+    fake.port.inspectEpub = fake.inspectEpub;
+    fake.port.installEpub = fake.installEpub;
+    fake.port.verifyEdition = fake.verifyEdition;
+    const storageLoader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+    const storage = storageLoader.load("src/shared/storage.ts");
+    storage.__setStoragePortForTests(fake.port);
+    const oldEntry = { section: 0, signature: "old-sig", filter: new Uint32Array([1, 2]), listCounts: [1] };
+    const idb = makeFakeIndexedDb([
+      { key: [fixture.uuid1, 0], value: oldEntry },
+      { key: [fixture.uuid2, 0], value: oldEntry },
+    ]);
+    globalThis.indexedDB = idb.indexedDB;
+    globalThis.IDBKeyRange = idb.IDBKeyRange;
+    await storage.initStorage();
+    assert.equal(idb.records.size, 0, "migrated initStorage must clear old UUID reading-index terms");
+    const migratedBook = storage.listBooks().find((b) => b.syncable);
+    assert.ok(migratedBook);
+    await storage.saveReadingIndexSection(migratedBook.id, {
+      section: 0, signature: "new-sig", filter: new Uint32Array([3]), listCounts: [2],
+    });
+    assert.ok(idb.records.has(JSON.stringify([migratedBook.id, 0])), "first post-migration index write uses the new bookId");
+    assert.ok(!idb.records.has(JSON.stringify([fixture.uuid1, 0])));
+    globalThis.indexedDB = prevIndexedDB;
+    globalThis.IDBKeyRange = prevKeyRange;
+
+    // Migration output remains accepted by the merge engine.
+    const shards = [];
+    const progress = [];
+    const walk = (dir) => {
+      for (const name of fs.readdirSync(dir)) {
+        const child = path.join(dir, name);
+        if (fs.statSync(child).isDirectory()) walk(child);
+        else if (name.endsWith(".json")) {
+          const val = JSON.parse(fs.readFileSync(child, "utf8"));
+          if (val.kind === "device-book") shards.push(val);
+          if (val.kind === "device-progress") progress.push(val);
+        }
+      }
+    };
+    walk(path.join(root, "books/sync/books"));
+    const comps = modules.identity.resolveBookComponents(shards, []);
+    assert.ok(comps.length > 0);
+    for (const comp of comps) {
+      const memberSet = new Set(comp.memberBookIds);
+      const out = modules.merge.mergeWorkGroup({
+        component: comp,
+        shards: shards.filter((s) => memberSet.has(s.bookId)),
+        progressShards: progress.filter((p) => memberSet.has(p.bookId)),
+        workLinks: [],
+        localDeviceId: JSON.parse(fs.readFileSync(path.join(root, "device.json"), "utf8")).deviceId,
+      });
+      assert.equal(out.component.deleted, false);
+      assert.equal(out.editions.length >= 1, true);
+      for (const ann of out.annotations) {
+        assert.ok(ann.originAnchors.length >= 1);
+        assert.ok(ann.selectionKey);
+      }
+      for (const bm of out.bookmarks) {
+        assert.ok(bm.bookmarkKey);
+        assert.ok(bm.homeBookId);
+      }
+    }
+  } finally {
+    globalThis.indexedDB = prevIndexedDB;
+    globalThis.IDBKeyRange = prevKeyRange;
+    rmTree(root);
+  }
+});
+
+test("restoreBackup rejects malicious backupId, syncFiles and plan path traversal", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const port = createNodePort(root);
+    // pre-sync backup with traversal in syncFiles
+    const syncDir = path.join(root, "backups", "sync-evil");
+    fs.mkdirSync(syncDir, { recursive: true });
+    fs.writeFileSync(path.join(syncDir, "manifest.json"), JSON.stringify({
+      schemaVersion: 1, kind: "pre-sync", backupId: "sync-evil", createdAt: 1, appDataDir: root,
+      files: [], syncFiles: ["../../outside.json"], deviceFile: "device.json", libraryFile: "state/library.v2.json",
+    }));
+    await assert.rejects(modules.backup.restoreBackup(port, "sync-evil"), /非法逻辑路径|\.\./);
+    assert.equal(fs.existsSync(path.join(root, "outside.json")), false);
+    assert.equal(fs.existsSync(path.join(root, "books/outside.json")), false);
+    // invalid backup id
+    await assert.rejects(modules.backup.restoreBackup(port, "../evil"), /非法备份 ID/);
+    // migration backup plan traversal
+    const migDir = path.join(root, "backups", "v1-evil");
+    fs.mkdirSync(path.join(migDir, "source"), { recursive: true });
+    fs.writeFileSync(path.join(migDir, "manifest.json"), JSON.stringify({
+      schemaVersion: 1, kind: "migration-v1-backup", backupId: "v1-evil", createdAt: 1,
+      deviceId: "dev_22222222-2222-4222-8222-222222222222", appDataDir: root, status: "done",
+      plan: { entries: [{ relPath: "../../escape.txt", type: "file" }], totalFiles: 1, totalBytes: 0 },
+    }));
+    await assert.rejects(modules.backup.restoreBackup(port, "v1-evil"), /非法逻辑路径|\.\./);
+    assert.equal(fs.existsSync(path.join(root, "escape.txt")), false);
+  } finally {
+    rmTree(root);
+  }
+});
