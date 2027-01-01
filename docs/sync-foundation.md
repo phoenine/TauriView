@@ -1,0 +1,1600 @@
+# TauriView 跨设备数据合并基座设计（EPUB / schema v2）
+
+> 状态：设计稿，待评审；本阶段只新增本文档，不改源码。
+> 基线：`main @ 3849b20`（双平台拆分后的目录结构：`src/shared`、`src-tauri/src/shared`）。
+> 范围：未来 Google Drive 同步的**本地数据模型、合并规则、重定位算法、迁移与备份、代码落点与验收**。本阶段**不实现** Drive 授权、API 调用、云端同步引擎，也**不实现** PDF 同步。
+
+---
+
+## 0. 结论摘要与关键决策
+
+| 编号 | 决策 | 理由 / 备选 |
+| --- | --- | --- |
+| D1 | 同步根定在 `appDataDir/books/`；本机状态、缓存、备份放在 `appDataDir/state/`、`appDataDir/backups/`、`appDataDir/device.json`（均在 `books/` 之外） | Drive 只同步 `books/` 就不会把本机绝对路径、分页缓存、设备 ID 上传。备选“继续全放 `books/` 下”会让 `library.json` 被两端同时改写并在 Drive 产生冲突副本。 |
+| D2 | EPUB 文件本体按内容寻址：`books/files/<fileHash>.epub`，`fileHash = SHA-256(文件全部字节)` | 同一文件在不同设备文件名天然一致，可去重；不再用随机 UUID 或本地路径作为文件身份。 |
+| D3 | 逻辑书身份 `bookId` 由内容派生：正文指纹足够强时用章节正文指纹集合，否则回退到 `fileHash`；v1 的随机 UUID 降级为本地别名 `legacyId` | 满足“同文件自动同一本、不同版本正文一致自动同一本”，离线两端也能独立算出相同 ID。备选“保留随机 UUID 作主键、另设 syncId”会让同名文件和批注在 Drive 上天然重复。 |
+| D4 | 批注是可合并的**逻辑实体** + 追加式**版本 DAG（revisions）**；变更不覆盖旧版本，删除写成墓碑版本 | 满足“两端改同一条笔记保留两个版本”“删除 vs 修改保留修改并提示”“绝不静默覆盖或丢弃笔记”。 |
+| D5 | 每个设备只写自己的同步分片：`books/sync/books/<bookId>/<deviceId>.json` 与 `progress.<deviceId>.json` | 两端离线编辑不会改同一个 JSON 文件，Drive 文件级同步不会把 A 的整份批注覆盖成 B 的；合并器在读取时做纯函数合并。 |
+| D6 | 合并器是纯函数、无 I/O、无 `Date.now()`/随机数；输出只取决于输入分片集合，满足交换律、结合律、幂等 | 两端看到同一组分片必然收敛到相同结果；测试可以完全离线、可重复。 |
+| D7 | 规范文本哈希用 NFKC、去 Unicode 格式字符、去全部空白后 SHA-256；用于重定位的搜索文本保留单个空格 | 对齐“标记/压缩/空白差异不影响正文一致”，同时保留中英文词边界供重定位。备选 NFC 只归一组合字符，无法处理兼容字符；不做空白折叠会被 `p`/`div` 差异误判成不同正文。 |
+| D8 | 无法唯一确定的定位一律不猜：进入“待定位批注”（`placement.status = "pending"`），原文/笔记/锚点全部保留，等待人工定位或下次重试 | 符合“无法重新定位 → 进入待定位批注，保留内容不丢失”。 |
+| D9 | 墓碑默认不自动清除；只有满足“超过 180 天 + 所有已知设备水位已覆盖该墓碑”才允许清理，无法确认的设备一律不清理 | 防止长期离线设备回来后把已删批注复活。代价是少量历史 JSON 常驻，可接受。 |
+| D10 | 读/写、哈希、指纹计算全部留在共享层：TS 纯逻辑放 `src/shared/sync/`，Rust 重计算放 `src-tauri/src/shared/sync.rs`；平台目录不参与身份与合并 | 符合 `docs/architecture.md` 的依赖方向；`tests/platform.test.cjs` 会扫描新文件的分层约束。 |
+| D11 | 导入/迁移时 Rust 在 `spawn_blocking` 中流式计算 SHA-256 + EPUB 章节指纹；阅读器打开已校验的本地副本时不重算整本哈希 | 避免大文件阻塞窗口主线程；也避免每次翻页/打开书重复读盘。 |
+| D12 | 删除书籍与删除批注分开：默认“从书架移除”是本机移除（删本机副本/隐藏，不写全局墓碑）；“所有设备删除书籍”只写书籍墓碑，不连带写批注墓碑，除非用户显式选择同时清除批注 | 需求明确区分“删除书籍 vs 删批注”；避免删一本书误删另一台设备或历史笔记。 |
+
+---
+
+## 1. 现状基线核对
+
+以下内容已在 `3849b20` 的代码中逐项确认，后续设计只在此基础上增量演进。
+
+### 1.1 双平台分层边界
+
+- `docs/architecture.md` 规定：`src/shared` / `src-tauri/src/shared` 是共享业务层；`src/windows|macos`、`src-tauri/src/windows|macos` 是平台层；共享业务只调用 `src/contracts.ts` 的接口，不自行识别系统或 WebView。
+- `src/contracts.ts` 定义 `DesktopPlatform`、`ReaderHooks`、`WindowBindings`、`MenuActions`、`ListeningContext/Controller`；`src/platform.ts` 在构建期按 `__DESKTOP_TARGET__` 选择实现。
+- `tests/platform.test.cjs` 会递归扫描：
+  - TS：`src/shared` 不得相对导入 `windows`/`macos`，且不得出现 `navigator.platform|userAgent`、`isMac`、`isWebKit`、`isWindows` 等平台判断；
+  - Rust：`src-tauri/src/shared` 不得出现 `crate::windows|macos` 引用，也不得出现 `#[cfg(...windows|target_os...)]`；
+  - 还会分别以 `TAURI_ENV_PLATFORM=windows|macos` 构建前端，验证另一个平台的菜单/窗口/语音代码被裁剪。
+- `src/windows/index.ts` 的 `sourceKey(path)` 只用于**本机导入去重**（Windows 归一化大小写/斜杠，macOS 原样）；不能把它或任何本地路径写进同步记录或身份键。
+
+### 1.2 存储层现状
+
+`src/shared/storage.ts` 是唯一持久化入口（文件头注释即如此约定），提供两套后端：
+
+- Tauri 后端：`appDataDir/books/` 下：
+  - `<id>.<ext>`：书籍正文副本（`putBytes` / Rust `import_book` 复制进来）；
+  - `library.json`：`{ version: 1, books: BookMeta[], progress: Record<bookId, { loc?: string; percent?: number; at: number }> }`；
+  - `<id>.annotations.json`：`Highlight[]`，由 `writeJsonAtomic` 按文件名串行、临时文件 + rename 原子落盘；
+  - `<id>.bookmarks.json`：`Bookmark[]`，同上；
+  - `<id>.cover`：封面缓存；
+  - `stats.json`：阅读统计；
+  - 阅读前文索引存 IndexedDB `tauriview-reading-index`（本机）。
+- 浏览器后端（`npm run dev`）：`localStorage["tauriview.library.v1"]`、`tauriview.progress.v1`，IndexedDB `tauriview` 的 `files`/`covers`/`annotations`/`bookmarks` store。
+- 写入约束：
+  - `writeJsonAtomic(filename, snapshot)` 通过 `fileWrites: Map<filename, Promise>` 串行化，走 `<filename>.tmp` + rename；
+  - `writeLibraryFile` 通过 `libraryWrites` 串行化，入队时 `JSON.stringify` 取快照；
+  - `flushStorage()` 等待 `libraryWrites` 和所有 `fileWrites`，窗口关闭前由 `main.ts` 调用。
+- `BookMeta` 当前字段：`id`（`newId()` = `crypto.randomUUID()`，每次导入随机）、`title`、`author`、`kind: "epub" | "pdf"`、`size`、`addedAt`、`mtime?`、`filePath?`（Tauri 绝对路径）、`sourcePath?`（原始绝对路径）、`pagination?`（视口签名 → 各 spine 页数）、`pageMap?`、`fav?`、`folder?`、`tocMap?`、`titleEdited?`、`originalTitle?`。
+
+### 1.3 导入与查重现状
+
+- `src/shared/main.ts`：
+  - `importNativePath(src)` 先按 `findBySource(src)`（`platform.sourceKey`）查本机原始路径，再 `newId()`，调用 Rust `import_book`；
+  - `import_book`（`src-tauri/src/shared/library.rs`）在 `spawn_blocking` 中扫描 `books/`：先按扩展名和大小筛选，再用 64 KiB 分块逐字节 `same_content` 比较，命中返回 `duplicateId`；未命中就复制到 `<id>.<ext>`；`validate_book_id` 只允许字母/数字/`-`/`_` 且长度 ≤ 80；
+  - 导入后 `main.ts` 读副本、提取封面，写 `upsertBook` 并 `openBook`。
+- 现有查重完全在本地、逐字节比较，没有 SHA-256，没有章节正文指纹，也没有跨设备身份。
+
+### 1.4 批注 / 书签 / 进度 / 阅读器的现状
+
+- `Highlight`：`{ dictionary?: DictionarySnapshot; id; cfi; text; color; note?; chapter?; percent?; fav?; createdAt; updatedAt? }`。
+- `Bookmark`：`{ id; cfi; chapter?; percent; createdAt }`。
+- 进度：`{ loc?: string; percent?: number; at: number }`，按书籍 id 存在 `library.json.progress`；EPUB 的 `loc` 是 CFI，PDF 的 `loc` 是页码字符串。
+- `annotations-ui.ts`：
+  - `annLoadFor(id)` 并行 `loadAnnotations` / `loadBookmarks`；
+  - 新建高亮 `createHighlight` 随机 `newId()`，只写 `cfi/text/color/note/chapter/percent/createdAt`；修改颜色/笔记/收藏更新字段并 `updatedAt`，然后整份 `saveAnnotations(bookId, highlights)` 覆盖写；
+  - 删除直接从数组 filter 后整份覆盖；
+  - 点击批注调用 `handle.display(cfi)`，高亮绘制由 `epub.ts` 的 `rendition.annotations.highlight` 完成。
+- `epub.ts`：
+  - `onSelect` 上报 `{ cfi, text, passage/loadPassage/loadContext, rect }`；选区 CFI 由 `new EpubCFI(range, cfiBase).toString()` 生成；
+  - `percentFor(cfi)` 用 `/^epubcfi\(\/(\d+)\/(\d+)/` 取 `/6/N` 的 `spinePos = N/2 - 1`；
+  - `buildContextLoaders` 已能对选区做前文/后文提取；
+  - `paintHighlight` 直接按 `h.cfi` 画高亮，无效 CFI 在 try/catch 中静默跳过。
+- `ai/context.ts` 的 `capturePassageContext(range)`：已实现“取选区前/后正文、剔除 `script/style/noscript/nav/rt/rp/[hidden]/aria-hidden/display:none`、把块级元素换行、折叠空白”的 DOM 逻辑，上限 24000 字符。本设计会复用它的规则并抽出**有界、可同步**的锚点上下文。
+- `reading-index.ts`：已有 `readingBlocks` 的文本块抽取规则（`OMIT`/`BLOCK` 常量）、`clean`（去软连字符/零宽字符、折叠空白）、`searchable`（`NFKC` + 小写），以及 IndexedDB 缓存。章节指纹的规范化规则与它保持同一来源，避免三处各写一套。
+
+### 1.5 现状缺口（本设计要补的）
+
+1. 没有跨设备稳定身份（`id` 随机；没有 `SHA-256`、`size` 之外的正文身份）。
+2. 没有版本化/墓碑/多版本/来源设备/逻辑时钟；整份数组覆盖写，天然无法合并。
+3. 没有选区前后文锚点（`passage` 只在 AI/词典调用时懒加载，不落库），CFI 跨版本无校验、无重定位。
+4. 没有设备 ID、没有 schema v2、没有迁移与备份机制。
+5. 本机绝对路径、分页缓存、统计与书库元数据混在 `books/` 下，不适合作为 Drive 同步目录。
+
+---
+
+## 2. 目标数据模型 / Schema v2
+
+### 2.1 书籍识别三层
+
+三层识别严格按可信度排序，**只有第 1、2 层可以自动视为同一本书**，第 3 层只用于提示。
+
+#### 第 1 层：文件字节身份
+
+- `fileHash = lowercaseHex(SHA-256(完整文件字节))`，`size` 同时记录并校验。
+- 完全相同字节的文件自动视为同一 **edition**（同一本书的同一文件版本）。
+- 文件名使用内容寻址：`books/files/<fileHash>.epub`，不依赖 UUID 或本地路径。
+
+#### 第 2 层：章节正文指纹（`ContentIdentity`，算法版本 `epub-text-v1`）
+
+对 EPUB 的 spine 逐章提取可见正文并规范化后哈希，再聚合为正文身份。详细规范化规则见 §4.1；这里先固定关键公式与常量：
+
+- 每章：
+  - `textHash = sha256Hex("tv:chapter-text:v1\n" + normalizeForChapterHash(visibleText))`
+  - `charCount` = `normalizeForChapterHash(visibleText)`（即去空白后、参与哈希的同一文本）的 Unicode 标量（code point）数量
+- `significantChapters = chapters.filter(c => c.charCount >= MIN_CHAPTER_CHARS)`，其中 `MIN_CHAPTER_CHARS = 40`（过滤封面、扉页、版权页、纯图片页等短页；阈值是常量，可版本化调整，不要散落硬编码）。
+- `strong = significantChapters.length > 0 && sum(significant.charCount) >= MIN_BOOK_CHARS`，其中 `MIN_BOOK_CHARS = 200`。
+- 聚合：
+  - `chapterSetDigest = sha256Hex("tv:chapter-set:v1\n" + significant.map(c => `${c.charCount}:${c.textHash}`).sort().join("\n"))`（排序按 ASCII 字节序；内容相同而 spine 顺序或附加短页不同不影响）。
+  - `textDigest = sha256Hex("tv:text:v1\n" + chapters.map(c => `${c.index}:${c.charCount}:${c.textHash}`).join("\n"))`（有序诊断用，不参与 `bookId`）。
+- 若 `strong = false`（纯漫画/无正文/极短文本），不把正文指纹作为身份，回退到文件身份，避免把两本不同画册/空白书误并。
+
+#### 第 3 层：辅助信息（只提示，绝不自动合并）
+
+- `IdentityHints = { title?, author?, language?, isbn10?, isbn13?, publisher?, sourceFileName? }`。
+- 归一化：标题/作者 `NFKC + 去首尾空白 + 折叠空白`；ISBN 去连字符和空白后校验 10/13 位（只保存校验通过的值）。
+- 仅在 **不同 `bookId`** 且至少一个强提示命中时，在书架/导入 UI 显示“可能是同一本书，是否视为同一本？”；默认不合并，需用户确认后写入手工同书链接（见 §6.4 / §9 开放问题）。
+
+### 2.2 稳定 `bookId` 与本地随机 id 的关系
+
+新增跨设备稳定身份：
+
+```text
+bookId = "bk_" + sha256Hex("tv:book-id:v1\n" + (strong ? "text:" + chapterSetDigest : "file:" + fileHash)).slice(0, 32)
+```
+
+- 长度 35，字符集 `bk_[0-9a-f]{32}`，满足 Rust `validate_book_id`（≤80、字母数字 `-_`），可直接作目录名。
+- 同一文件在不同设备：`fileHash`、`chapterSetDigest` 相同 → `bookId` 相同。
+- 不同 EPUB 版本（封面/元数据/压缩/HTML 结构不同）但显著章节正文一致：`chapterSetDigest` 相同 → `bookId` 相同，成为同一逻辑书下的多个 **edition**。
+- 两端**完全离线**各自导入也能独立算出同一个 `bookId`，不需要先联网协调。
+
+本地随机 id 的处理（v1 → v2 映射）：
+
+- v1 的 `BookMeta.id`（`crypto.randomUUID()`）不再作为同步身份，迁移时保留为 `legacyIds: string[]`，并记录映射 `legacyId -> bookId`（保存在本机 `state/library.v2.json` 的 `LocalBook.legacyIds`，同时可用于把老书签/老导出/老引用定位到新书）。
+- 若两个 v1 书籍迁移后落到同一个 `bookId`（同文件副本或正文一致的不同版本），合并成一个 `LocalBook`，`legacyIds` 保存两个旧 id，editions 保留两个文件。
+- 若 v1 的 EPUB 文件缺失/损坏导致算不出身份（见 §5.4），生成临时本地 id `bk_local_<sha256("legacy:"+legacyId).slice(0,24)>`，标记 `syncable = false`；之后文件重新出现/重新下载时再补算真实 `bookId`，通过 `legacyIds` 合并。
+- 新代码对外仍以 `BookMeta.id === bookId` 作为 UI 键（`listBooks`/`openBook`/`loadAnnotations` 等沿用），所以 UI 层大部分按 id 的调用无需改签名；同步分片和磁盘目录以新的稳定 `bookId` 命名。
+
+### 2.3 TypeScript 接口（可直接落到 `src/shared/sync/schema.ts`）
+
+```ts
+// ---------- 基础常量 ----------
+export const SCHEMA_VERSION = 2 as const;
+export const DEVICE_FILE_SCHEMA_VERSION = 2 as const;
+export const BOOK_SHARD_SCHEMA_VERSION = 2 as const;
+export const NORMALIZER_VERSION = 1 as const;
+
+export const MIN_CHAPTER_CHARS = 40;
+export const MIN_BOOK_CHARS = 200;
+export const ANCHOR_CONTEXT_LIMIT = 48; // Unicode 标量长度
+export const TOMBSTONE_MIN_AGE_DAYS = 180;
+export const BACKUP_KEEP_MIGRATION = 3;
+export const BACKUP_KEEP_SYNC = 5;
+export const BACKUP_SYNC_MAX_AGE_DAYS = 30;
+
+export type HashHex = string; // lowercase 64 hex
+export type DeviceId = string; // "dev_" + uuid v4
+export type BookId = string; // "bk_" + 32 hex
+export type BookKind = "epub" | "pdf";
+
+// ---------- 身份 / 指纹 ----------
+export interface ChapterFingerprint {
+  index: number;      // 0-based spine index
+  href: string;       // 规范化后的逻辑路径，仅定位提示
+  textHash: HashHex;  // "tv:chapter-text:v1\n" + 规范化正文
+  charCount: number;  // 规范化正文的 Unicode 标量数
+}
+
+export interface ContentIdentity {
+  scheme: "epub-text-v1";
+  normalizerVersion: typeof NORMALIZER_VERSION;
+  spineCount: number;
+  chapters: ChapterFingerprint[];
+  chapterSetDigest: HashHex;
+  textDigest: HashHex;
+  totalChars: number;
+  strong: boolean;
+  computedAt: number;
+}
+
+export interface IdentityHints {
+  title?: string;
+  author?: string;
+  language?: string;
+  isbn10?: string;
+  isbn13?: string;
+  publisher?: string;
+  sourceFileName?: string;
+}
+
+export interface EpubIdentity {
+  bookId: BookId;
+  fileHash: HashHex;
+  size: number;
+  content: ContentIdentity;
+  hints: IdentityHints;
+}
+
+// ---------- 时钟 / 版本 ----------
+export interface HybridClock {
+  wall: number;    // 毫秒时间戳
+  counter: number; // 同一 wall 内的单调计数器
+}
+
+/** 字段级 LWW 容器；比较顺序 = hlc.wall, hlc.counter, deviceId 字典序 */
+export interface FieldStamp<T> {
+  value: T;
+  hlc: HybridClock;
+  deviceId: DeviceId;
+  updatedAt: number;
+}
+
+// ---------- 锚点 / 定位 ----------
+export interface Anchor {
+  /** 用户选中的原文（展示/导出用，保持原样或仅 trim） */
+  quote: string;
+  /** normalizeForMatch(quote)，用于搜索比较 */
+  quoteNorm: string;
+  /** sha256("tv:quote:v1\n" + normalizeForChapterHash(quote)) */
+  quoteHash: HashHex;
+  /** 所在章节的正文指纹章节 hash；旧数据补算前可为空 */
+  chapterHash?: HashHex;
+  chapterIndexHint?: number;
+  chapterHrefHint?: string;
+  chapterTitle?: string;
+  /** 在目标章节 normalizeForMatch 全文中的位置（Unicode 标量偏移，0-based） */
+  position?: { offset: number; occurrence: number; charLength: number };
+  /** 选区前/后文，normalizeForMatch 后各取最多 48 个标量 */
+  contextBefore?: string;
+  contextAfter?: string;
+  contextBeforeKey?: HashHex;
+  contextAfterKey?: HashHex;
+  /** 生成此锚点时的版本和 CFI；CFI 只属于这一版本 */
+  originFileHash?: HashHex;
+  originCfi?: string;
+  originPercent?: number;
+  normalizerVersion: typeof NORMALIZER_VERSION;
+}
+
+export type PlacementStatus = "located" | "relocated" | "pending";
+export type RelocationFailureReason =
+  | "edition-missing"
+  | "chapter-missing"
+  | "chapter-unreadable"
+  | "invalid-cfi"
+  | "text-not-found"
+  | "ambiguous-context"
+  | "ambiguous-occurrence"
+  | "insufficient-anchor";
+
+export interface Placement {
+  editionFileHash: HashHex;
+  status: PlacementStatus;
+  /** status 为 located/relocated 时必填 */
+  cfi?: string;
+  chapterIndex?: number;
+  chapterHref?: string;
+  chapterTitle?: string;
+  percent?: number;
+  method?: "exact-cfi" | "text-context" | "text-unique" | "manual" | "legacy-cfi";
+  reason?: RelocationFailureReason;
+  /** 该定位结果最后一次被某个设备写入的版本信息，合并时按此 LWW */
+  hlc: HybridClock;
+  deviceId: DeviceId;
+  updatedAt: number;
+}
+
+// ---------- 批注版本 DAG ----------
+export type RevisionOp = "create" | "edit" | "delete" | "merge";
+export type RevisionSource =
+  | "reader"
+  | "annotation-panel"
+  | "ai"
+  | "dictionary"
+  | "migration-v1"
+  | "manual-merge";
+
+export interface AnnotationRevision {
+  /** 全局唯一且只增：`${deviceId}:${seq}` */
+  revId: string;
+  deviceId: DeviceId;
+  hlc: HybridClock;
+  updatedAt: number;
+  createdAt?: number; // 仅 create 时有意义；其它版本沿用逻辑实体的创建时间
+  source: RevisionSource;
+  /** 本版本基于哪些版本修改；创建时 []；普通编辑 [当前看到的 head]；手动合并 [所有 heads] */
+  parents: string[];
+  op: RevisionOp;
+  /** 非 delete 时的完整可变字段快照 */
+  color?: string;
+  note?: string;
+  fav?: boolean;
+  dictionary?: import("../dictionary/stardict").DictionarySnapshot;
+  mergedFrom?: string[];
+}
+
+export interface AnnotationConflict {
+  kind: "note-diverged" | "delete-vs-edit";
+  /** 当前所有彼此不覆盖的 head 版本 id，排序后输出 */
+  heads: string[];
+  deletionRevIds?: string[];
+  /** 冲突涉及的不同笔记文本（去重后，按确定性顺序） */
+  noteVersions?: string[];
+}
+
+export interface Annotation {
+  /** 逻辑 id：新记录 = "ann_" + selectionKey.slice(0,32)；旧记录可能保留原 id 并记入 aliases */
+  id: string;
+  anchor: Anchor;
+  /** 由章节/原文/位置计算出的选择键（见 §3.2） */
+  selectionKey: string;
+  /** 所有分片合并后的版本并集，按 revId 排序 */
+  revisions: AnnotationRevision[];
+  /** 各版本（edition）的定位缓存，合并时同一 edition 按 hlc/deviceId LWW */
+  placements: Record<HashHex, Placement>;
+  /** 迁移/去重前的旧 id 别名 */
+  aliases?: string[];
+  createdAt: number;
+  createdBy: DeviceId;
+  /** 仅当存在冲突时出现；不存“单一当前版本”，由 resolver 按 heads 计算 */
+  conflict?: AnnotationConflict;
+}
+
+// ---------- 书签 ----------
+export type BookmarkRevisionOp = "create" | "delete";
+export interface BookmarkRevision {
+  revId: string;
+  deviceId: DeviceId;
+  hlc: HybridClock;
+  updatedAt: number;
+  parents: string[];
+  op: BookmarkRevisionOp;
+}
+
+export interface Bookmark {
+  id: string; // "bm_" + bookmarkKey.slice(0,32)
+  anchor: Anchor; // 点位置时 quote/position 可为点锚
+  bookmarkKey: string;
+  revisions: BookmarkRevision[];
+  placements: Record<HashHex, Placement>;
+  aliases?: string[];
+  createdAt: number;
+  createdBy: DeviceId;
+  deletedAt?: number;
+}
+
+// ---------- 进度 ----------
+export interface ProgressRecord {
+  deviceId: DeviceId;
+  hlc: HybridClock;
+  at: number;
+  /** EPUB 为 CFI；所属版本由 editionFileHash 标明 */
+  loc: string;
+  percent: number;
+  editionFileHash?: HashHex;
+  chapterHash?: HashHex;
+  /** 可选的跨版本定位锚点（设置进度时若有章节文本缓存可顺便生成） */
+  anchor?: Pick<Anchor, "quote" | "quoteNorm" | "quoteHash" | "chapterHash" | "position" | "contextBefore" | "contextAfter">;
+  updatedAt: number;
+}
+
+export interface ProgressState {
+  byDevice: Record<DeviceId, ProgressRecord>;
+  latest?: ProgressRecord; // 按 (hlc.wall, hlc.counter, deviceId) 最大
+  local?: ProgressRecord;
+}
+
+// ---------- 同步分片（每个设备只写自己的文件） ----------
+export interface EditionManifest {
+  fileHash: HashHex;
+  size: number;
+  content: ContentIdentity;
+  hints: IdentityHints;
+  addedAt: number;
+  addedBy: DeviceId;
+  /** 预留 Drive 扩展位，本阶段不写入 */
+  remote?: RemoteFileRef;
+}
+
+export interface RemoteFileRef {
+  provider: "google-drive";
+  fileId?: string;
+  revision?: string;
+  modifiedTime?: number;
+  lastSyncedAt?: number;
+}
+
+export interface BookMetaContribution {
+  /** 只有用户手改标题才写这里；自动提取的元数据放 EditionManifest.hints */
+  titleOverride?: FieldStamp<{ title: string; originalTitle?: string } | null>;
+  authorOverride?: FieldStamp<string>;
+  fav?: FieldStamp<boolean>;
+  folder?: FieldStamp<string | null>;
+  deleted?: FieldStamp<boolean>; // true = 所有设备删除书籍的墓碑
+}
+
+/** 用户确认的“同一本书”手工链接；默认不创建，可撤销 */
+export interface ManualWorkLink {
+  id: string;          // "wl_" + sha256(sorted(bookIdA, bookIdB)).slice(0, 32)
+  bookIdA: BookId;
+  bookIdB: BookId;
+  hlc: HybridClock;
+  deviceId: DeviceId;
+  updatedAt: number;
+  deleted?: boolean;
+}
+
+export interface AuthoredAnnotationRecord {
+  id: string;
+  anchor: Anchor;
+  /** 本设备新增/编辑/删除过的版本（只存本设备 auth 的 revisions） */
+  revisions: AnnotationRevision[];
+  /** 本设备算出的定位缓存，按 editionFileHash 存 */
+  placements?: Record<HashHex, Placement>;
+  aliases?: string[];
+}
+
+export interface AuthoredBookmarkRecord {
+  id: string;
+  anchor: Anchor;
+  revisions: BookmarkRevision[];
+  placements?: Record<HashHex, Placement>;
+  aliases?: string[];
+}
+
+export interface DeviceBookShard {
+  schemaVersion: typeof BOOK_SHARD_SCHEMA_VERSION;
+  kind: "device-book";
+  bookId: BookId;
+  deviceId: DeviceId;
+  updatedAt: number;
+  hlc: HybridClock;
+  meta: BookMetaContribution;
+  editions: EditionManifest[];
+  annotations: AuthoredAnnotationRecord[];
+  bookmarks: AuthoredBookmarkRecord[];
+  manualLinks?: ManualWorkLink[];
+}
+
+export interface DeviceProgressShard {
+  schemaVersion: typeof BOOK_SHARD_SCHEMA_VERSION;
+  kind: "device-progress";
+  bookId: BookId;
+  deviceId: DeviceId;
+  updatedAt: number;
+  hlc: HybridClock;
+  progress: ProgressRecord;
+}
+
+// ---------- 合并结果 ----------
+export interface MergedBook {
+  bookId: BookId;
+  baseTitle: string;
+  baseAuthor: string;
+  titleOverride?: FieldStamp<{ title: string; originalTitle?: string } | null>;
+  authorOverride?: FieldStamp<string>;
+  fav: boolean;
+  folder?: string;
+  deleted: boolean;
+  deletedHlc?: HybridClock;
+  editions: EditionManifest[];
+  manualLinks?: string[]; // 合并后的已确认同书关系目标 bookId
+}
+
+export interface MergeInput {
+  bookId: BookId;
+  shards: DeviceBookShard[];
+  progressShards: DeviceProgressShard[];
+  localDeviceId: DeviceId;
+}
+
+export interface MergeOutput {
+  book: MergedBook;
+  annotations: Annotation[];
+  bookmarks: Bookmark[];
+  progress: ProgressState;
+  /** 旧 id / 别名 → 规范 id */
+  aliasMap: Record<string, string>;
+  /** 合并过程中发现的数据完整性问题（不静默丢弃） */
+  diagnostics: string[];
+}
+```
+
+### 2.4 设备本地元数据
+
+- 文件：`appDataDir/device.json`（**在同步根 `books/` 之外**，不上传 Drive）。
+- 字段：
+
+```ts
+export interface DeviceFile {
+  schemaVersion: 2;
+  kind: "device";
+  deviceId: DeviceId;        // "dev_" + crypto.randomUUID()
+  createdAt: number;
+  hlc: HybridClock;          // 本机已发出的最大 HLC
+  nextSeq: number;           // 下一个 revision 序号（从 1 开始）
+}
+```
+
+- 生成时机：v2 启动/迁移最先执行 `ensureDevice()`；不存在则生成并原子写入（临时文件 + rename），已存在则直接复用，永不因重启/升级改变。
+- 逻辑时钟（HLC）：
+  - 本机每次写 revision 时：`wall = max(Date.now(), last.wall)`；若 `wall === last.wall` 则 `counter = last.counter + 1`，否则 `counter = 0`；写回 `device.json`（可与数据写入一起批量落盘，注意失败时不丢单调性）。
+  - 读取远端分片时 `observe(hlc)`：`wall = max(local.wall, remote.wall)`；相等时 `counter = max(local.counter, remote.counter)`。
+  - 比较：`compareVersion(a, b)` 依次比较 `hlc.wall`、`hlc.counter`、`deviceId` 字典序，结果完全确定。
+- `revId = `${deviceId}:${nextSeq}``；`deviceId` 含 `dev_` 和 UUID，JSON 字符串中安全；不用于文件名（分片文件名用 `deviceId` 是安全的：字母数字、`-`、`_`）。
+- **禁止**在 `device.json` 或任何同步分片保存平台路径、`navigator.platform` 之类的平台判断；共享层不得新增平台检测（`tests/platform.test.cjs` 会失败）。
+- 备份恢复/整机复制导致两台机器共用同一个 `device.json` 时，两端会写同一个分片文件。本阶段默认要求：手动恢复备份到另一台机器时在设置里“重置设备标识”（一次性重新生成 `deviceId`，旧分片保留只读合并）；完整检测方案列为开放问题。
+
+### 2.5 Schema v2 存储文件布局
+
+```text
+appDataDir/
+├── device.json                              # 本机设备元数据（不上传）
+├── state/                                   # 本机状态/缓存（不上传）
+│   ├── library.v2.json                      # 本地书架物化视图 + 本机字段（路径、可用性、缓存）
+│   ├── migration.json                       # v2 迁移完成标记 / 备份引用 / 最近检查时间
+│   ├── migrate.lock                         # 迁移期间存在；崩溃恢复用
+│   ├── stats.json                           # 原 books/stats.json 迁入，仅本机
+│   └── covers/<bookId>.cover                # 本地封面缓存（可从本地文件重新生成）
+├── backups/                                 # 本机备份（不上传）
+│   ├── v1-20261105T091500Z/
+│   │   ├── manifest.json
+│   │   └── source/                          # 迁移前的 v1 books/ 原始文件
+│   └── sync-20261105T091500Z/
+│       ├── manifest.json
+│       ├── device.json
+│       ├── state/library.v2.json
+│       └── sync/                            # 同步分片 JSON 快照（不含 .epub 二进制）
+└── books/                                   # 同步根（未来的 Drive 同步/上传范围）
+    ├── files/
+    │   └── <fileHash>.epub                  # 内容寻址的 EPUB 正文；不可变
+    └── sync/
+        └── books/
+            └── <bookId>/
+                ├── <deviceId>.json          # DeviceBookShard（meta/editions/annotations/bookmarks）
+                └── progress.<deviceId>.json # DeviceProgressShard（该设备最近进度）
+```
+
+说明：
+
+1. **`books/library.json`（v1）在 v2 不再使用**：本地书架索引移到 `state/library.v2.json`；同步的书目元数据在各设备的 `DeviceBookShard.meta` 中。这样 Drive 同步 `books/` 时不会有两端同时覆盖同一份 `library.json`。
+2. **空目录/临时文件**：所有写入都先写 `*.tmp.<pid>.<rand>` 再 rename；写 JSON 时按逻辑路径串行化（沿用并扩展现有 `fileWrites` 队列）。`.tmp` 文件不应留在同步根最终状态；提交前清理/忽略。
+3. **本地只读缓存**：`pagination`、`pageMap`、`tocMap`、封面、`legacyId`、`sourcePath`、`filePath`、`availability` 全部属于 `state/library.v2.json` / `state/covers/`，绝不写入 `DeviceBookShard`。这样 `DeviceBookShard` 可安全跨 Windows/macOS/Drive 传输。
+4. **本地 `state/library.v2.json` 形态**：
+
+```ts
+export type EditionAvailability = "local" | "missing" | "pending-download";
+
+export interface LocalEditionState {
+  fileHash: HashHex;
+  /** 本机绝对路径，仅本机状态；不写入同步分片 */
+  localPath?: string;
+  sourcePath?: string;
+  mtime?: number;
+  size?: number;
+  availability: EditionAvailability;
+  lastVerifiedAt?: number;
+  remote?: RemoteFileRef; // 为 Drive 文件状态预留
+}
+
+export interface LocalBook {
+  bookId: BookId;
+  legacyIds: string[];
+  activeEditionHash?: HashHex;
+  hiddenOnThisDevice?: boolean;
+  editions: Record<HashHex, LocalEditionState>;
+  caches?: {
+    pagination?: { editionFileHash: HashHex; signature: string; perSpine: number[] };
+    pageMap?: { editionFileHash: HashHex; sig: string; paths: string[]; multi?: number[] };
+    tocMap?: Record<string, string>;
+  };
+  /** v1 PDF 或迁移失败的本地遗留书：不参与同步 */
+  legacyLocal?: {
+    kind: BookKind;
+    legacyId: string;
+    title: string;
+    author: string;
+    filePath?: string;
+    annotations?: Highlight[];
+    bookmarks?: Bookmark[];
+    progress?: { loc?: string; percent?: number; at: number };
+  };
+}
+
+export interface LocalLibraryState {
+  schemaVersion: 2;
+  deviceId: DeviceId;
+  updatedAt: number;
+  books: Record<BookId, LocalBook>;
+}
+```
+
+书籍文件同步状态只存在本机 `LocalBook.editions[fileHash].availability`（不写进同步分片，因为“本机有没有这个文件”是设备事实）：
+
+- `local`：本机 `books/files/<fileHash>.epub` 存在且通过 `sync_verify_edition`（或刚安装时验过的哈希）；
+- `missing`：同步分片/书架元数据里有这个 edition，但本机没有对应文件；
+- `pending-download`：未来 Drive 集成已知道远端有该文件、等待下载/占位（本阶段只保留枚举、`remote?: RemoteFileRef` 字段与 UI 文案位置，不实现下载）。
+
+转换时机：导入/迁移/下载完成并校验 → `local`；本机移除/文件被外部删除/校验失败 → `missing` 或 `pending-download`；Drive 同步引擎后续在 `LocalBook.remote` 写入 `fileId/revision/modifiedTime` 并更新 availability。
+
+5. **浏览器开发后端**（非桌面主路径）：仍保持 `isTauri === false` 分支，用 `localStorage` / IndexedDB 模拟上述 shard 与本地状态（键名如 `tauriview.library.v2`、IndexedDB `sync-shards`）；不参与 Drive 同步，不要求生产迁移；但纯转换/合并函数与桌面端共用。
+
+6. **兼容视图 `BookMeta`**：`listBooks()` 返回的仍是原 `BookMeta` 形状（`id` 即稳定 `bookId`），附加 v2 字段：
+
+```ts
+export interface BookMeta {
+  // v1 兼容字段（含义保持）
+  id: string;                 // = bookId
+  title: string;
+  author: string;
+  kind: BookKind;
+  size: number;
+  addedAt: number;
+  mtime?: number;
+  filePath?: string;          // 本机激活 edition 的绝对路径（仅本机）
+  sourcePath?: string;
+  pagination?: { signature: string; perSpine: number[] };
+  pageMap?: { sig: string; paths: string[]; multi?: number[] };
+  fav?: boolean;
+  folder?: string;
+  tocMap?: Record<string, string>;
+  titleEdited?: boolean;
+  originalTitle?: string;
+  // v2 新增
+  legacyIds?: string[];
+  syncable: boolean;          // EPUB = true；PDF/遗留 = false
+  activeEditionHash?: HashHex;
+  content?: ContentIdentity;
+  hints?: IdentityHints;
+  editions: Array<{
+    fileHash: HashHex;
+    size: number;
+    availability: EditionAvailability;
+    addedAt: number;
+    hints: IdentityHints;
+  }>;
+}
+```
+
+`Highlight` / `Bookmark` 保持 v1 字段不变，v2 只追加**可选** `sync` 字段，旧代码不读它也能正常工作；新 UI 通过它读取锚点、冲突、多版本与待定位状态：
+
+```ts
+export interface NoteVersionView {
+  revId: string;
+  note?: string;
+  deviceId: DeviceId;
+  updatedAt: number;
+  isHead: boolean;
+}
+
+export interface HighlightSyncView {
+  anchor: Anchor;
+  selectionKey: string;
+  placements?: Record<HashHex, Placement>;
+  pending?: boolean;
+  pendingReason?: RelocationFailureReason;
+  conflict?: AnnotationConflict;
+  noteVersions?: NoteVersionView[];
+  aliases?: string[];
+}
+
+export interface BookmarkSyncView {
+  anchor: Anchor;
+  bookmarkKey: string;
+  placements?: Record<HashHex, Placement>;
+  pending?: boolean;
+  pendingReason?: RelocationFailureReason;
+  aliases?: string[];
+  /** 并发删除/新建提示，不阻塞展示 */
+  deleteConflict?: boolean;
+}
+```
+
+即：
+
+```ts
+export interface Highlight {
+  dictionary?: import("../dictionary/stardict").DictionarySnapshot;
+  id: string;
+  cfi: string;
+  text: string;
+  color: string;
+  note?: string;
+  chapter?: string;
+  percent?: number;
+  fav?: boolean;
+  createdAt: number;
+  updatedAt?: number;
+  sync?: HighlightSyncView; // v2 追加
+}
+
+export interface Bookmark {
+  id: string;
+  cfi: string;
+  chapter?: string;
+  percent: number;
+  createdAt: number;
+  sync?: BookmarkSyncView; // v2 追加
+}
+```
+
+---
+
+## 3. 合并与冲突判定算法
+
+### 3.1 纯函数契约与不变量
+
+```ts
+export function mergeBook(input: MergeInput): MergeOutput;
+```
+
+要求（实现和测试都要覆盖）：
+
+- **无副作用**：不读文件、不调用 `Date.now()`、`crypto.randomUUID()`、不访问 localStorage/网络/平台 API。
+- **顺序无关（交换律/结合律）**：对任意分片顺序、重复分片（相同 `deviceId` 的同一分片重复传入，或 Drive 冲突副本两份都传入）输出语义相同；内部先按 `deviceId` + 分片规范化内容排序，再按 `revId` 去重。
+- **幂等**：同一组输入重复调用得到逐字节相同的规范 JSON；把合并结果再次与同一组输入合并不产生新版本/新墓碑/新重复记录。
+- **不丢内容**：任何输入分片中的 `note` 文本要么出现在结果的有效 heads / `conflict.noteVersions` 中，要么作为 `delete` 之前的祖先版本保留在 `revisions` 中；任何无法归类的损坏记录进入 `diagnostics`，不静默丢弃。
+- **输出排序确定**：`annotations` 按 `(createdAt, id)` 升序；`bookmarks` 按 `(createdAt, id)` 升序；`editions` 按 `fileHash` 升序；`revisions` 按 `revId` 字典序；`diagnostics` 排序；`aliasMap` 键排序。
+- **输入校验**：`schemaVersion > 2` 的分片不能被当前版本误读，应拒绝并返回诊断（升级应用前只读/提示），不尝试猜测新字段语义；缺字段的旧分片按默认值补齐。
+
+### 3.2 去重键：同一条高亮/笔记怎么判定相等
+
+把一个“选区”看作不可变事实：原文 + 所在章节正文 + 在章节中的位置。由此定义：
+
+```text
+positionKey =
+  position ? `${position.offset}:${position.occurrence}:${position.charLength}`
+  : (contextBeforeKey || contextAfterKey) ? `ctx:${contextBeforeKey ?? ""}:${contextAfterKey ?? ""}`
+  : `legacy:${originFileHash ?? ""}:${originCfi ?? ""}`
+
+selectionKey = sha256Hex("tv:selection:v1\n" + [
+  anchor.chapterHash ?? "unknown",
+  anchor.quoteHash,
+  positionKey
+].join("\n"))
+
+annotation.id = "ann_" + selectionKey.slice(0, 32)   // 新记录确定性 id
+```
+
+- `quoteHash = sha256Hex("tv:quote:v1\n" + normalizeForChapterHash(quote))`（空白差异不敏感）。
+- `position.offset`/`occurrence`/`charLength` 都基于目标章节 `normalizeForMatch` 后的文本，用 **Unicode 标量偏移**（JS 侧用 `[...str]`/码点数组换算，避免 UTF-16 与 Rust 标量计数不一致）。`occurrence` 是该 quote 在章节中第几次出现（0-based），解决同一句在同一章重复出现时被误去重的问题。
+- `sameSelection(a, b)`（兼容 v1/旧锚点）按以下优先级判定，命中即视为同一选区：
+  1. 两者都有完整 `chapterHash + quoteHash + position`：`selectionKey` 相等；
+  2. 两者 `chapterHash`、`quoteHash` 相等，且 `position` 相等 → 相等；
+  3. 两者 `chapterHash`、`quoteHash` 相等，且非空 `contextBefore/After` 的 key 都相等 → 相等；
+  4. 两者 `originFileHash`、`originCfi`、`quoteHash` 相等（同一版本上的同一 CFI 选区）→ 相等；
+  5. 否则视为不同选区（宁可保留两条，也不误并丢内容）。
+- 书签的 key：
+  ```text
+  bookmarkKey = sha256Hex("tv:bookmark:v1\n" + [anchor.chapterHash ?? "unknown", positionKey].join("\n"))
+  bookmark.id = "bm_" + bookmarkKey.slice(0, 32)
+  ```
+  其中 `positionKey` 使用与 §3.2 相同的定义（点书签的 `position.charLength` 取 1 或按实际规范化区间长度；旧书签无位置时落到 `legacy:<fileHash>:<cfi>`）。同一位置两端都加书签 → 同 id 自动去重；不同位置/章节 → 各自保留。旧书签打开书后补算位置再升级 key（迁移映射保留 alias）。
+- 当合并遇到 `sameSelection` 但 id 不同的记录（典型是 v1 随机 id 或一端锚点不完整）：
+  - 若能由完整锚点算出确定性 id，用该 id；否则取所有候选 id 中字典序最小者作为规范 id；
+  - 其余 id 进入 `aliases`（以及 `aliasMap`），保证 UI/导出对旧 id 的引用仍可解析；
+  - 若之后补全锚点导致规范 id 变化，所有设备用同一规则重算会得到相同结果（输入集合相同时）。
+- 完整性冲突：同 `id` 但选区明显不同（同一 `selectionKey` 不可能发生，除非损坏/手工改文件）→ 不合并，保留两条并各加诊断；同 `revId` 但内容不同 → 不静默覆盖，两条都保留并加诊断（按内容哈希后缀区分）。
+
+### 3.3 批注的 revision DAG、有效状态与冲突
+
+每个批注是一个版本有向无环图（DAG）：
+
+- 创建：`op: "create", parents: []`；
+- 编辑（颜色/笔记/收藏/词典快照）：`op: "edit", parents: [当前看到的 head revId]`（或 `[heads]` 若用户在冲突面板基于全部版本合并前先做编辑，推荐用显式 API 传 `baseRevIds`）；
+- 删除：`op: "delete", parents: [当前看到的 heads]`（不携带内容，但祖先仍保留在 DAG 中）；
+- 手动合并：`op: "merge", parents: [所有分歧 heads 的 revId]，mergedFrom: [...]`，payload 是用户合并后的快照。
+
+合并器对同一逻辑批注的所有分片 revisions 做：
+
+1. 按 `revId` 并集；校验 `parents`（父版本不存在/已被清理时视作外部根，继续解析并在诊断记录，不崩溃）。
+2. **heads** = 在并集中没有被任何版本作为 `parents` 引用的版本；按 `(hlc.wall, hlc.counter, deviceId, revId)` 排序。
+3. 分类：`activeHeads = heads.filter(op !== "delete")`，`deleteHeads = heads.filter(op === "delete")`。
+4. 状态判定（对应需求规则）：
+
+| 情况 | 判定 | 展示/后续 |
+| --- | --- | --- |
+| `activeHeads` 为空且 `deleteHeads` 非空 | 已删除（墓碑生效） | `loadAnnotations` 默认不返回；墓碑保留，供合并不复活 |
+| `activeHeads` 非空且 `deleteHeads` 为空 | 正常活跃 | 见下面多 head 判定 |
+| 同时有 `activeHeads` 与 `deleteHeads` | **删除 vs 修改冲突**：不执行删除，保留所有活跃内容；`conflict.kind = "delete-vs-edit"`，列出 `deletionRevIds` | UI 提示“另一端已删除这条批注，是否仍删除？”。用户选“保留修改”→ 写 `edit`/`merge` 版本，`parents = 所有 heads`（含删除 head）；用户选“确认删除”→ 写 `delete` 版本，`parents = 所有 heads`；两者都会成为唯一新 head，冲突消除 |
+| 多个活跃 heads 且内容快照相同（忽略 HLC/来源） | 无内容冲突，收敛 | 颜色/fav 等字段若不同按字段 LWW（见下） |
+| 多个活跃 heads，`note` 文本存在 ≥2 个不同值（含“有人清空/没有笔记”与“有笔记”的差异时，以非空笔记为冲突内容） | **笔记分歧**：保留所有不同笔记版本，`conflict.kind = "note-diverged"`；`noteVersions` 列出不同非空文本；不选单一“正确笔记”覆盖 | UI 显示多个版本，提供“选用此版本 / 合并编辑 / 保留全部”；“合并编辑”写 `op: "merge", parents: heads` |
+| 多个活跃 heads，仅 `color/fav/dictionary` 不同而 `note` 一致 | 非内容冲突：`note` 取一致值；`color/fav` 按 `(hlc, deviceId)` 最大的 head 取值；所有版本仍保留在 `revisions` | 无弹窗；`fav` 可同样按 LWW，或 `fav = OR(heads)`？默认 LWW，理由：取消收藏也是明确操作，需可逆 |
+
+补充细节：
+
+- 笔记内容比较使用**原始文本**（不 trim 掉用户换行/空格），空串与 `undefined` 视为“无笔记”；`note = ""` 也归一化为 `undefined`（当前 UI 保存时 `trim() || undefined`）。
+- 多版本的具体返回方式：`Annotation.revisions` 保留全量；`materializeHighlight` 额外生成：
+
+```ts
+export interface AnnotationView {
+  id: string;
+  effective: { color: string; note?: string; fav: boolean; dictionary?: DictionarySnapshot } | null;
+  noteVersions: NoteVersionView[];
+  conflict?: AnnotationConflict;
+  placements: Record<HashHex, Placement>;
+  pending: boolean;
+}
+```
+
+  - 单 head 时 `noteVersions` 只有一个 head；分歧时列出所有不同 notes 对应的 heads（同文本的多个 heads 只展示一份但 `conflict.heads` 保留全部）。
+  - `effective.note`：单 head 用该 head；分歧时取确定性排序第一个 head 的 note 仅用于“旧 UI 兼容字段”，新 UI 必须读取 `noteVersions/conflict` 并显式展示全部；数据层不丢任何版本。
+- 删除墓碑保留规则见 §3.7。
+- 词典/AI 快照（`dictionary`）跟随完整快照保留在 revision 中；不参与冲突判定，取最大 head 的值，旧版本仍留在 DAG。
+
+### 3.4 书签合并
+
+- 每设备分片的 `AuthoredBookmarkRecord` 只放本设备创建的 `create`/`delete` 版本。
+- 按 `sameSelection`/`bookmarkKey` 分组，revisions 并集，计算 heads：
+  - 有活跃 head → 书签存在；`createdAt` 取所有 `create` 版本中最早；`createdBy` 取对应设备；
+  - 只有 delete heads → 墓碑删除，不展示（保留直到墓碑清理条件满足）；
+  - 活跃 head + delete head 并存（两端并发：一端删除、一端新建/未删）→ 保留书签，并在 UI 标记一次“另一设备曾删除”，用户删除时再写一个覆盖全部 heads 的 `delete` 版本。书签没有用户文本，不阻塞阅读；但不会静默丢失新加的书签。
+- 同一位置两端都加书签：同 `bookmarkKey`/同 id，合并为一条，取最早 `createdAt`。
+- 不同位置全部保留，按 `createdAt` 排序供 UI 展示。
+
+### 3.5 进度合并与展示（保留两端阅读位置）
+
+- 进度是**按设备各自的最新位置**，不是单一冲突字段：
+  - 每个 `progress.<deviceId>.json` 只保存该设备自己的最新 `ProgressRecord`；
+  - 合并 `byDevice`：同一 `deviceId` 取 HLC 较大者（同 device 正常只会有一个文件；若因复制出现多个按 HLC 选最大，并在诊断记录）；
+  - 不同设备全部保留在 `byDevice` 中。
+- `progress.latest` = 所有设备中按 `(hlc.wall, hlc.counter, deviceId)` 最大的记录。
+- `progress.local` = `byDevice[localDeviceId]`（没有则为空）。
+- UI 展示/衔接：
+  - 书架卡片进度条、首页“继续阅读”：单设备时与现状一致；多设备时默认显示 `latest`（最新阅读位置），并可提示设备数；
+  - 打开书时的起始位置：本机有 `local` 进度时优先从本机位置继续（符合“在哪个设备读到哪”），没有本机进度时用 `latest`；
+  - 若本机当前激活 edition 与进度记录的 `editionFileHash` 不同：优先用 `progress.anchor` 重定位；没有锚点则退回到按 `percent` 映射到当前版本（标记为近似，不修改进度数据）；重定位逻辑复用 §4 的点位置重定位；
+  - 批注页/进度详情预留 `listProgress(bookId)` 返回各设备 `{deviceId, percent, at, isLocal}`，后续 UI 可以列出“设备 A 读到 32%、本机读到 58%”；本阶段至少保证数据结构不丢任一端。
+- 写入频率：现有 `onRelocated` 每次翻页都调 `setProgress`。v2 中 `setProgress` 写入自己的 `progress.<deviceId>.json`，必须做内存合并 + 防抖（建议 1000–1500ms）并在 `flushStorage()`/切书/关窗时强制落盘；避免每个翻页都写完整书 shard 或整份 `library.json`。
+
+### 3.6 书目元数据合并
+
+- `EditionManifest` 按 `fileHash` 并集；同 `fileHash` 出现不同指纹时：同字节文件理论上应一致，若 `contentIdentity` 不同则保留算法版本更新/输入更完整的一份并写诊断，不覆盖文件。
+- 基础 `title/author` 来自 `editions` 中确定性选出的主 edition（例如 `addedAt` 最早，再按 `fileHash` 字典序），不存自动提取值到 `meta`，避免两端打开时自动元数据互相覆盖。
+- 用户编辑只写入 `titleOverride` / `authorOverride` 的 `FieldStamp`；合并按字段取 `(hlc.wall, hlc.counter, deviceId)` 最大者。`originalTitle` 随 `titleOverride` 一起保存；重置标题也产生一个新 stamp，`titleOverride.value = null` 表示“恢复自动标题”，更新 HLC 的 `null` stamp 会覆盖旧 override。
+- `fav`、`folder` 各自独立 `FieldStamp`（LWW）。
+- `deleted` 书籍墓碑同样用 `FieldStamp<boolean>`：true 隐藏书；用户显式重新导入/恢复写更新的 false stamp 复活。删书墓碑只影响书架显示和同步存在性，不自动删除任何批注/书签/进度分片（见 §7）。
+- 手工同书链接（`ManualWorkLink`，需用户确认才写）：按 `id`（两个 bookId 排序后哈希）去重，按 HLC LWW 其 `deleted` 状态；合并视图聚合关联书的批注/进度展示但不改写任何一方的 `bookId`、edition 和原始数据；可撤销（写 `deleted: true` 的新记录）。
+
+### 3.7 墓碑保留多久与清理
+
+- 批注删除版本与书签删除版本都是墓碑，保留在对应设备分片的 `revisions` 中。
+- 默认策略：**不自动清理**（体积很小，换来绝对不会把离线设备的旧批注复活）。
+- 可选的 `pruneTombstones(shard, { now, knownDevices, force? })`（用户主动“清理历史”或维护任务）满足以下**全部**条件才移除：
+  1. 墓碑版本及其祖先链的最早时间距 `now` ≥ `TOMBSTONE_MIN_AGE_DAYS`（180 天）；
+  2. 所有已知设备（`knownDevices` 来自本机观察到的全部 `deviceId` 分片及其 `updatedAt`/最大 HLC）的最新水位 HLC 都 ≥ 该墓碑 HLC；
+  3. 该墓碑不是当前唯一让某活跃版本被覆盖的解析依据（即清理后不会有旧 create 版本重新成为 head；实现上先计算“若删除墓碑，保留的 create 版本集合”，若会产生复活则拒绝清理）。
+- 不满足条件（尤其存在未知/长期离线设备）时一律保留；不设会强制删除未知设备的硬超时。用户可在设置中显式“强制清理已同步设备的旧墓碑”，执行前做一次本地备份并列出数量。
+
+### 3.8 合并器伪代码
+
+```text
+mergeBook(input):
+  normalize/validate shards (schemaVersion <= 2), sort by deviceId
+  group diagnostics
+  bookMeta = mergeMeta(shards)                # field stamps + edition union + deleted
+  annotations = groupBySelectionLegacyAware(flatten shards.annotations)
+  for each annotation group:
+      union revisions by revId (detect conflicting duplicate revId)
+      merge anchors (most complete; fill missing fields; flag conflicts)
+      merge placements per editionFileHash by (hlc, deviceId)
+      compute heads / activeHeads / deleteHeads
+      deleted = activeHeads.empty && deleteHeads.nonempty
+      if deleted: mark tombstone; keep revisions
+      else:
+          if deleteHeads.nonempty -> conflict delete-vs-edit (active kept)
+          if activeHeads.length > 1:
+              notes = distinct non-empty note values
+              if notes.size > 1 -> conflict note-diverged; keep all revision info
+              else resolve color/fav/dict by deterministic field LWW
+          compute effective snapshot + id/aliases
+  bookmarks = mergeBookmarks(flatten)
+  progress = mergeProgress(progressShards)
+  return deterministic ordering of all arrays
+```
+
+### 3.9 合并触发时机与写回
+
+- 本地每次写操作只追加自己的版本到自己的分片（`sync/books/<bookId>/<deviceId>.json`），不修改其他设备文件。
+- Drive 同步把其他设备的 `<deviceId>.json` 拉到本地后，`initStorage()`、打开书、以及未来的同步回调调用 `mergeBook` 重新物化本地视图；不重写远端分片。
+- 合并结果不直接回写为新的数据记录（否则重复合并不幂等）；它只缓存到内存/`state/library.v2.json` 的物化部分，下次继续从分片计算。若需要“本机补齐远端版本”，那是后续同步引擎/手动操作创建的显式 revision，不属于纯合并器。
+
+---
+
+## 4. EPUB 重定位方案
+
+### 4.1 章节正文指纹与规范化的精确规则
+
+**目标**：同一本书不同 EPUB 版本只要正文文字实质一致，即使封面、OPF 元数据、压缩方式、HTML 标签/空白/实体写法不同，也能得到相同章节 `textHash` 和相同 `bookId`；同时为选区匹配提供保留词边界的搜索文本。
+
+#### 4.1.1 章节抽取流程（Rust `shared/sync.rs` 与 TS 测试向量共用规范）
+
+1. 打开 EPUB ZIP，读 `META-INF/container.xml` 找 OPF；解析 OPF 的 `<manifest>`/`<spine>`，按 spine 顺序得到章节条目（`linear` 也要保留，`index` 为 0-based）。
+2. 路径解析：相对 OPF 所在目录，处理 `.`/`..` 与 `%XX` 解码；先在 ZIP 条目中精确匹配；找不到时尝试大小写不敏感匹配一次；仍缺则记该章空文本并在诊断标记。
+3. 解码 XHTML 字节：
+   - 有 UTF-8/UTF-16 BOM 按 BOM；XML 声明有 `encoding` 则按声明（支持 UTF-8/UTF-16LE/BE/ISO-8859-1/GB18030 常见编码）；否则默认 UTF-8；
+   - 解码失败按 UTF-8 lossy（替换为 U+FFFD）；结果必须确定，不能因平台不同而不同。
+4. 解析为容错 XML/HTML 树；解析失败则退化为去标签文本抽取（先剥离 `<!-- -->`、`<script>`/`<style>` 内容，再解码实体、去标签）。解析成功时：
+   - 跳过元素及其子树：`head, script, style, noscript, template, nav, rt, rp`；
+   - 跳过带 `hidden` 属性、`aria-hidden="true"`、内联样式含 `display:none`/`display: none` 的元素（与 `reading-index.ts` 的 `OMIT` 对齐）；
+   - 文本节点原样收集；`<br>` 与块级边界（`p, div, li, h1..h6, blockquote, pre, td, th, tr, section, article, header, footer, aside, figure, figcaption, dt, dd` 等）在文本中插入一个空格分隔符（供 `normalizeForMatch` 保留词边界；哈希规范化随后会去掉空白，因此边界插入差异不影响 `textHash`）；
+   - 解码实体（`&nbsp;`、`&#x...;`、命名实体等）为对应字符；不收集 `img` 的 `alt`/`title`（避免不同版本图片元数据影响正文）。
+5. 两个规范化函数（顺序固定）：
+
+```text
+normalizeForMatch(s):
+  s = Unicode NFKC(s)
+  remove all chars with Unicode General Category Cf (soft hyphen, ZWJ, BOM...) and Cc
+  replace every run of Unicode whitespace (\s, NBSP) with single ASCII space
+  trim leading/trailing ASCII space
+  return s
+
+normalizeForChapterHash(s):
+  s = normalizeForMatch(s)
+  remove all ASCII spaces and any remaining whitespace
+  return s
+```
+
+说明与取舍：
+
+- **NFKC**（不是 NFC/NFKC_Casefold）：兼容全角/半角、连字、兼容汉字等跨版本排版差异；不做大小写折叠，避免把不同大小写正文当成相同（重定位搜索可做“区分大小写优先、失败后不区分大小写唯一匹配”的二次尝试，但不改变指纹）。显示给用户的 `text`/`quote` 始终保存原始文本（仅 `trim()`），不把 NFKC 结果展示给用户。
+- **去除全部空白后哈希**：HTML 换行、`<span>` 拆分、`p`/`div` 选择差异不会让章节指纹变化；代价是“a b”与“ab”哈希相同，仅用于身份/去重，对阅读内容无害。
+- **`normalizeForMatch` 保留单空格**：用于章节内搜索、选区前后文与 CFI 映射，保留英文词边界和中日韩分段可读性；位置偏移以该字符串的 Unicode 标量计。
+- 字符计数：`charCount` 按 `normalizeForChapterHash(visibleText)`（去空白后、参与 `textHash` 的同一字符串）的 Unicode 标量计数，因此空白/标记差异不会改变 `charCount` 和 `chapterSetDigest`；`position.offset/charLength` 按 `normalizeForMatch` 文本的 Unicode 标量计数。Rust 用 `chars().count()`，TS 用 `[...s].length` / 码点数组；这样 Windows/macOS、Rust/WebView 结果一致（JS 的 `.length` 是 UTF-16 code unit，不能直接用）。
+- 排序：`chapterSetDigest` 中 `${charCount}:${textHash}` 全是 ASCII，按码点/字节序排序结果相同，JS `.sort()` 与 Rust `sort()` 一致。
+
+#### 4.1.2 CFI 与章节锚点的跨版本关系
+
+- CFI 字符串（例如 `epubcfi(/6/6!/4/2/1:0,/6/6!/4/2/1:12)`）只对**生成它的那个 edition 文件字节**有效：它编码了 spine 顺序、XML 路径、节点偏移。
+- 本机读取逻辑继续兼容现状：`percentFor` / `display` / 高亮绘制用当前 edition 的 CFI；但同步记录中 CFI 放在 `Placement.cfi`，并绑定 `Placement.editionFileHash`，**绝不把 CFI 当跨设备/跨版本身份键**。
+- 章节级身份用 `Anchor.chapterHash`（对应目标版本 `ContentIdentity.chapters[].textHash`）；若同一 `bookId` 下两版本正文一致，章节 hash 相同，但 spine 下标/`href` 可能不同，因此定位时必须先在目标版本中按 `chapterHash` 找到章节，再在章节内部定位选区。
+
+### 4.2 重定位步骤（输入：Anchor + 目标 Edition；输出：Placement）
+
+核心纯函数（`src/shared/sync/relocate.ts`）：
+
+```ts
+export interface ChapterTextIndex {
+  /** normalizeForMatch 后的整章文本（保留单空格） */
+  searchText: string;
+  /** 规范化标量边界 → 调用方可映射回 DOM Range/CFI 的句柄（由 DOM 适配器注入） */
+  codePointCount: number;
+}
+
+export interface RelocationCandidate {
+  offset: number;      // 标量偏移
+  occurrence: number;  // 第几次出现
+  before: string;      // 候选处向前取到的已规范化上下文（最多 ANCHOR_CONTEXT_LIMIT 标量）
+  after: string;
+  positionMatch: boolean;
+  contextMatch: "full" | "strong" | "weak" | "none";
+}
+
+export function findRelocationCandidates(
+  anchor: Anchor,
+  chapter: ChapterTextIndex,
+): RelocationCandidate[];
+```
+
+DOM/CFI 适配器（`src/shared/reader/anchor.ts`，可在 `epub.ts` 中调用）：
+
+- `buildChapterTextIndex(doc: Document): { normalized: string; map: TextBoundaryMap }`：按 §4.1 的剔元素/块边界规则遍历 `doc.body`，得到 `normalizeForMatch` 文本，同时记录每个规范化标量边界对应的 `(Node, offset)`，用于把匹配区间还原为 DOM `Range`。
+- `rangeToCfi(range, section)`：用 `new EpubCFI(range, section.cfiBase).toString()` 生成当前版本 CFI。
+- `captureAnchorFromRange(...)`：生成 `Anchor`（含 quote/quoteNorm/quoteHash、章节 hash、position、前后文）供新建批注/书签/进度使用。
+
+完整步骤：
+
+1. **同版本快路径**
+   - 若 `anchor.originFileHash === target.fileHash` 且 `anchor.originCfi` 存在：
+     - 用 `EpubCFI` 解析结构，取 `spinePos`（`/6/N` 时 `N/2 - 1`），确认 `0 <= spinePos < spineCount`；
+     - 在目标章节 `normalizeForMatch` 文本中按 CFI 取对应 DOM Range 文本（或通过 `contents.range(cfi)`），与 `anchor.quote` 的 `normalizeForMatch` 结果比较；
+     - 匹配且 CFI 合法 → `Placement{ status: "located", method: "exact-cfi", cfi }`。
+     - CFI 不合法/文本不匹配 → 不直接判失败，进入下面重定位（视为 `invalid-cfi` 原因记录候选失败）。
+2. **章节选择**
+   - 目标 edition 的 `content.chapters` 中找 `textHash === anchor.chapterHash` 的章节；
+   - 若找不到：
+     - 锚点没有 `chapterHash`（极旧数据）→ 退化为在全部非空章节上搜索，但仅当全局唯一匹配时才接受，否则 `insufficient-anchor`/`ambiguous-context`；
+     - 有 `chapterHash` 但目标版本没有该正文 → `chapter-missing` → pending。
+   - 若同 hash 章节有多个（例如重复的“目录/标题页”hash 相同）：优先用 `anchor.chapterIndexHint`（同 edition 时）或 `originCfi` 映射的 spine 索引；否则逐个章节搜索并继续打分，最终只有唯一候选章节命中才接受，否则 `ambiguous-context`。
+3. **章节内搜索**
+   - 用章节原始 XHTML（`book.load(section.href)` 得到未渲染的源文档，不依赖当前分页/视口）构建 `ChapterTextIndex` 和 DOM 边界映射；
+   - 搜索 `anchor.quoteNorm`（已 `normalizeForMatch`）在 `searchText` 中的全部出现位置（记录 offset/occurrence）。先区分大小写搜索；若 0 个结果且锚点有上下文，可再用不区分大小写搜索一次（仅当唯一匹配才接受，方法标记 `text-context`）；
+   - 对每个候选计算：
+     - `positionMatch`：`anchor.position` 与候选的 `{offset, occurrence, charLength}` 完全一致；
+     - `before`/`after`：候选区间前后各取最多 `ANCHOR_CONTEXT_LIMIT`（48）个标量的规范化文本（与采集锚点时的规则一致）；
+     - `contextMatch`：
+       - `full`：`anchor.contextBefore` 与 `anchor.contextAfter`（若存在）均与候选对应文本完全相等（缺失的一侧视为空/跳过比较）；
+       - `strong`：有上下文的一侧匹配长度 ≥ `min(12, storedLength)` 且两侧（若都存了）都达到各自阈值；
+       - `weak`：至少一侧有 ≥ `min(8, storedLength)` 的公共后缀/前缀；
+       - `none`：没有上下文或都没有匹配。
+4. **唯一性决策**（按顺序短路）：
+   1. 若存在候选满足 `positionMatch`（且 quote 原文当然匹配），且这样的候选唯一 → 接受，`method: "text-context"`（若位置/上下文都匹配）或 `method: "text-unique"`；若同 position 有多个（章节重复 hash 场景未消歧）→ `ambiguous-occurrence` 失败。
+   2. 否则若 `contextMatch === "full"` 的候选唯一 → 接受，`method: "text-context"`；多于一个 → `ambiguous-context`。
+   3. 否则若 `contextMatch === "strong"` 的候选唯一 → 接受；多于一个 → `ambiguous-context`。
+   4. 否则若总共恰好一个候选：
+      - 若锚点有上下文但只是 `weak/none`：仍可能有版本文字变化，记 `ambiguous-context`（不自动猜）；
+      - 若锚点完全没有上下文（旧数据）且章节是唯一且 quote 唯一出现 → 接受，`method: "text-unique"`；
+      - 若章节有多个相同 hash 且已消歧到唯一章节，规则相同。
+   5. 其余情况失败，不猜测。
+   6. 接受时：
+      - 用 `TextBoundaryMap` 把匹配区间起点/终点还原为 `Range`，调 `rangeToCfi` 生成当前 edition 的 CFI；
+      - 若生成失败/区间折叠 → `invalid-cfi` 失败；
+      - 产出 `Placement{ status: "relocated", method, cfi, chapterIndex, chapterHref, chapterTitle, reason: undefined, ... }`。
+5. **失败条件汇总**（全部落为 `Placement.status = "pending"` 并保留 `reason`）：
+   - `edition-missing`：本机没有目标 edition 文件（还没下载/被移除）；
+   - `chapter-unreadable`：章节 XHTML 无法加载/解析且无法提取文本；
+   - `chapter-missing`：目标版本没有 `anchor.chapterHash` 对应正文；
+   - `text-not-found`：原文规范化后找不到；
+   - `ambiguous-context`：多个候选且上下文不能唯一消歧（含上下文缺失但原文重复）；
+   - `ambiguous-occurrence`：位置相同/同 hash 多章节无法消歧；
+   - `insufficient-anchor`：旧批注缺章节 hash、位置、上下文且 CFI 不可用；
+   - `invalid-cfi`：同版本 CFI 非法且重定位也失败。
+6. **待定位落库**
+   - 不修改 `anchor`，不修改任何 `AnnotationRevision`（笔记/颜色/收藏原样保留）；
+   - 仅向 `placements[target.fileHash]` 写入 `{ status: "pending", reason, hlc, deviceId, updatedAt, triedAt? }`，并保留之前成功版本的 placement（如果存在则不会被 pending 覆盖掉原 edition 的定位；每个 edition 独立一个 key）；
+   - 合并时同一 edition key 按 `(hlc, deviceId)` LWW；新版本成功定位会覆盖该 edition 的 pending 状态。
+7. **触发时机**
+   - 打开书时：对当前 edition 下尚未有 `located/relocated` placement（或锚点在上次定位后补充了信息）的活跃批注做一次重定位；
+   - 首次获得/重新下载一个 edition 文件后：后台分批对所有批注/书签/进度补充该 edition 的 placement；
+   - 锚点补全（旧 v1 批注首次打开）后触发一次；
+   - 重定位必须分块让出主线程（例如按章节分组，每章处理完 `await yieldToMain()` / `setTimeout(0)`），且不得阻塞首屏绘制；失败项只写一次 pending 并记录 `reason`，除非用户重试或 edition 变化，不要每次打开都反复重算所有失败项。
+
+### 4.3 待定位批注的状态与 UI 接口预留
+
+- 数据状态：`Annotation.placements[editionFileHash].status === "pending"`，且 anchor/revisions 完整保留。`AnnotationView.pending` 为派生值：
+  - 打开当前 edition 时：若该 edition 没有 `located/relocated` placement → 待定位（`edition-missing` 时显示“等待文件下载”而非“定位失败”）；
+  - 未打开书/书架级：若该批注在所有已知 editions 上都没有有效 placement 且存在 pending → 归入待定位清单。
+- `loadAnnotations(bookId)` 对 pending 项的兼容返回：
+  - 仍返回一个 `Highlight`-shaped 对象，保留 `id/text/color/note/fav/createdAt/updatedAt` 等；
+  - `sync` 扩展字段带上 `pending: true`、`pendingReason`、原 `anchor`、`noteVersions/conflict`；
+  - `cfi` 只填当前 edition 的有效 CFI；pending 时为空字符串或保留原 `originCfi` 但不用于绘制（UI 依据 `sync.pending` 判断）。
+- 预留的 storage/UI API（实现阶段在 `storage.ts` 增加，具体命名可微调但语义固定）：
+
+```ts
+export interface PendingAnnotationItem {
+  annotationId: string;
+  quote: string;
+  note?: string;
+  chapterTitle?: string;
+  reason: RelocationFailureReason;
+  triedEditions: HashHex[];
+}
+export function listPendingAnnotations(bookId: BookId, editionFileHash?: HashHex): Promise<PendingAnnotationItem[]>;
+export function retryRelocation(bookId: BookId, annotationId: string, editionFileHash: HashHex): Promise<Placement>;
+export function setManualPlacement(
+  bookId: BookId, annotationId: string, editionFileHash: HashHex,
+  cfi: string, method?: "manual",
+): Promise<Placement>;
+export function listNoteVersions(bookId: BookId, annotationId: string): Promise<NoteVersionView[]>;
+```
+
+- UI（`annotations-ui.ts` / `main.ts`）预留：
+  - 批注面板增加“待定位”筛选项/角标，行内显示原因与原文/笔记；
+  - 点击待定位项打开信息框：展示原文、上下文、全部笔记版本，提供“重新定位”“在当前书中手动定位”（进入点选/全文查找）、“稍后再说”；不提供静默删除；
+  - 阅读器绘制 `paintHighlight` 对 `sync.pending` 跳过；`annOnClick`/`highlightRow` 不调用 `display(invalidCfi)`；
+  - 笔记编辑在 pending 状态下仍可编辑（写入新 revision），内容不因定位失败而丢失。
+
+### 4.4 新批注锚点的采集与旧批注锚点补全
+
+- **新批注**：`epub.ts` 在 `reportSelection` 拿到 `range` 后，额外用当前 edition 的 `ContentIdentity` 和章节源文档生成 `Anchor`：
+  - `quote = selectedText.trim()`；
+  - `quoteNorm/quoteHash` 按 §4.1；
+  - `chapterHash = content.chapters[spineIndex]?.textHash`；
+  - `position = { offset, occurrence, charLength }`：在源章节的 `normalizeForMatch` 全文中定位选区（需使用 `TextBoundaryMap` 将 DOM Range 转成规范化标量起止；选区落点/终点映射到规范化文本的边界，记录 charLength 为规范化后的选中标量长度）；
+  - `contextBefore/After`：规范化前/后文各取最多 48 个标量，并计算 `contextBeforeKey/AfterKey = sha256("tv:context:v1\n" + normalizeForChapterHash(context))`；
+  - `originFileHash`、`originCfi`、`originPercent`。
+  - 创建批注/书签时同时写入当前 edition 的 `placements[originFileHash] = { status: "located", method: "exact-cfi", cfi: originCfi, ... }`，这样同版本打开无需重定位；后续其他 edition 再按 §4.2 计算并追加对应 placement。
+  - `annotations-ui.ts` 的 `annOnSelect` 把 `anchor` 随选区传递并传给新建 API；书签同理用点位置锚点（quote 为空，position 为点偏移）。
+- **v1 旧批注迁移**：迁移时可从 CFI `/6/N!` 得到 `chapterIndexHint`，结合当前文件指纹填 `chapterHash`、`originFileHash`、`originCfi`，`quote/text` 直接复用；`position` 与上下文无法在纯 Rust 迁移阶段由 CFI 精确取得，先留空，`selectionKey` 使用 legacy 形式（仍能按同 edition 的 CFI+quote 去重）。
+- **旧批注补全（enrichment）**：首次打开该书当前 edition 时，对锚点不完整的旧批注按 CFI/章节在源 DOM 中解析选区，补出 `position` 和 `contextBefore/After`，并更新该批注记录中的 `anchor`（anchor 补全不是笔记修改，不新建 revision；更新写入本设备分片，合并器按“完整度优先”合并锚点）。补全后重新计算 `selectionKey` 并参与后续去重；若两个设备各自补全的同一条旧批注得到完整锚点，合并器可按 `sameSelection` 合并去重。
+- 锚点补全失败（CFI 在原版本都解析不了）：保留 `legacy` 形式，不丢批注；在诊断/待定位中体现，等待用户手动定位。
+
+---
+
+## 5. v1 → v2 自动迁移与备份
+
+### 5.1 触发、扫描与顺序
+
+**触发**：`initStorage()` 最开始（渲染书架、注册导入队列之前）调用 `ensureDevice()` + `migrateV1IfNeeded()`；由 storage 单一入口串行执行，`flushStorage()` 期间不接受新写入。
+
+**判断是否迁移**：
+
+1. 若 `state/migration.json` 存在且 `schemaVersion === 2`，`state/library.v2.json` 可解析 → 已是 v2，直接加载；若此时 `books/library.json`（v1）又出现（例如从旧备份/Drive 恢复），**不要覆盖 v2**，将其移动到 `backups/v1-reimport-<ts>/` 并在诊断日志记录（或提示用户选择恢复），保持 v2 优先。
+2. 否则，若 `books/library.json` 存在且 `version === 1`，或 `books/` 下存在 v1 形态文件（`<uuid>.<ext>`、`<uuid>.annotations.json`、`<uuid>.bookmarks.json`），执行自动迁移。
+3. 否则（全新安装）初始化空 v2：写 `device.json`、`state/library.v2.json`、创建 `books/files/` 与 `books/sync/books/`、写 `state/migration.json`（标记 migrate 完成，无备份），不创建空备份。
+
+**扫描文件（顺序固定）**：
+
+1. `appDataDir/books/library.json`：读取 `BookMeta[]`、`progress`；
+2. 对每个 `BookMeta`：
+   - EPUB：定位源文件（优先 `books/<id>.epub`，其次 `book.filePath`（若存在于允许路径），都对不上则标记 `missing`）；调用 Rust 指纹/哈希；收集 `books/<id>.cover`、`books/<id>.annotations.json`、`books/<id>.bookmarks.json`、`progress[id]`；
+   - PDF：不纳入同步，作为本地遗留书保留（见 §5.4）；
+3. 未被 `library.json` 引用的孤儿文件（`books/<uuid>.annotations.json` 等）：不静默丢弃；移入 `backups/v1-<ts>/orphans/` 并在 `manifest.json` 记录，同时扫描 `books/*.json` 中的其他已知 v1 文件（如 `stats.json`）；
+4. `books/stats.json`：迁入 `state/stats.json`（本机只读，不参与同步）；
+5. 封面：`<legacyId>.cover` → `state/covers/<bookId>.cover`（同 bookId 多个取第一个）；如无封面后续可由本地 EPUB 重新提取。
+
+### 5.2 备份命名、内容与保留策略
+
+- 迁移备份目录：`appDataDir/backups/v1-<UTC 紧凑时间戳>/`，例如 `v1-20261105T091500Z/`。
+  - `manifest.json`：
+    ```ts
+    interface V1BackupManifest {
+      schemaVersion: 1;
+      kind: "migration-v1-backup";
+      backupId: string;             // 目录名去掉 v1-
+      createdAt: number;
+      deviceId: DeviceId;
+      appDataDir: string;           // 仅本机 manifest 记录，不上传
+      status: "prepared" | "staging" | "committing" | "committed" | "done" | "rolled-back";
+      stageDir?: string;
+      sourceEntries: Array<{ from: string; to: string; type: "file" | "dir"; size?: number; sha256?: string }>;
+      migrationSummary?: { books: number; epub: number; pdfLegacy: number; missing: number; skipped: number; mergedDuplicateBooks: number };
+    }
+    ```
+    迁移完成标记 `state/migration.json`：
+    ```ts
+    interface MigrationMarker {
+      schemaVersion: 2;
+      migratedAt: number;
+      backupId?: string;
+      counts: { books: number; epub: number; pdfLegacy: number; missing: number; skipped: number; mergedDuplicateBooks: number };
+    }
+    ```
+  - `source/`：**移动**（同一 `appDataDir` 卷上的 rename，不额外占用一份 EPUB 空间）v1 `books/` 下所有需要迁移的原始文件到这里，保留相对路径；若跨卷/rename 失败则退化为流式复制并校验，再在提交后删除原文件。
+- 同步前备份（未来同步引擎调用）：`appDataDir/backups/sync-<UTC 时间戳>/`
+  - 内容：`manifest.json`（列出 `books/files/<fileHash>.epub` 的 hash/size 引用，**不复制二进制**，因为 content-addressed 文件不可变）、`device.json` 副本、`state/library.v2.json` 副本、`sync/` 下所有本机可见 JSON 分片副本；
+  - 在首次连接 Drive、执行大合并/批量导入、或用户手动“备份”前调用；恢复时复制回 JSON+device，并校验 `files/<hash>.epub` 存在性。
+- 保留策略：
+  - `v1-*`：至少保留最近 `BACKUP_KEEP_MIGRATION = 3` 份；**最新一份永远不自动删**；超过 3 份的旧备份在下次启动/手动清理时删除（删除前清单记录到 `state/migration.json`）。由于 v1 原文件被移动进备份，删除旧备份即真正释放那些旧 EPUB；实现要给出提示/可配置关闭自动清理。
+  - `sync-*`：保留最近 `BACKUP_KEEP_SYNC = 5` 份，且自动清理早于 `BACKUP_SYNC_MAX_AGE_DAYS = 30` 天的同步备份；最新一份永不自动删。
+- 所有备份都在 `books/` 之外，不会上传 Drive。
+
+### 5.3 迁移步骤、原子性与失败回滚
+
+采用“备份 → 构建 staging → 验证 → 原子切换 → 写标记”的流程；**任何时刻 `books/` 下要么是完整 v1，要么是完整 v2，不出现混合态**。
+
+```
+Step 0 前置：flushStorage()；创建 state/migrate.lock（含 pid、startedAt、backupId）；
+             若已有 lock，先走 §5.3 崩溃恢复。
+Step 1 扫描：读取 library.json v1 与目录清单，先只读收集所有元数据（不改写）。
+Step 2 备份：创建 backups/v1-<ts>/，写 manifest.json(status="prepared")；
+             把 books/ 下受管 v1 文件 move 到 backup/source/（保留相对路径；外部 filePath 源不动）；
+             manifest 更新为 status="staging" + sourceEntries（原子 rename 写回）。
+Step 3 构建 staging：
+  - 创建 appDataDir/books.stage.<backupId>/（与 books/ 同级，保证 rename 原子）
+  - 对每个 EPUB：ensureDevice 后调用 Rust sync_install_epub(src, destBooksRoot=books.stage.<backupId>)/sync_inspect_epub：
+      计算 fileHash、ContentIdentity、hints；
+      把文件以流式复制放入 books.stage.<backupId>/files/<fileHash>.epub（校验哈希）；
+      相同 bookId 的多个 v1 书合并为一个 LocalBook（editions 多个）；
+      生成该设备的分片 DeviceBookShard / DeviceProgressShard（见 §5.4）；
+      生成 state/library.v2.json.tmp（含 legacyIds、local 字段、缓存迁移）
+  - 对每个 PDF：把 backup/source 中的 v1 PDF 文件与 annotations/bookmarks 原样复制到 state/legacy/pdf/<legacyId>/（不进 staging；备份中仍保留原件），
+      生成 LocalBook.legacyLocal，syncable=false；不计算章节目录指纹。
+  - 对缺失/损坏的 EPUB：仍生成 LocalBook（syncable=false 或待恢复标记），原文件留在 backup，
+      记录 manifest.skipped[]；不因单本失败回滚整库。
+Step 4 验证 staging：
+  - 所有 staging JSON 可解析，schemaVersion=2，bookId/fileHash 格式合法；
+  - 每个 v1 书 id 都能在迁移结果中映射到某个 bookId（或 legacyLocal）；
+  - staging/files 中每个文件的 (size, sha256) 与 manifest 记录一致（建议对 hardlink 快速校验，完整校验可配置）；
+  - 无绝对路径字符串（扫描同步分片 JSON 不含 filePath/sourcePath/盘符/`/Users` 等）。
+Step 5 提交（commit）：
+  a. 原子写 state/library.v2.json（tmp + rename）；
+  b. manifest 原子更新为 status="committing"（记录 stageDir、backupId、v2 文件清单/哈希）；
+  c. rename books.stage.<id> -> books（此时 books 已不存在，这是切换的原子点）；
+  d. manifest 更新为 status="committed"；
+  e. 写 state/migration.json（schemaVersion=2, backupId, migratedAt, counts）；
+  f. 清理 staging 残留；manifest 更新为 status="done"；删除 lock。
+Step 6 加载 v2，启动 UI。
+```
+
+**失败回滚（Rollback）**：
+
+- Step 2–5 中在 `books/` 切换之前抛出的错误（磁盘满、权限、rename 失败、验证不通过等）：
+  - `books/` 若已存在（理论上不会，v1 已移入备份；若存在则只可能是未完成的混合目录）先清理；
+  - 删除 staging 目录；
+  - 把 `backup/source/` 下文件 move 回 `books/` 原路径（保留 manifest `sourceEntries`，恢复后校验文件数量/大小）；
+  - 删除 `state/library.v2.json`/`state/migration.json`（若已写出但未完成标记）；
+  - manifest status="rolled-back"；删除 lock；
+  - 向 UI 报错并保留原始 v1 数据；下次启动仍可重试迁移。
+- 崩溃恢复（启动时发现 `state/migrate.lock` 或 manifest 非终态）：
+  - 读取最近一个非终态备份 manifest，按 `status` 决定：
+    - `prepared` / `staging`：`books/` 尚未切换；清理残留 staging/部分文件，按 `sourceEntries` 把 `backup/source/` move 回 `books/`，manifest 改 `rolled-back`，删除 lock。
+    - `committing`：先判断原子切换点是否已跨过——若 `books/` 存在且 `books/files` 与 staging 校验清单一致（或 staging 已不存在且 `state/library.v2.json` 存在），视为已切换到 v2，**向前完成**（写 `manifest=committed`、写 `state/migration.json`、清理 staging/lock）；若 `books/` 不存在而 staging 完整，可重试一次 rename 后向前完成；若 staging 不完整或 rename 失败，则删除部分 `books/`/`state/library.v2.json`，从 backup 回滚 v1 并记 `rolled-back`。
+    - `committed` / `done`：v2 已生效；若 `state/migration.json` 缺失则补写，补齐清理后置 `done`，删除 lock。
+    - `rolled-back`：确认 v1 已恢复，删除 lock 后按正常 v1→v2 流程重新执行（或提示用户重试）。
+  - 若备份自身缺失/损坏且无法确认 v2 完整：停止迁移并提示用户从 `backups/` 手动恢复，不覆盖现有文件。
+- 失败时**不删除备份**；单本 EPUB 无法解析不会让其他书失败，它作为 `legacyLocal` 保留，可在每次启动重试指纹或用户重新导入。
+
+### 5.4 迁移时如何补算 SHA-256 / 章节指纹 / deviceId / 批注结构
+
+- **deviceId**：Step 0 或 Step 3 之前 `ensureDevice()` 生成/复用 `device.json`；迁移产生的所有 revision 归属于该 `deviceId`，`nextSeq` 从 1 递增。
+- **SHA-256 / 章节指纹**：
+  - 每个 EPUB 调 Rust `sync_install_epub(backupSourcePath, stagingRoot)`（在 `spawn_blocking` 中流式哈希 + 复制 + 解析 ZIP/spine + 指纹；需要先只读检查时可先调 `sync_inspect_epub(path)`）；迁移阶段顺序处理（或最多并发 2），逐本 `await`，避免占满磁盘 IO 和 CPU；可为未来迁移进度 UI 预留事件/回调。
+  - 计算失败（损坏/非 EPUB）→ 标记 `legacyLocal` 并保留备份中的原文件；不写同步分片。
+- **v1 Highlight → v2 Annotation**：
+  - `id`：保留 v1 `id` 作记录初始 id（若两个 v1 id 合并到同一 bookId，分片里可保留两条，合并器按 `sameSelection` 合并并记 aliases）；`selectionKey` 用 legacy 锚点计算；
+  - `anchor`：`quote=text`、`quoteNorm/quoteHash` 计算；从 `cfi` 解析 `spinePos` 得 `chapterIndexHint` 并取 `content.chapters[spineIndex].textHash` 填 `chapterHash`；`originFileHash=fileHash`、`originCfi=cfi`、`originPercent=percent`、`normalizerVersion=1`；`context/position` 留空待 enrichment；
+  - `revisions`：创建一条 `create` 版本：`revId=${deviceId}:${seq++}`，`source="migration-v1"`，`parents=[]`，`color/note/fav/dictionary` 原样，`createdAt/updatedAt` 保留 v1（若 v1 无 `updatedAt` 用 `createdAt`）；HLC 取 `max(now, v1.updatedAt/createdAt)` 顺序 tick，保证之后的新编辑 HLC 更大；
+  - `placements[fileHash]`：初始写入 `{ status:"located", method:"legacy-cfi", cfi, reason: undefined }`（若 CFI 解析失败写 pending + `invalid-cfi`）；该 placement 只在同版本直接使用，换版本会触发重定位；
+  - `createdBy = deviceId`。
+- **v1 Bookmark → v2 Bookmark**：同理，`anchor` 从 `cfi` 取 `chapterHash`、`originFileHash/originCfi`、`chapterTitle`、`percent`；`create` 修订保留 `createdAt`；无笔记内容。
+- **v1 进度 → ProgressRecord**：`{ deviceId, hlc, at, loc, percent, editionFileHash=fileHash, chapterHash（从 loc CFI 解析，若可）, updatedAt=at }`；同一 `bookId` 多个 v1 id 合并时取 `at` 最大的一条作为本机进度（并在诊断记录其他被覆盖的旧进度，原文件仍在备份）。
+- **v1 元数据 → LocalBook + DeviceBookShard.meta**：
+  - `titleEdited` 为 true 时写 `titleOverride = { title, originalTitle }`；否则只放 hint 基础标题（不写 override）；
+  - `author` 若用户改过（v1 无 `authorEdited` 标记；只有在打开时自动提取，无法区分是否手改，保守做法：v1 的 `author` 仅在非空且与 EPUB hint 不同时视为 override，或直接不迁移 override、仅保留 hint；默认：不创建 authorOverride，避免把未区分来源的值锁死）；
+  - `fav/folder` 若存在写 `FieldStamp`（HLC 迁移时钟）；`addedAt` 保留；
+  - `pagination/pageMap/tocMap/filePath/sourcePath/mtime` 只放 `state/library.v2.json` 的 `LocalBook` 缓存，绝不进 `DeviceBookShard`。
+- **文件名安全**：`bookId`、`fileHash`、`deviceId` 写盘前全部按正则校验（同步书 `^bk_[0-9a-f]{32}$`、`^[0-9a-f]{64}$`、`^dev_[0-9a-f-]{36}$`）；迁移临时本地 id `^bk_local_[0-9a-f]{24}$` 只允许出现在本地 `state/library.v2.json`，绝不写入同步分片或用于同步目录名。防止路径穿越。
+
+### 5.5 重复执行幂等与旧文件去留
+
+- 完成后 `state/migration.json` 是唯一完成标记；再次启动命中 `schemaVersion===2` 直接跳过，不产生第二次备份、不重算、不重复追加 revision。
+- 迁移函数本身对“已迁移”输入应是 no-op；对同一 v1 源目录重复运行（例如手动删除标记后重跑）会生成相同 `bookId`、相同内容哈希，但 revision id 会因 `nextSeq` 递增而不同——因此**正常路径绝不允许重跑**；若需重新迁移，应恢复到 v1 备份并清理 v2 标记。
+- 旧文件去留：
+  - 迁移成功：v1 原始文件在 `backups/v1-<ts>/source/`（移动而非复制），`books/` 中只剩 v2 的 `files/` 和 `sync/`；旧 `library.json`、`<uuid>.annotations.json` 等不再留在同步根，避免被 Drive 同步或误读。
+  - 保留策略见 §5.2；最新备份不自动删除，用户明确确认后才清理旧备份。
+  - PDF 遗留文件复制到 `state/legacy/pdf/<legacyId>/`（备份中保留一份），不进入同步根。
+
+### 5.6 同步前本地备份机制
+
+在 `src/shared/sync/backup.ts` 提供统一入口，供迁移和未来同步引擎调用：
+
+```ts
+export type BackupKind = "migration-v1" | "pre-sync";
+
+export interface StoragePort {
+  // 由 storage.ts 实现，屏蔽 Tauri plugin-fs / 浏览器 IndexedDB；同步模块不直接 import fs/plugin
+  readText(relOrAbs: string): Promise<string | undefined>;
+  writeTextAtomic(path: string, text: string): Promise<void>;
+  exists(path: string): Promise<boolean>;
+  move(src: string, dest: string): Promise<void>;
+  copy(src: string, dest: string): Promise<void>;
+  list(dir: string): Promise<string[]>;
+  ... // 以及 Rust 指纹/安装命令的封装
+}
+
+export function createBackup(port: StoragePort, kind: BackupKind, now: number): Promise<{ backupId: string; path: string }>;
+export function restoreBackup(port: StoragePort, backupId: string): Promise<void>;
+```
+
+- 未来同步引擎在**第一次执行任何拉取/合并写入之前**调用 `createBackup("pre-sync")`；即使它只写本机状态，也保留回滚点。
+- 备份失败（磁盘满/权限）时同步/迁移必须中止，不继续修改活动数据；错误上抛给 UI。
+
+---
+
+## 6. 代码落点与分层
+
+### 6.1 TypeScript 模块清单（`src/shared/`）
+
+| 新文件 | 职责 | 纯函数/IO | 关键导出 |
+| --- | --- | --- | --- |
+| `src/shared/sync/schema.ts` | v2 类型、常量、默认值、schema 校验/规范化 | 纯 | 上节所有接口、`SCHEMA_VERSION`、`validateShard`、`emptyLocalLibrary` |
+| `src/shared/sync/text.ts` | 文本规范化、Unicode 标量计数/切片、哈希工具（`crypto.subtle` 抽象为可注入 HashFn，测试可用 Node crypto） | 纯 | `normalizeForMatch`、`normalizeForChapterHash`、`sha256Hex`、`countCodePoints`、`sliceCodePoints` |
+| `src/shared/sync/clock.ts` | HLC tick/observe/compare、`nextRevId` 辅助 | 纯 | `tickHlc`、`observeHlc`、`compareHlc`、`compareVersion` |
+| `src/shared/sync/identity.ts` | `bookId`/`fileHash` 派生、章节集合聚合、`selectionKey`/`annotationId`/`bookmarkKey`、`sameSelection`、`compareAnchorCompleteness` | 纯 | `bookIdFromIdentity`、`buildSelectionKey`、`sameSelection`、`canonicalBookTitleEdition` |
+| `src/shared/sync/merge.ts` | 合并器：meta/edition/annotation/bookmark/progress、DAG/冲突/墓碑、确定性排序 | 纯 | `mergeBook`、`resolveAnnotationHeads`、`mergeProgress`、`buildAliasMap` |
+| `src/shared/sync/relocate.ts` | 章节文本内的匹配、候选打分、唯一性与失败原因判定（不依赖 DOM） | 纯 | `findRelocationCandidates`、`decidePlacement`、`anchorContextScore` |
+| `src/shared/sync/layout.ts` | 逻辑相对路径（统一 `/`）与命名规则：`syncRoot/files/<hash>.epub`、`sync/books/<bookId>/<deviceId>.json` 等；不拼平台绝对路径 | 纯 | `bookFileRelPath`、`shardRelPath`、`progressShardRelPath` |
+| `src/shared/sync/backup.ts` | 备份清单、目录命名、保留策略、迁移/恢复协调 | 依赖注入的 `StoragePort` | `createBackup`、`pruneBackups`、`migrationBackupName` |
+| `src/shared/sync/migrate.ts` | v1→v2 转换的纯逻辑 + 迁移状态机（staging/验证/commit/rollback/recover），通过 `StoragePort` 操作磁盘 | 纯转换 + port | `convertV1ToV2`（纯）、`runMigrationV1ToV2(port)`、`recoverMigration(port)` |
+| `src/shared/reader/anchor.ts` | DOM 适配：构建章节规范化文本与边界映射，捕获选区 Anchor，把重定位区间转为 CFI | DOM/epubjs（共享阅读层） | `buildChapterTextIndex`、`captureAnchorFromRange`、`anchorToCfi`、`enrichLegacyAnchor` |
+
+现有 `src/shared/storage.ts` 仍是**唯一对外持久化入口**，新增/改造的职责：
+
+- 内部实现一个 `StoragePort`（Tauri `@tauri-apps/plugin-fs` + `@tauri-apps/api/core` invoke；浏览器 localStorage/IndexedDB），传给 `sync/migrate`/`sync/backup`，保证所有文件系统写操作仍集中在一个模块，同步模块本身不 import `@tauri-apps/*`、不 import 平台目录。
+- 新增 v2 读写 API：
+  - `initStorage()`：`ensureDevice()` → 迁移/恢复 → 加载 `state/library.v2.json` → 读取并合并各书 `DeviceBookShard`，构建内存 shelf；`flushStorage()` 等待所有队列和进度防抖写入。
+  - `loadBookSyncView(bookId)`：扫描 `books/sync/books/<bookId>/*.json` + `progress.*.json`，调 `mergeBook`，返回 `MergeOutput`；缓存按文件 mtime+size/内容哈希失效。
+  - 写入：`writeOwnBookShard(bookId, mutate)`、`appendAnnotationRevision(...)`、`appendBookmarkRevision(...)`、`writeOwnProgress(bookId, record)`、`writeMetaStamp(...)`。全部只写当前 `deviceId` 的 shard；用现有 `writeJsonAtomic` 思路按文件名串行 + 临时文件 rename。
+  - 新显式 API（供 UI 升级用）：
+    ```ts
+    createAnnotation(bookId: BookId, input: { anchor: Anchor; color: string; note?: string; fav?: boolean; dictionary?: DictionarySnapshot; }): Promise<Highlight>;
+    editAnnotation(bookId: BookId, id: string, patch: { color?: string; note?: string; fav?: boolean; dictionary?: DictionarySnapshot }, baseRevIds: string[]): Promise<Highlight>;
+    deleteAnnotation(bookId: BookId, id: string, baseRevIds: string[]): Promise<void>;
+    mergeAnnotationVersions(bookId: BookId, id: string, merged: { color?: string; note?: string; fav?: boolean }, baseRevIds: string[]): Promise<Highlight>;
+    confirmDeleteConflict(bookId: BookId, id: string, choice: "keep-edit" | "delete"): Promise<void>;
+    addBookmark(bookId: BookId, anchor: Anchor): Promise<Bookmark>;
+    removeBookmark(bookId: BookId, id: string, baseRevIds: string[]): Promise<void>;
+    setProgressV2(bookId: BookId, record: Omit<ProgressRecord, "deviceId" | "hlc" | "updatedAt">): Promise<void>;
+    listProgress(bookId: BookId): Promise<ProgressState>;
+    ```
+- 现有 API 兼容映射（保证 UI 可渐进迁移）：
+
+| 现有 API | v2 行为 |
+| --- | --- |
+| `listBooks()` | 合并各书 shard + 本地状态，过滤全局 `deleted=true` 与 `hiddenOnThisDevice=true` 的 epub；PDF 遗留书照常返回（本地）；返回 `BookMeta` 兼容形状（`id=bookId`） |
+| `upsertBook(meta)` | 仅作兼容：只有 `titleEdited === true`（或显式 `renameBook` API）才写 `titleOverride` stamp，自动提取的标题/作者只更新 edition hints（不覆盖用户 override）；`fav/folder` 写对应 stamp；`pagination/pageMap/tocMap/filePath/sourcePath/mtime` 写 `LocalBook` 本地；不写整份 `library.json` |
+| `removeBook(id)` | 兼容别名 → `removeLocalBook(id)`（本机隐藏、删本机文件/封面/缓存；不改同步墓碑/批注）；新 UI 改为显式两个操作 |
+| `putBytes/getBytes` | `getBytes` 遍历 `editions` 中本机可用且 `availability="local"` 的文件（优先 `activeEditionHash`），校验通过后返回字节；`putBytes` 仅留给浏览器/PDF 旧路径；新导入走 `storage.ts` 的 `installEpub`（调 Rust `sync_install_epub`） |
+| `setProgress(id, loc, percent)` | 兼容层写本机 `progress.<deviceId>.json`（取当前 `activeEditionHash` 作为 `editionFileHash`）；防抖合并；`flushStorage()` 强制落盘 |
+| `getProgress/progressAt/lastRead` | 读取合并后的 `ProgressState`：`getProgress(id)` 本机优先 else `latest`；`progressAt` 取本机/最新；`lastRead` 取所有书中按本机优先/latest 的最近记录（展示规则见 §3.5） |
+| `loadAnnotations(bookId)` | `mergeBook` 后过滤墓碑批注，materialize 成 `Highlight[]`，附加 `sync` 扩展（anchor/conflict/noteVersions/placements/pending） |
+| `saveAnnotations(bookId, list)` | 兼容 diff 适配器：与当前合并视图比较，新增项→`create`；修改项→`edit`（`parents`=该批注当前 heads）；移除项→`delete`；若某批注已有未解决冲突，**拒绝静默覆盖**，改为抛错/要求 UI 调显式合并 API（旧代码走正常单 head 路径不受影响） |
+| `loadBookmarks/saveBookmarks` | 同上：合并读取 + diff 写 create/delete revision；兼容单 head 正常路径 |
+| `fileSignature(meta)` | 基于 `activeEditionHash` 对应本地文件的 `{size}:{mtime}`；分页缓存迁移到 `state/library.v2.json` 的 `LocalBook.caches.pagination/pageMap`，切换 edition 自动失效 |
+| `loadReadingIndex/saveReadingIndexSection` | IndexedDB 本地缓存保持，key 仍为稳定 `bookId`，signature 改为 `${editionFileHash}:${size}:${mtime}` |
+| `loadReadingStats/saveReadingStats` | 路径从 `books/stats.json` 改为 `state/stats.json`；不参与同步合并 |
+| `flushStorage()` | 等待分片写入、`state/library.v2.json` 写入、进度防抖；关闭窗口前 `main.ts` 现有 `beforeClose` 调用继续有效 |
+
+### 6.2 Rust 共享层新增内容（`src-tauri/src/shared/`）
+
+新增 `src-tauri/src/shared/sync.rs`（在 `src-tauri/src/shared/mod.rs` 加 `pub mod sync;`，在 `lib.rs` `generate_handler!` 注册命令）。依赖（仅在共享层、纯 Rust、无平台 cfg）：
+
+- `sha2 = "0.10"`（流式 SHA-256；也可用 `ring`，选 `sha2` 因为纯 Rust、跨平台、实现简单）
+- `zip = { version = "2", default-features = false, features = ["deflate"] }`（读取 EPUB ZIP；已有 `flate2` 可复用压缩算法）
+- `quick-xml = "0.37"`（或等价 XML 流式解析器，解析 container/OPF/spine/XHTML）
+- 实现阶段需同步更新 `src-tauri/Cargo.lock`（CI 用 `cargo test --locked`）。
+
+命令（全部 `async`，内部把重计算放入 `tauri::async_runtime::spawn_blocking`，命令体不在主线程做同步大 IO）：
+
+| 命令 | 输入 | 输出 | 说明 |
+| --- | --- | --- | --- |
+| `sync_inspect_epub` | `path: String` | `EpubIdentityDto`（`bookId/fileHash/size/content/hints`） | 只读；流式 SHA-256（1 MiB buffer）+ ZIP 章节抽取/指纹；用于迁移补算、校验、测试 |
+| `sync_install_epub` | `src: String, destBooksRoot: String` | `EpubIdentityDto` | 导入/迁移用：`destBooksRoot` 必须位于 `appDataDir` 内（导入时为 `appDataDir/books`，迁移时为 `appDataDir/books.stage.<backupId>`）；流式读源文件哈希的同时复制到 `destBooksRoot/files/` 内的临时文件，计算章节指纹并校验后原子 rename 到 `<destBooksRoot>/files/<fileHash>.epub`；目标已存在则校验 `size+sha256` 后复用；返回同一 identity；不触碰 `library.json` |
+| `sync_verify_edition` | `path: String, expectedHash: String` | `{ ok: bool, size: u64, sha256: String }` | 流式校验本地 edition 文件是否仍匹配 `files/<hash>.epub`；也可用于下载完成后校验 |
+| `sync_validate_ids` 或内部校验函数 | `bookId/fileHash/deviceId` | `Result<(), String>` | 写盘前正则校验，防路径穿越；`validate_book_id` 已有，新增更严格的 `bookId/fileHash` 校验 |
+
+- 旧 `import_book` 保留用于 PDF/旧路径；v2 EPUB 导入改走 `sync_install_epub` + 前端 `ingestEpub`（写 identity/edition/meta 到本机状态与自己的分片）。Rust 命令不直接写 `library.v2.json` 或任何同步 shard，保持“TS 业务层决定数据结果，Rust 只做重计算/文件安装”的边界，符合 `docs/architecture.md`。
+- **哈希/指纹计算时机**：
+  - 导入时：`sync_install_epub` 一次复制+哈希，并在阻塞线程中计算章节指纹；完成后才把书加入书架，避免半成品记录；大文件期间 UI 用现有 toast/loading 反馈，主线程不阻塞。
+  - 迁移时：`runMigrationV1ToV2` 顺序调 `sync_install_epub(src, stagingRoot)`（每本 `await`，失败保留在备份并按 `legacyLocal` 记录）；千本书启动迁移较慢时应提供迁移进度 UI（可放后台任务，但完成前不切换 v2 根）。
+  - 日常打开：不重算整本哈希；仅使用本地缓存 identity；文件 `size/mtime` 与记录不一致时用 `sync_verify_edition` 校验/重新指纹。
+  - 章节正文提取在 Rust 内按 spine 逐章处理，哈希后释放文本缓冲；IPC 只返回摘要哈希，不返回整本正文（避免大 JSON 穿过 IPC）。
+- 为什么不用前端 `epub.js` 做迁移指纹：需要 DOM/WebView 解析与主线程参与，且迁移发生在 UI 渲染前；Rust 可在 blocking 线程池无 UI 运行，并在 Windows/macOS 两端共享同一实现。TS 只保留与 Rust 规范一致的 `normalizeForChapterHash`/`normalizeForMatch` 用于少数字符串运算，二者用同一组固定测试向量校验。
+
+### 6.3 UI 层兼容衔接（`annotations-ui.ts`、`main.ts`、`epub.ts`）
+
+- **`epub.ts`**：
+  - `EpubOptions` 增加 `editionFileHash`、`contentIdentity`（或章节 hash 查询）与 `onSelectionAnchor` 能力；`reportSelection` 除现有 `cfi/text/...` 外产出 `anchor`（调用 `src/shared/reader/anchor.ts`），并继续兼容 AI/词典/听书的 `passage/loadPassage/loadContext` 字段。
+  - `paintHighlight` 若 `h.sync?.pending` 或 CFI 为空则跳过绘制；`display` 不接受 pending 的假 CFI；打开书时接收 `relocate` 回调/在 `main.ts` 协调后台重定位（`anchor.ts` + `relocate.ts`）。
+  - 高亮点击/悬浮返回的 `HighlightClickHit` 继续带现有 `id/rect/openNote/loadPassage/loadContext`，并增加 `sync` 信息供冲突/待定位弹层使用。
+- **`annotations-ui.ts`**：
+  - `annLoadFor` 保持签名，读取 `loadAnnotations` 的兼容 `Highlight[]`；新增逻辑读取 `sync.noteVersions/conflict/pending` 展示角标/多版本编辑器/待定位项；
+  - 新建调用 `createAnnotation`（传 anchor），笔记保存/颜色/收藏调用 `editAnnotation`（传当前 head 的 `baseRevIds`）；删除调用 `deleteAnnotation`；冲突面板提供“保留全部/选一个/合并编辑/确认删除”；pending 项不调用 `display`；
+  - 书签 `toggleBookmarkHere` 改用 `addBookmark/removeBookmark`（仍按点锚点/key 去重）；书签列表/高亮列表继续用现有 DOM 结构与 `chapterPath`。
+- **`main.ts`**：
+  - `importNativePath`/`importBytes`：v2 走 `sync_install_epub`（Rust）或 `storage.installEpub`，按 `fileHash`/`bookId` 查重；同名不同正文走提示；已有跨设备书复用卡片/edition，不新建重复书；封面仍提取并写本地 `state/covers/`；
+  - `openBook`：解析当前可用 edition（`activeEditionHash` 或本地可用 edition），把 `editionFileHash` 传给 `openEpub`/`annLoadFor`；进度写入走 `setProgressV2`（含 edition/anchor 可选）；`getProgress` 取本机优先；
+  - `refreshAvailability`：按 `meta.editions` 检查 `books/files/<fileHash>.epub` 或记录本地路径；缺失标 `missing`/`pending-download`（为 Drive 下载占位）；
+  - 书架删除：卡片删除改为“移除本机副本/隐藏”（不写墓碑）；新增“从所有设备删除”入口（写 `deleted` stamp，可选择是否同时清除批注）；全局删除的书不显示；重新导入时提示恢复；
+  - `onReady` 的自动标题/作者抽取改为更新当前 edition 的 hints（不写 `titleOverride`）；`applyRename` 调用显式 `renameBook` 写 `titleOverride`（含 `titleEdited` 语义）；`collectAnnGroups/toggleAnnFav/deleteAnnotation` 改用合并视图及新 API；批注总览显示冲突/待定位数量；
+  - `boot`：`initStorage()` 内部完成迁移/恢复/设备初始化；迁移失败时显示明确错误并保留 v1。
+- **`toc-ui.ts` / `stats.ts` / `obsidian-export.ts`**：
+  - `tocMap/pagination/pageMap` 仍通过 `upsertBook` 写入，但 v2 适配器只落到 `LocalBook.caches`；
+  - `stats.ts` 通过 `storage` 的新路径读写 `state/stats.json`，无接口变化；
+  - `normalize/merge/identity` 的 `Highlight` 兼容字段不变，导出不中断；冲突批注导出时导出全部笔记版本或按 UI 当前选择，不丢笔记。
+- **`contracts.ts` / `platform.ts`**：无需为同步新增平台接口；`sourceKey` 仍留在平台适配器中仅作本机导入提示；所有身份/路径逻辑在共享层完成，Windows/macOS 同时受益。
+
+### 6.4 为什么符合 `docs/architecture.md` 的分层
+
+- 新增 TS 核心都在 `src/shared/sync` 与 `src/shared/reader`，不导入 `../windows` 或 `../macos`，不出现 `navigator.platform/userAgent/isMac/isWebKit/isWindows`；路径统一用逻辑相对路径 `/`，绝对路径只在 `storage.ts` 的 Tauri 适配层出现，由平台原生 API 提供。
+- Rust 新命令在 `src-tauri/src/shared/sync.rs`，无 `#[cfg(target_os/windows)]`、无 `crate::windows/macos` 引用；文件哈希/指纹/安装逻辑两端共用，平台层不新增任何分支。
+- 层级方向保持：平台层 → 共享业务层；共享业务通过 `storage.ts` 单一入口访问持久化，通过 `StoragePort` 注入 I/O；`sync/*` 纯模块不依赖 Tauri/WebView；未来 Drive 同步引擎只需调用共享层 API 与读写 `books/` 布局，不反向侵入阅读/批注逻辑。
+- 与现有防错测试一致：`tests/platform.test.cjs` 递归扫描新目录，会自动检查上述约束；实现时不要为图方便在共享模块里引入平台目录或平台检测。
+
+---
+
+## 7. 规则与边界
+
+### 7.1 书籍身份冲突与判定
+
+| 情况 | 自动/提示 | 规则 |
+| --- | --- | --- |
+| 同 `fileHash`、不同元数据（title/author/封面） | 自动同一 edition/同一书 | 字节相同即同一文件；元数据差异只体现在 edition 的 hints/封面缓存，基础标题由确定性主 edition 提供，不覆盖用户 `titleOverride`；同 fileHash 指纹不一致（理论不可能）→ 保留较完整算法版本并记诊断，不丢文件 |
+| 不同 `fileHash`、`chapterSetDigest` 相同（不同版本 EPUB，正文一致） | 自动合并为同一 `bookId` 的多个 editions | 自动；批注/书签/进度按 §4 重定位，成功自动更新 placement，失败进 pending；旧笔记永不按位置差异删除 |
+| 不同 `fileHash`、章节指纹不同、但 ISBN/书名/作者命中 | **提示用户确认**，绝不自动合并 | 显示“可能是同一本书的不同版本”（列出差异原因/标题）；用户拒绝→作为两本独立书；用户确认→写入手工同书链接（`manualLinks`，默认只在合并视图聚合批注/进度并显示关联，不改原 bookId，可撤销）；无确认时不合并 |
+| 同名、不同内容（不同译本） | 不自动合并，仅提示 | 即使标题/作者完全相同也不自动合并；不满足第 2 层指纹就不合并 |
+| 同一本书不同版本且批注无法重定位 | 自动重定位失败→pending | 保留批注及原文/上下文，不丢弃；不因定位失败阻止书/版本身份合并 |
+| 一个 `bookId` 下多个 edition 同时存在 | 自动 | 本地书架仍是一张卡片；`activeEditionHash` 由本机用户选择/最近打开决定；本地没有 active edition 时选任一可用 edition；都缺失则 `availability` 标缺失/待下载（为 Drive 占位） |
+
+### 7.2 删除书籍 vs 删除批注
+
+- **删除批注（高亮/笔记）**：写 `delete` revision 墓碑（带 `parents` = 当时看到的 heads），不管其他设备是否修改；合并时若发现并发修改则保留修改并提示确认（§3.3）。数据文件不物理删除版本。
+- **删除书签**：写 `delete` revision；合并规则同 §3.4。
+- **本机移除书籍（`removeBook` 兼容行为）**：
+  - 只写 `LocalBook.hiddenOnThisDevice = true`，删除本机该书 edition 文件/封面/本地缓存（以及本机进度文件可选保留；默认保留同步 shard，不删批注/书签/进度数据）；不写全局书籍墓碑，也不写任何批注墓碑；其他设备不受影响。
+  - 重新导入同一文件或用户“恢复显示”清除本地 hidden；不创建新书。
+- **所有设备删除书籍**：
+  - 写 `meta.deleted = FieldStamp(true)`（HLC 新版本）；书从所有设备书架隐藏；**不自动删除**该书的批注/书签/进度分片，历史数据仍在（可在设置/清理中查看/恢复/导出）；用户可显式选择“同时清除批注”，此时对每个批注写覆盖全部 heads 的 `delete` revision，然后写入墓碑。
+  - 同设备后续重新导入该书：检测到 `deleted=true`，提示“该书已从其他设备删除，是否恢复？”；确认后写 `deleted=false` 新 stamp，恢复书架与原有批注；取消则不导入/不改变墓碑。
+- 删除书籍与批注是两条独立数据流：任何一边的删除都不会隐式把所有笔记硬删；`legacyLocal` PDF 删除仅本机删除，不参与同步。
+
+### 7.3 本地重复导入已存在的跨设备书籍
+
+1. 计算导入文件 `fileHash` 与 `ContentIdentity`（`sync_install_epub` 返回）。
+2. 在本地书架/合并视图里按 `fileHash` 查找：
+   - 已有同 edition：直接打开该书；只更新本地 `LocalBook` 的路径/可用性/`legacyIds`；不新增卡片、不写新 shard、不产生重复 revision、不重置批注。
+   - 无同 edition 但有同 `bookId`（不同版本 EPUB）：把 edition 加入同一本 `bookId` 的 `editions` 并写本地状态/自己的分片（edition manifest）；打开时选择该 edition；批注/进度按 §4 重定位（失败进 pending）；不新增书籍卡片。
+   - 无同 `bookId` 但 hints 命中：按 §7.1 提示用户确认；拒绝则正常新建独立书；确认则建立手工同书链接/按用户选择处理（不删除任何一方数据）。
+3. 已是本机 hidden 的书：清除 hidden；已是全局 tombstone：提示恢复；不重复创建。
+4. 若本地有同 `fileHash` 但文件实际损坏/被替换（`sync_verify_edition` 不通过）：不覆盖记录，提示重新导入并用新文件重新安装/校验；保留旧记录与备份。
+
+### 7.4 本机旧批注与待定位批注的读取兼容
+
+- **v1 迁移后的旧批注**：
+  - 兼容 `Highlight` 字段齐全；`anchor` 初始可能缺 `position/context`，但 `originCfi`/`chapterHash` 存在；同 edition 打开时 CFI 可直接使用（`method: "legacy-cfi"`）；首次打开时尽量补齐 anchor；跨 edition 时按 §4 重定位，缺上下文且重复/不唯一则 pending。
+  - 旧批注的 `createdAt/updatedAt` 原样显示；`note` 若只有一条版本正常显示；旧 `fav` 转为 revision 快照并保留。
+- **待定位批注**：
+  - 列表仍能看到原文/笔记/章节/创建时间；`sync.pending=true` 时 UI 不绘制到正文、不调用 `display` 假 CFI、不误删；
+  - 编辑笔记/收藏仍可写新 revision（内容不会因 pending 丢失）；
+  - 手动定位/重试成功写入该 edition 的 `located/relocated` placement，后续合并按 LWW 生效。
+- **升级降级**：v2 读 v1 文件只发生在迁移阶段（或明确恢复备份时）；运行期不会同时读 v1 JSON。遇到 `schemaVersion > 2` 的同步分片时拒绝写入并提示升级应用；不覆盖/不删除未知版本文件。
+
+### 7.5 明确哪些自动、哪些需要用户确认
+
+| 判定 | 默认行为 |
+| --- | --- |
+| 同文件字节（SHA-256）视为同一本 | 自动 |
+| 不同文件但章节正文指纹一致，视为同一本的不同版本 | 自动（随后按原文+上下文重定位；失败进待定位） |
+| 不同章节正文但 ISBN/书名/作者相似 | 只提示，**必须用户确认**才建立同书链接 |
+| 不同章节新增批注/书签/进度 | 自动合并保留 |
+| 相同原文相同高亮（同一选区） | 自动去重 |
+| 相同原文不同笔记（同选区不同笔记版本或独立创建的同一选区不同笔记） | 自动保留全部，不覆盖；UI 提供查看/合并 |
+| 同一条笔记两端分别修改 | 自动保留两个版本并标 `note-diverged`；**手动合并/选用版本由用户触发** |
+| 一端删除、一端修改（并发） | 自动保留修改内容并标 `delete-vs-edit`；**删除/保留由用户确认** |
+| 一端删除、另一端无并发修改 | 自动墓碑删除（保留墓碑） |
+| EPUB 不同版本导致原位置失效 | 自动按原文+前后文重定位；成功自动写新 edition 的 placement |
+| 重定位无法唯一确定 | 不猜，自动进入待定位批注；用户可重试/手动定位 |
+| 颜色/收藏等非笔记字段冲突 | 字段级 LWW 自动收敛（所有版本仍保留在 revision 历史） |
+| 进度/书签冲突 | 各设备进度保留；书签位置不同保留、同位置去重；书签并发删/加保留新增并标记 |
+| 删除书（本机 vs 所有设备）/ 同时清除批注 | 需要用户明确选择操作 |
+| 迁移/同步前备份 | 自动创建；失败中止操作 |
+| 迁移单本 EPUB 损坏 | 不阻塞整库，保留为本地遗留并记录；不丢原文件 |
+
+---
+
+## 8. 测试与验收
+
+### 8.1 单元测试（纯函数）
+
+新增 `tests/sync-merge.test.cjs`（沿用现有 `node:test` + `typescript.transpileModule` 加载 TS 的测试风格；可加一个 `tests/helpers/load-ts-module.cjs` 解析相对 import，不新增运行依赖）。覆盖：
+
+1. **身份与规范化**：
+   - 相同正文不同 HTML 空白/标签/实体/NFKC 兼容字符/压缩 → 相同 `textHash`、相同 `chapterSetDigest`、相同 `bookId`；
+   - 封面/短页差异不影响 `bookId`；无正文/短文本回退 `fileHash`；
+   - 重复章节 order 变化不影响 `chapterSetDigest`；`chapterSetDigest` 排序在 JS/Rust 向量一致；
+   - 相同本机路径但不同内容不相等（路径不参与身份）；
+   - Unicode 标量计数/偏移/上下文切片对 emoji、CJK、组合字符正确。
+2. **选区/书签去重**：
+   - 同 selection key（同章同原文同位置）合并；同原文不同位置（重复句）不误并；同位置同原文不同颜色/笔记合并为一个逻辑实体；
+   - 旧锚点按 CFI/上下文兼容匹配；无法确定的旧锚点保持两条；
+   - 书签同位置去重、不同位置共存。
+3. **批注合并规则（逐条对应需求）**：
+   - 两端不同章节新增 → 全部保留；
+   - 相同原文相同高亮 → 去重；
+   - 相同原文不同笔记（两个独立 create 同 selection / 同 parent 分歧）→ 保留两个版本，不静默丢；
+   - 同一条笔记两端分别修改（同 parent 两个 edit）→ 两个 head、`note-diverged`、`noteVersions` 两条；写 merge 版本后单一 head；
+   - A 删除、B 修改（并发 delete + edit）→ 修改内容保留 + `delete-vs-edit`；分别 test 确认保留/确认删除后收敛；
+   - A 修改后 B 看到修改再删除（顺序 revision parent）→ 删除生效；
+   - 颜色/收藏冲突按确定性 LWW 收敛且历史完整；
+   - 词典快照保留。
+4. **进度/书签/元数据**：
+   - 两端不同进度都保留在 `byDevice`，`latest`/`local` 正确；同设备更新取最新；
+   - 书签并发删/加规则；
+   - `titleOverride`/`fav`/`folder` 字段 LWW 与 `titleOverride=null` 重置；书籍 `deleted` 墓碑与恢复。
+5. **重定位纯逻辑**：
+   - 同版本 CFI 合法+文本匹配 → `located/exact-cfi`；
+   - 跨版本章节顺序/href 变化，用 `chapterHash` 找到章节，原文+上下文唯一 → `relocated/text-context`；
+   - 仅原文唯一且无上下文 → `relocated/text-unique`；
+   - 同原文多处且上下文不足 → `pending/ambiguous-context`；原文不存在 → `pending/text-not-found`；章节缺失 → `pending/chapter-missing`；错误 CFI 且锚点不足 → 对应失败原因；
+   - 失败不改 anchor/revision，notes 完整保留；
+   - `isPending` 判定与 UI 兼容 materialize。
+6. **确定性/幂等/性质测试**：
+   - 对每组分片生成所有排列与重复分片，`mergeBook` 输出规范 JSON 完全一致（交换律/结合律/幂等）；
+   - 随机生成含冲突的批注分片集合，跑合并后检查“输入中所有 note 字符串在设计保证下仍可找回”（内容守恒不变量）；
+   - 多次 `mergeBook` 不产生新 revision/墓碑。
+
+### 8.2 迁移与备份测试
+
+新增 `tests/sync-migration.test.cjs`，用临时目录 + `StoragePort` 的 Node `fs` 实现（或内存实现）+ 注入的假指纹函数（真实 Rust 测试另由 `cargo test` 覆盖）：
+
+1. **happy path**：构造 v1 `books/`（library.json、多个 `<uuid>.epub`、annotations/bookmarks/cover/stats/PDF），运行 `runMigrationV1ToV2`：
+   - 生成 `device.json`、`backups/v1-<ts>/manifest.json` + `source/`、`books/files/<hash>.epub`、`books/sync/books/<bookId>/<deviceId>.json`、`progress.<deviceId>.json`、`state/library.v2.json`、`state/migration.json`、`state/stats.json`；
+   - v1 同副本/正文一致的不同版本合并到一个 `bookId` 多 editions；`legacyIds` 完整；
+   - 同步分片 JSON 不含 `filePath/sourcePath`/绝对路径/本地缓存；`schemaVersion` 正确；批注/书签/进度字段逐条核对；
+   - PDF 被复制到 `state/legacy/pdf/<legacyId>/`（备份仍有原文件）且可从兼容读取路径访问，不进 sync 分片。
+2. **失败回滚**：在 Stage/Commit 各步骤注入 I/O 错误（临时文件写入失败、rename 失败、磁盘满模拟）→ v1 `books/` 内容字节级恢复、staging/lock 清理、无 v2 标记、备份保留且 manifest `rolled-back`。
+3. **崩溃恢复**：
+   - 模拟 `prepared/staging` 阶段崩溃 → 下次启动回滚 v1；
+   - 模拟 v2 已 rename、marker 未写 → 按规则恢复/完成提交；
+   - 残留 `migrate.lock` 不阻塞正常启动。
+4. **幂等**：迁移成功后再次 `initStorage` 不创建新备份、不重算、不追加 revision、v2 文件时间/内容不变；v2 存在时出现 v1 文件会被隔离到 `backups/v1-reimport-*` 不覆盖 v2。
+5. **边界**：缺失 EPUB、损坏 EPUB（指纹抛错）不阻塞其他书且数据不丢；单本修正后重新指纹；多个 v1 id 映射同 bookId；备份保留策略（保留 3 份、最新不删、sync 备份 5 份/30 天）。
+6. **验收辅助**：扫描所有生成同步 JSON 递归断言无 `filePath|sourcePath|/Users/|C:\\\\` 等本机路径；`deviceId` 只生成一次；v1 备份文件数与大小校验。
+
+### 8.3 Rust 测试
+
+`src-tauri/src/shared/sync.rs` 内 `#[cfg(test)]` 或 `tests/`：
+
+- 流式 SHA-256 与 `sha256sum` 已知向量一致；空文件/大文件跨 buffer 边界正确；`sync_verify_edition` 对篡改文件返回 false。
+- 用 `tests/fixtures/sherlock.epub` 或测试内合成的 EPUB（含 cover、多个 spine、script/style/hidden/rt 元素、NFKC 变体、空白变化）验证：
+  - `ContentIdentity` 可重复、跨两次运行一致；
+  - 同正文不同 HTML/压缩/元数据的两个合成 EPUB 得到相同 `chapterSetDigest`/`bookId`；
+  - 章节缺失/损坏 ZIP 返回可读错误，不 panic；
+  - 标题/作者/ISBN hints 抽取。
+- 与 TS 共享的 `tests/fixtures/sync-golden.json`（测试向量：输入文本/实体/空白/Unicode 字符 → 期望 `normalizeMatch`/`normalizeChapterHash`/hash）双向核对 Rust 与 TS，防止实现漂移。
+- 校验 `bookId/fileHash/deviceId` 拒绝对路径/`..`/非法字符。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml` 必须全绿（实现时记得更新 Cargo.lock）。
+
+### 8.4 大文件与性能注意事项
+
+- SHA-256 / 安装复制用 1 MiB 流式缓冲，不把整本 EPUB 读进 WebView JS 堆；Rust `spawn_blocking` 执行，异步命令不阻塞窗口。
+- 章节指纹在 Rust 内逐章解析并即时丢弃文本缓冲，只保留 SHA-256 和 `charCount`；IPC 不传输全文。
+- 迁移 N 本书按顺序/有限并发（默认 1，最多 2）执行，避免磁盘随机读打满；提供进度状态/可取消设计位（取消则回滚）。
+- 日常打开书不重算文件 SHA-256；仅当本地文件 `size/mtime` 变化或记录缺失时调 `sync_verify_edition`。
+- 重定位只在打开当前 edition 时按章节分批异步执行；已成功 placement 缓存复用；失败 pending 不重复重试到卡顿；`loadingReader` 首屏不被重定位阻塞。
+- 进度写入防抖 + 关闭 flush；合并纯函数只处理 JSON（KB–MB 级），不触碰 EPUB 二进制；源分片数量通常 2–3 个设备。
+- 建议目标（实现时用基准/手工验证，不设硬性断言）：100 MB EPUB 哈希在普通 SSD 上秒级完成且窗口可交互；几百条批注的重定位在后台不阻塞翻页。
+
+### 8.5 平台分层检查与验收命令
+
+实现阶段每一步至少运行：
+
+```bash
+npm run typecheck
+npm test
+npm run build
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
+
+其中 `npm test` 的 `package.json` scripts 需把新增测试加入现有列表（当前为 `node --test tests/ai.test.cjs tests/dictionary.test.cjs tests/obsidian-export.test.cjs tests/stats.test.cjs tests/regressions.test.cjs tests/platform.test.cjs`，实现时追加 `tests/sync-merge.test.cjs tests/sync-migration.test.cjs`）。`tests/platform.test.cjs` 会自动检查新加的 `src/shared/**` 与 `src-tauri/src/shared/**`，并分别用 `TAURI_ENV_PLATFORM=windows|macos` 构建前端验证平台裁剪；另外可显式跑：
+
+```bash
+TAURI_ENV_PLATFORM=windows npm run build
+TAURI_ENV_PLATFORM=macos npm run build
+```
+
+（macOS 原生阅读器回归 `npm run test:mac` 仅在改动 `RendererHooks`/WebKit 交互时需要；Rust 命令需在两端编译通过，`cargo test` 在 macOS/Windows CI 均应通过。）
+
+### 8.6 实现阶段拆分（每步可独立验收）
+
+1. **纯数据层**：`sync/schema.ts`、`text.ts`、`clock.ts`、`identity.ts` + 身份/规范化/时间测试；不改 UI/存储。验收：`npm run typecheck` + 新增纯测试。
+2. **纯合并器**：`sync/merge.ts` + 冲突/去重/墓碑/进度/幂等测试；仍不接 UI。验收：`npm test` 中 `sync-merge` 全绿。
+3. **Rust 共享哈希/指纹**：`sync.rs` + Cargo 依赖 + 命令注册 + 合成 EPUB/固定向量测试；演示 `sync_inspect_epub` 返回正确 identity。验收：`cargo test`、`tests/platform.test.cjs` 通过。
+4. **存储 v2 读写层**：`layout.ts`、storage v2 路径/分片读写/设备初始化/兼容读取 `loadAnnotations` 返回旧形状 + `sync` 扩展；用内存/临时目录 `StoragePort` 测读写与串行原子；`saveAnnotations` diff 写 revision 测试。
+5. **迁移与备份**：`backup.ts`、`migrate.ts` 状态机 + 回滚/恢复/幂等测试；在 `initStorage` 接入自动迁移（可先以环境变量/开关验证），手工验证 v1 fixture 书库迁移成功。
+6. **重定位与锚点补全**：`relocate.ts` 纯逻辑测试；`reader/anchor.ts` DOM 适配接入 `epub.ts` 选区采集；打开书时后台重定位、pending placement 写入与读取兼容；可用现有浏览器/阅读器回归脚本验证不崩溃。
+7. **UI 衔接与导入/删除语义**：`annotations-ui.ts`（多版本/冲突/待定位 UI）、`main.ts`（v2 导入、书架删除本机/全局、进度/可用性）、`toc/stats` 路径；更新 `regressions.test.cjs`。
+8. **收尾验收**：更新 `package.json` test 列表；全量 `npm run typecheck && npm test && npm run build`、`cargo test --locked`；平台构建；确认没有引入 Drive 授权/API、没有 PDF 同步实现、没有改动无关文件。
+
+---
+
+## 9. 风险与开放问题
+
+### 9.1 需要老爷拍板的点
+
+1. **“从书架移除”的默认语义变化**
+   - 现状：`removeBook` 会删除本机文件、封面、批注、书签、进度，且没有跨设备概念。
+   - 默认方案（D12）：现有“移除”改为“仅移除本机”（删本机文件/隐藏，不删同步批注与进度，不影响其他设备）；另加“从所有设备删除书籍”（写书籍墓碑，默认保留批注，需显式勾选才同时清除批注）。
+   - 需确认：是否接受该语义变化，以及“从所有设备删除书籍”是否默认保留批注（我们的建议：保留，允许用户明确选择同时清除）。
+2. **Google Drive 同步根目录位置**
+   - 默认方案：`appDataDir/books/` 作为同步根（`state/`、`backups/`、`device.json` 在其外）；未来 Drive 集成（桌面端同步文件夹或 Drive API）只处理 `books/` 下的 `files/` 与 `sync/`。
+   - 需确认：未来是否希望书籍文件/同步数据放在用户可见目录（如 Documents/TauriView）而不是 AppData？这会改变路径常量与迁移目标，但不改变 schema/合并逻辑。
+3. **ISBN/书名/作者提示命中后的“用户确认合并”做到什么程度**
+   - 默认方案：一期只做提示 + 可撤销的手工同书链接（书架/批注聚合视图按链接合并，保留各自 `bookId` 与文件；不自动重写身份）。
+   - 需确认：是否接受一期仅提示/链接聚合，还是要在一期把不同正文指纹的书强制归一成一个 `bookId`（后者涉及不可逆身份改写，建议不要）。
+4. **设备复制/恢复备份导致的 `deviceId` 重复**
+   - 默认方案：`deviceId` 存 `device.json`，跟随安装；用户把整个 `appData` 拷到另一台机器时需要设置里提供“重置设备标识”；不做自动硬件指纹（会引入平台差异与隐私问题）。
+   - 需确认：是否接受“手动重置”作为默认，还是需要自动检测（例如看到同 deviceId 分片更新时间来自不同机器会冲突，难以在无云协调时可靠判断）。
+
+### 9.2 其他风险与默认缓解（无需拍板）
+
+- **Drive 同名内容寻址文件并发创建**：两端离线同时导入同一 EPUB 时，可能各自创建 `files/<fileHash>.epub`，Drive 桌面端可能生成 “conflicted copy”；未来同步引擎应按内容哈希校验并清理重复副本（本基座只保证路径确定/内容一致，不实现 Drive 冲突清理）。
+- **Rust/TS 规范化漂移**：指纹在 Rust、锚点字符串在 TS，二者共享同一规范；通过 `tests/fixtures/sync-golden.json` 双向测试固定行为；任何规范化规则修改必须提升 `normalizerVersion`（届时旧指纹仍保留，新指纹用新版本比较，不能直接把不同版本指纹当相等）。
+- **文件被外部替换/损坏**：`files/<hash>.epub` 不可变约定被破坏时，打开前/启动抽查用 `sync_verify_edition` 校验；失败则标记该 edition 损坏并提示重新导入/下载，不覆盖用户记录。
+- **墓碑长期保留导致分片膨胀**：默认不自动清理、只有明确条件和显式操作才清理；单本书的批注 JSON 通常 KB–MB 级，可接受；后续可加基于基线的压缩（契约要求保持 merge 纯函数不丢失 heads/祖先信息）。
+- **迁移期间崩溃/磁盘不足**：状态机 + 移动式备份 + staging 校验 + 启动恢复回滚；备份最新一份永不自动删除；迁移失败时继续使用 v1。
+- **大书库迁移耗时**：迁移在启动时串行执行，首次可能耗时；需 UI 加载状态/进度提示；若后续书库很大可在完成前保持 v1 可用并把迁移做成可恢复后台任务（状态机已支持重入，不改变数据格式）。
+- **旧 v1 浏览器开发数据**：浏览器后端仅开发用，v2 迁移实现可复用纯转换函数并写入 localStorage 备份键；不要求与桌面同步完全一致，但不得在桌面端丢失任何数据。
+
+---
+
+## 10. 附：常量与默认值速查
+
+```text
+SCHEMA_VERSION = 2
+NORMALIZER_VERSION = 1
+MIN_CHAPTER_CHARS = 40
+MIN_BOOK_CHARS = 200
+ANCHOR_CONTEXT_LIMIT = 48 (Unicode scalars)
+BOOK_ID = "bk_" + sha256("tv:book-id:v1\n" + ("text:"+chapterSetDigest | "file:"+fileHash)).slice(0,32)
+ANNOTATION_ID = "ann_" + selectionKey.slice(0,32)
+BOOKMARK_ID = "bm_" + bookmarkKey.slice(0,32)
+REVID = `${deviceId}:${nextSeq}`
+TOMBSTONE_MIN_AGE_DAYS = 180
+BACKUP_KEEP_MIGRATION = 3
+BACKUP_KEEP_SYNC = 5
+BACKUP_SYNC_MAX_AGE_DAYS = 30
+PROGRESS_DEBOUNCE_MS = 1000–1500
+```
