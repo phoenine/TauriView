@@ -623,7 +623,25 @@ export interface MigrationOptions {
   inspectEpub?: (path: string) => Promise<EpubIdentity>;
   installEpub?: (src: string, destBooksRoot: string) => Promise<EpubIdentity>;
   verifyEdition?: (path: string, expectedHash: string) => Promise<{ ok: boolean; size: number; sha256: string }>;
-  onProgress?: (info: { done: number; total: number; legacyId?: string }) => void;
+  onProgress?: (info: MigrationProgress) => void;
+}
+
+export type MigrationProgressPhase = "recover" | "backup" | "upgrade" | "commit" | "rollback";
+
+export interface MigrationProgress {
+  phase: MigrationProgressPhase;
+  done: number;
+  total: number;
+  legacyId?: string;
+}
+
+function reportMigrationProgress(options: MigrationOptions, info: MigrationProgress): void {
+  if (!options.onProgress) return;
+  try {
+    options.onProgress(info);
+  } catch {
+    /* progress listeners are UI-only and must never break storage migration */
+  }
 }
 
 export interface MigrationResult {
@@ -688,6 +706,47 @@ function emptyCounts(): MigrationSummary {
   return { books: 0, epub: 0, pdfLegacy: 0, missing: 0, skipped: 0, mergedDuplicateBooks: 0 };
 }
 
+/** Old buggy builds could commit a migration where every pending EPUB failed. */
+function isDegenerateMigrationSummary(counts: MigrationSummary | undefined): boolean {
+  return Boolean(counts && counts.epub === 0 && counts.skipped > 0);
+}
+
+/** Local v2 library left by an all-skipped migration: every book still has zero editions and only pending fingerprints. */
+function isDegenerateLocalLibraryJson(text: string | undefined): boolean {
+  if (!text) return false;
+  try {
+    const raw = JSON.parse(text) as { schemaVersion?: unknown; books?: unknown };
+    if (!raw || raw.schemaVersion !== 2 || !raw.books || typeof raw.books !== "object" || Array.isArray(raw.books)) return false;
+    const books = Object.values(raw.books as Record<string, unknown>);
+    if (!books.length) return false;
+    let fingerprintPending = 0;
+    let withEditions = 0;
+    for (const entry of books) {
+      if (!entry || typeof entry !== "object") continue;
+      const lb = entry as { editions?: Record<string, unknown>; fingerprintPending?: unknown };
+      if (lb.fingerprintPending) fingerprintPending++;
+      if (lb.editions && typeof lb.editions === "object" && Object.keys(lb.editions).length > 0) withEditions++;
+    }
+    return fingerprintPending > 0 && withEditions === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Identify a degenerate done migration from any of its real-world artifacts:
+ * manifest summary, state/migration.json counts, or the all-empty/fingerprintPending local library.
+ * This must run before v2 verification so a damaged/partial v2 cannot turn it into a fatal error.
+ */
+async function isDegenerateDoneMigration(port: StoragePort, manifest: V1BackupManifest): Promise<boolean> {
+  if (isDegenerateMigrationSummary(manifest.migrationSummary)) return true;
+  const marker = await readMigrationMarker(port);
+  if (marker?.backupId && marker.backupId !== manifest.backupId) return false;
+  if (isDegenerateMigrationSummary(marker?.counts)) return true;
+  const libraryText = await port.readText(abs(port.root, LOCAL_LIBRARY_FILE)).catch(() => undefined);
+  return isDegenerateLocalLibraryJson(libraryText);
+}
+
 async function ensureEmptyV2Dirs(port: StoragePort): Promise<void> {
   for (const rel of [
     "books/files", "books/sync/books", "books/sync/links", "books/sync/stats", "state", "backups",
@@ -699,8 +758,10 @@ async function ensureEmptyV2Dirs(port: StoragePort): Promise<void> {
 export async function isV2Ready(port: StoragePort): Promise<boolean> {
   const marker = await readMigrationMarker(port);
   if (!marker) return false;
+  if (isDegenerateMigrationSummary(marker.counts)) return false;
   const libraryText = await port.readText(abs(port.root, LOCAL_LIBRARY_FILE));
   if (!libraryText) return false;
+  if (isDegenerateLocalLibraryJson(libraryText)) return false;
   try {
     const parsed = JSON.parse(libraryText) as Partial<LocalLibraryState>;
     if (parsed.schemaVersion !== 2 || typeof parsed.deviceId !== "string" || !parsed.books || typeof parsed.books !== "object") {
@@ -904,6 +965,18 @@ export async function recoverMigration(
   port: StoragePort,
   options: MigrationOptions = {},
 ): Promise<{ state: "v2" | "v1" | "none"; backupId?: string; action: string }> {
+  reportMigrationProgress(options, { phase: "recover", done: 0, total: 1 });
+  try {
+    return await recoverMigrationInternal(port, options);
+  } finally {
+    reportMigrationProgress(options, { phase: "recover", done: 1, total: 1 });
+  }
+}
+
+async function recoverMigrationInternal(
+  port: StoragePort,
+  options: MigrationOptions = {},
+): Promise<{ state: "v2" | "v1" | "none"; backupId?: string; action: string }> {
   const now = options.now ?? Date.now();
   const lockPath = abs(port.root, MIGRATION_LOCK_FILE);
   const lock = await readJson<{ backupId?: string; startedAt?: number }>(port, lockPath);
@@ -957,6 +1030,10 @@ export async function recoverMigration(
     // done manifest but v2 marker missing
     const doneManifest = manifests.filter((m) => m.status === "done").pop();
     if (doneManifest) {
+      if (await isDegenerateDoneMigration(port, doneManifest)) {
+        await rollbackMigration(port, doneManifest);
+        return { state: "v1", backupId: doneManifest.backupId, action: "rolled-back-degenerate-done" };
+      }
       const booksAbs = abs(port.root, "books");
       const verified = doneManifest.stageVerification
         ? await verifyV2Files(port, booksAbs, doneManifest.stageVerification)
@@ -982,6 +1059,10 @@ export async function recoverMigration(
   }
 
   if (target.status === "done") {
+    if (await isDegenerateDoneMigration(port, target)) {
+      await rollbackMigration(port, target);
+      return { state: "v1", backupId: target.backupId, action: "rolled-back-degenerate-done" };
+    }
     const verified = target.stageVerification
       ? await verifyV2Files(port, booksAbs, target.stageVerification)
       : await pathExists(port, abs(port.root, "books/sync"));
@@ -1064,6 +1145,28 @@ async function listStagingDirs(port: StoragePort): Promise<string[]> {
 
 /* ================= run migration ================= */
 
+/**
+ * Guard against committing an empty v2 library when every pending EPUB failed.
+ * A single corrupt EPUB is tolerated (it becomes fingerprintPending) as long as at
+ * least one EPUB migrated; all-failed means a systemic runtime/interface failure
+ * (e.g. an unbound port method) and must roll back to the intact v1 library.
+ */
+function assertEpubMigrationDidNotFailCompletely(converted: V1Converted): void {
+  const { summary, diagnostics } = converted;
+  if (summary.epub > 0 || summary.skipped <= 0) return;
+  const samples = diagnostics.filter((d) => d.startsWith("epub-skipped:")).slice(0, 3);
+  const runtimeLike = samples.some((d) => /this\.invoke|is not an object|undefined is not|TypeError/i.test(d));
+  const reason = runtimeLike
+    ? "疑似系统性运行时/接口错误（并非个别 EPUB 损坏）"
+    : "所有待迁 EPUB 均无法解析或计算指纹";
+  const detail = samples.length ? `；诊断：${samples.join("；")}` : "";
+  throw new Error(
+    `迁移中止：${reason}：v1 中有 ${summary.skipped} 本待迁 EPUB，成功 0 本（全部失败）。` +
+    `已安全回滚到原 v1 书库，books/ 与迁移前一致，未写入 state/migration.json。` +
+    `请检查应用版本或文件完整性后重试${detail}`,
+  );
+}
+
 async function buildStagingFromV1(
   port: StoragePort,
   backupId: string,
@@ -1080,8 +1183,10 @@ async function buildStagingFromV1(
   const sourceTree = await walkTree(port, sourceAbs);
   for (const e of sourceTree) if (e.type === "file") sourceFiles.push(e.rel);
   const sourceSet = new Set(sourceFiles);
-  const install = options.installEpub ?? port.installEpub;
-  const inspect = options.inspectEpub ?? port.inspectEpub;
+  // Always bind port methods before invoking detached as callbacks; class ports keep
+  // their Tauri invoke / path resolution state on `this`.
+  const install = options.installEpub ?? (port.installEpub ? port.installEpub.bind(port) : undefined);
+  const inspect = options.inspectEpub ?? (port.inspectEpub ? port.inspectEpub.bind(port) : undefined);
 
   const readLegacy = async <T,>(rel: string): Promise<T | undefined> => {
     if (!sourceSet.has(rel)) return undefined;
@@ -1092,11 +1197,13 @@ async function buildStagingFromV1(
 
   const inputs: V1BookSnapshot[] = [];
   const referenced = new Set<string>();
+  const totalBooks = Array.isArray(library.books) ? library.books.length : 0;
+  reportMigrationProgress(options, { phase: "upgrade", done: 0, total: totalBooks });
   let processed = 0;
   for (const meta of Array.isArray(library.books) ? library.books : []) {
     if (!meta || typeof meta.id !== "string" || !meta.id) continue;
-    options.onProgress?.({ done: processed, total: library.books.length, legacyId: meta.id });
     processed++;
+    reportMigrationProgress(options, { phase: "upgrade", done: processed, total: totalBooks, legacyId: meta.id });
     const legacyId = meta.id;
     const kind: "epub" | "pdf" = meta.kind === "pdf" ? "pdf" : "epub";
     const annotations = (await readLegacy<V1Highlight[]>(`${legacyId}.annotations.json`)) ?? [];
@@ -1161,6 +1268,7 @@ async function buildStagingFromV1(
   const orphans = sourceFiles.filter((f) => !referenced.has(f));
   const snapshot: V1Snapshot = { root: port.root, library, books: inputs, statsLog, device, now };
   const converted = convertV1ToV2(snapshot);
+  assertEpubMigrationDidNotFailCompletely(converted);
   converted.orphans = orphans.sort();
   const libraryText = JSON.stringify(converted.localLibrary, null, 2);
   return { converted, libraryText, summary: converted.summary, orphans: converted.orphans };
@@ -1269,6 +1377,7 @@ export async function runMigrationV1ToV2(
     }
   }
 
+  reportMigrationProgress(options, { phase: "backup", done: 0, total: 0 });
   const device = await ensureDevice(port, now);
   const booksAbs = abs(port.root, "books");
 
@@ -1313,13 +1422,17 @@ export async function runMigrationV1ToV2(
     } catch { /* ignore */ }
     throw error;
   }
+  const planFiles = manifest.plan.entries.filter((entry) => entry.type === "file");
+  reportMigrationProgress(options, { phase: "backup", done: 0, total: planFiles.length });
 
   const failRollback = async (error: unknown): Promise<never> => {
+    reportMigrationProgress(options, { phase: "rollback", done: 0, total: 1 });
     try {
       await rollbackMigration(port, manifest!);
     } catch (rollbackError) {
       throw rollbackError;
     }
+    reportMigrationProgress(options, { phase: "rollback", done: 1, total: 1 });
     throw error;
   };
 
@@ -1328,8 +1441,7 @@ export async function runMigrationV1ToV2(
     manifest.status = "backup-moving";
     await writeBackupManifest(port, manifest);
     const moved: string[] = [];
-    for (const entry of manifest.plan.entries) {
-      if (entry.type !== "file") continue;
+    for (const entry of planFiles) {
       const src = joinAbs(booksAbs, entry.relPath);
       const dest = joinAbs(sourceAbs, entry.relPath);
       await port.mkdir(dest.slice(0, dest.lastIndexOf("/")));
@@ -1344,6 +1456,7 @@ export async function runMigrationV1ToV2(
         await port.remove(src);
       }
       moved.push(entry.relPath);
+      reportMigrationProgress(options, { phase: "backup", done: moved.length, total: planFiles.length });
     }
     manifest.movedEntries = moved;
     // verify backup/source and books actual contents
@@ -1442,6 +1555,7 @@ export async function runMigrationV1ToV2(
 
   // Step 5: commit
   try {
+    reportMigrationProgress(options, { phase: "commit", done: 0, total: 1 });
     await writeLibraryV2(port, converted.localLibrary);
     manifest.status = "committing";
     await writeBackupManifest(port, manifest);
@@ -1466,6 +1580,7 @@ export async function runMigrationV1ToV2(
     manifest.status = "done";
     await writeBackupManifest(port, manifest);
     await removeLock(port);
+    reportMigrationProgress(options, { phase: "commit", done: 1, total: 1 });
   } catch (error) {
     return failRollback(error);
   }

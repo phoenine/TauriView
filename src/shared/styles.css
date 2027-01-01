@@ -680,6 +680,87 @@ body.reading .settings-pop { left: auto; bottom: auto; }
   100% { left: 100%; }
 }
 
+/* 启动迁移 / 崩溃恢复等待遮罩：复用纸色浮层变量，浅色/深色主题均清晰可读 */
+.migration-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--surface, #1d2330) 78%, transparent);
+  backdrop-filter: blur(5px);
+  opacity: 1;
+  transition: opacity .22s ease;
+}
+.migration-overlay[hidden] { display: none; }
+.migration-overlay.is-leaving { opacity: 0; pointer-events: none; }
+.migration-card {
+  width: min(440px, 100%);
+  padding: 26px 28px 24px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  background: var(--sheet-bg, var(--surface-2, #242c3c));
+  color: var(--sheet-fg, var(--text, #eef2f8));
+  border: 1px solid var(--sheet-line, var(--card-border, rgba(255, 255, 255, .08)));
+  box-shadow: var(--sheet-shadow, var(--shadow, 0 12px 28px rgba(0, 0, 0, .38)));
+  color-scheme: var(--sheet-scheme, dark);
+}
+.migration-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-top-color: var(--accent);
+  animation: spin .8s linear infinite;
+}
+.migration-title { margin: 0; font-size: 16px; font-weight: 600; }
+.migration-phase {
+  margin: 0;
+  min-height: 1.55em;
+  font-size: 13.5px;
+  color: var(--sheet-sub, var(--muted, #8492a8));
+}
+.migration-bar {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.migration-bar i {
+  display: block;
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width .2s ease;
+}
+.migration-bar.is-indeterminate i {
+  width: 38%;
+  animation: migration-slide 1.15s ease-in-out infinite;
+}
+@keyframes migration-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+.migration-hint {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--sheet-sub, var(--muted, #8492a8));
+}
+@media (prefers-reduced-motion: reduce) {
+  .migration-spinner, .migration-bar.is-indeterminate i { animation: none; }
+  .migration-overlay, .migration-bar i { transition: none; }
+}
+
 /* 导入等后台操作的轻提示 */
 .toast {
   position: fixed;
