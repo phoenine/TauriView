@@ -86,11 +86,11 @@ const { expect } = require("playwright/test");
     await expect(page.locator("#setAiStatus")).toHaveText("连接成功");
     requests.length = 0;
     await page.evaluate(async () => {
-      const { listBooks } = await import("/src/storage.ts");
+      const { listBooks } = await import("/src/shared/storage.ts");
       await window.__tauriview.openBook(listBooks()[0].id);
     });
     await page.evaluate(async (text) => {
-      const { annOnSelect } = await import("/src/annotations-ui.ts");
+      const { annOnSelect } = await import("/src/shared/annotations-ui.ts");
       const frame = document.querySelector("#viewer iframe");
       const doc = frame.contentDocument;
       const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
@@ -113,20 +113,20 @@ const { expect } = require("playwright/test");
     assert.equal(requests.length, 2);
     assert.equal(requests[1].messages.at(-2).role, "assistant");
     await page.evaluate(async () => {
-      const { annOnSelect } = await import("/src/annotations-ui.ts");
+      const { annOnSelect } = await import("/src/shared/annotations-ui.ts");
       annOnSelect({ cfi: "different", text: "另一个选区", rect: { left: 20, top: 20, width: 10, height: 10 } });
     });
     await page.locator("#aiToNote").click();
     await expect(page.locator("#aiToNote")).toHaveText("已补充");
     const saved = await page.evaluate(async () => {
-      const { listBooks, loadAnnotations } = await import("/src/storage.ts");
+      const { listBooks, loadAnnotations } = await import("/src/shared/storage.ts");
       return loadAnnotations(listBooks()[0].id);
     });
     assert.equal(saved.length, 1); assert.equal(saved[0].text, chosen);
     assert.notEqual(saved[0].cfi, "different");
     // Match the supplied reference's content and state for visual QA.
     await page.evaluate(async () => {
-      const { openReadingAi } = await import("/src/ai/ui.ts");
+      const { openReadingAi } = await import("/src/shared/ai/ui.ts");
       openReadingAi({ bookId: "qa", title: "阅读样例", author: "", chapter: "", cfi: "qa", percent: 0,
         text: "最近工作也逐渐平缓了下来", passage: { before: "这个月的版本昨天刚发布，接下来是假期。" } });
     });
@@ -145,7 +145,7 @@ const { expect } = require("playwright/test");
     await expect(page.locator("#aiBox")).toBeHidden();
     await expect(page.locator("#readerView")).toBeVisible();
     const capture = await page.evaluate(async () => {
-      const { capturePassageContext } = await import("/src/ai/context.ts");
+      const { capturePassageContext } = await import("/src/shared/ai/context.ts");
       const doc = new DOMParser().parseFromString('<body><p>首次重复文字</p><script>不应发送</script><p>再次重复文字</p><p>后续解释</p><p hidden>隐藏内容</p><p>末尾文字</p></body>', 'text/html');
       const target = doc.querySelectorAll("p")[1].firstChild;
       const range = doc.createRange(); range.setStart(target, 2); range.setEnd(target, 6);
@@ -160,7 +160,7 @@ const { expect } = require("playwright/test");
     // Both explanation and examples must appear before the stream completes.
     await page.evaluate(async () => {
       window.__testStreaming = true;
-      const { openReadingAi } = await import('/src/ai/ui.ts');
+      const { openReadingAi } = await import('/src/shared/ai/ui.ts');
       openReadingAi({ bookId: 'stream', title: '流式测试', author: '', chapter: '', cfi: 'stream', percent: 0, text: '测试选区' });
     });
     await expect(page.locator('#aiBody')).toHaveText('逐步显示的前半段');

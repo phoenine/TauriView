@@ -24,8 +24,8 @@ function functions(file, names) {
 }
 function storageContext(mockFs) {
   const context = vm.createContext({ exports: {}, mockFs });
-  const source = read("src/storage.ts")
-    .replace('import { isTauri } from "./platform";', "const isTauri = true;")
+  const source = read("src/shared/storage.ts")
+    .replace('import { isTauri } from "../platform";', "const isTauri = true;")
     .replace('await import("@tauri-apps/plugin-fs")', "mockFs")
     .replace('await import("@tauri-apps/api/path")', '({ appDataDir: async () => "appdata" })');
   run(source, context);
@@ -92,7 +92,7 @@ function pdfContext(getPage) {
     }) }) },
     document: { createElement: element }, window: { addEventListener() {}, removeEventListener() {} },
   });
-  const source = read("src/reader/pdf.ts");
+  const source = read("src/shared/reader/pdf.ts");
   run(source.slice(source.indexOf("export interface PdfHandle")), context);
   return { container, reports, open: () => context.exports.openPdf(container, new ArrayBuffer(0), {
     onRendered: (report) => reports.push(report),
@@ -165,7 +165,7 @@ function mainContext(overrides = {}) {
     alert(message) { throw new Error(`Unexpected alert: ${message}`); },
     ...overrides,
   });
-  run(functions("src/main.ts", ["openBook", "closeReader", "showLibrary"]), context);
+  run(functions("src/shared/main.ts", ["openBook", "closeReader", "showLibrary"]), context);
   return context;
 }
 
@@ -207,7 +207,7 @@ test("annotation loads cannot restore state after leaving the book", async () =>
     loadAnnotations: () => loaded.promise, loadBookmarks: async () => [],
     panel: element(), filterMenu: element(), hideBar() {}, hideNote() {}, hidePreview() {}, renderCount() {}, closeReadingAi() {}, closeDictionary() {},
   });
-  run(functions("src/annotations-ui.ts", ["annLoadFor", "annClear"]), context);
+  run(functions("src/shared/annotations-ui.ts", ["annLoadFor", "annClear"]), context);
   const loading = context.annLoadFor("a");
   context.annClear(); loaded.resolve([{ id: "stale" }]); await loading;
   assert.equal(context.bookId, null);
@@ -220,7 +220,7 @@ test("annotation filters distinguish plain highlights and notes", async () => {
     listBooks: () => [{ id: "a" }],
     loadAnnotations: async () => [{ id: "plain", createdAt: 1 }, { id: "note", note: "memo", createdAt: 2 }],
   });
-  run(functions("src/main.ts", ["collectAnnGroups"]), context);
+  run(functions("src/shared/main.ts", ["collectAnnGroups"]), context);
   assert.equal((await context.collectAnnGroups())[0].items.map((a) => a.id).join(), "plain");
   context.annFilterKind = "note";
   assert.equal((await context.collectAnnGroups())[0].items.map((a) => a.id).join(), "note");
@@ -232,7 +232,7 @@ test("back button and Escape both return to annotations, including while loading
   context.prevBtn = context.nextBtn = { addEventListener() {} };
   context.backBtn = { addEventListener(event, fn) { back = fn; } };
   context.window.addEventListener = (event, fn) => { keydown = fn; };
-  const source = read("src/main.ts");
+  const source = read("src/shared/main.ts");
   run(source.slice(source.indexOf('prevBtn.addEventListener("click"'), source.indexOf("function annPanelVisible")), context);
   back();
   assert.equal(context.annView.hidden, false);
@@ -252,7 +252,7 @@ test("imports are serialized so double-clicked files cannot race into two copies
       order.push(`end:${src}`);
     },
   });
-  run(functions("src/main.ts", ["enqueueImport"]), context);
+  run(functions("src/shared/main.ts", ["enqueueImport"]), context);
   await Promise.all([context.enqueueImport("a"), context.enqueueImport("b")]);
   assert.deepEqual(order, ["start:a", "end:a", "start:b", "end:b"]);
 });
@@ -273,7 +273,9 @@ test("opening the same source file again reuses the library entry instead of imp
     context.currentId = id;
     context.readerView.hidden = false;
   };
-  run(functions("src/main.ts", ["sourceKey", "findBySource", "enqueueImport", "importNativePath"]), context);
+  run(functions("src/windows/index.ts", ["sourceKey"]), context);
+  context.platform = { sourceKey: context.sourceKey };
+  run(functions("src/shared/main.ts", ["findBySource", "enqueueImport", "importNativePath"]), context);
   await context.enqueueImport("c:\\books\\ONE.epub");
   await context.enqueueImport("C:/Books/One.epub");
   assert.deepEqual(opened, ["book-1"]);
@@ -284,7 +286,7 @@ test("EPUB last spread and end-of-book always resolve to 100% progress", () => {
   const context = vm.createContext({
     sum: (a) => a.reduce((x, y) => x + y, 0),
   });
-  run(functions("src/reader/epub.ts", ["resolveEpubProgress"]), context);
+  run(functions("src/shared/reader/epub.ts", ["resolveEpubProgress"]), context);
   const resolve = (params) => ({ ...context.resolveEpubProgress(params) });
 
   // Two-column spread on the last spread: start is page 124 of 125 (99.2%), atEnd is true.
@@ -359,7 +361,7 @@ test("hero card treats finished books as 已读完 while keeping active books in
     lastRead: () => recent,
     listBooks: () => [{ id: "b1", title: "纳瓦尔宝典", author: "埃里克·乔根森", kind: "epub" }],
   });
-  run(functions("src/main.ts", ["statusOf", "renderHero"]), context);
+  run(functions("src/shared/main.ts", ["statusOf", "renderHero"]), context);
 
   context.renderHero();
   assert.equal(context.continueSection.hidden, false);
@@ -378,4 +380,66 @@ test("hero card treats finished books as 已读完 while keeping active books in
   assert.equal(context.heroFill.style.width, "45.0%");
   assert.equal(context.heroSub.textContent, "上次读到 45.0% · 12月31日");
   assert.equal(cta.textContent, "继续阅读 →");
+});
+
+test("POSIX source filenames retain case, spaces and literal backslashes", () => {
+  const context = vm.createContext({});
+  run(functions("src/macos/index.ts", ["sourceKey"]), context);
+  const key = context.sourceKey;
+  assert.notEqual(key("/Books/A.epub"), key("/Books/a.epub"));
+  assert.notEqual(key("/Books/A\\B.epub"), key("/Books/A/B.epub"));
+  assert.equal(key("/书架/书 名.epub"), "/书架/书 名.epub");
+  const win = vm.createContext({});
+  run(functions("src/windows/index.ts", ["sourceKey"]), win);
+  assert.equal(win.sourceKey("D:/Books/Title.epub"), win.sourceKey("d:\\books\\title.epub"));
+});
+
+test("changing only the font invalidates saved page counts", () => {
+  const context = vm.createContext({ exports: {} });
+  run(read("src/shared/reader/theme.ts"), context);
+  const { signatureOf, DEFAULT_TYPO } = context.exports;
+  const stage = { clientWidth: 1280, clientHeight: 800 };
+  const signature = font => signatureOf(stage, true, { ...DEFAULT_TYPO, font });
+  assert.notEqual(signature("Songti SC"), signature("PingFang SC"));
+  assert.equal(signature("system"), signature(""));
+});
+
+test("native close waits for pending library and annotation writes", async () => {
+  const library = deferred(), annotations = deferred();
+  const storage = storageContext({
+    mkdir: async () => {}, exists: async () => false,
+    writeTextFile: file => file.endsWith("/library.json.tmp") ? library.promise : annotations.promise,
+    rename: async () => {},
+  });
+  await storage.initStorage();
+  const writes = [storage.setProgress("a", "loc", .5), storage.saveAnnotations("a", [])];
+  let closed = false;
+  const close = storage.flushStorage().then(() => { closed = true; });
+  await tick();
+  assert.equal(closed, false);
+  library.resolve();
+  await tick();
+  assert.equal(closed, false);
+  annotations.resolve();
+  await Promise.all([...writes, close]);
+  assert.equal(closed, true);
+});
+
+test("Windows installer keeps all voice assets and Mac package only shares dictionaries", () => {
+  const base = JSON.parse(read("src-tauri/tauri.conf.json"));
+  const win = JSON.parse(read("src-tauri/tauri.windows.conf.json"));
+  const mac = JSON.parse(read("src-tauri/tauri.macos.conf.json"));
+  assert.equal(base.bundle.resources["../resources/dictionaries/"], "dictionaries/");
+  assert.ok(win.bundle.targets.includes("nsis"));
+  assert.ok(win.bundle.icon.includes("icons/icon.ico"));
+  assert.equal(win.bundle.windows.nsis.installerHooks, "installer-hooks.nsh");
+  for (const asset of ["worker.py", "model.json", "setup.ps1", "requirements.txt",
+    "references/Serena.wav", "references/Uncle_Fu.wav", "references/Fairy.wav"]) {
+    assert.equal(win.bundle.resources["../resources/tts/" + asset], "tts/" + asset);
+  }
+  assert.deepEqual(mac.bundle.targets, ["app", "dmg"]);
+  assert.ok(mac.bundle.icon.includes("icons/icon.icns"));
+  assert.equal(mac.app.windows[0].decorations, true);
+  assert.equal(base.app.windows[0].decorations, false);
+  assert.deepEqual(Object.values({ ...base.bundle.resources, ...mac.bundle.resources }), ["dictionaries/"]);
 });

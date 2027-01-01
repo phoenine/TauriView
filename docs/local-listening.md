@@ -1,5 +1,7 @@
 # 本地听书实现
 
+本文介绍 Windows 的 CUDA 听书组件。macOS 使用系统本地声音，按段落保存进度，不需要安装本文所述模型。
+
 本地语音使用 Faster-Qwen3-TTS 0.5.4 的 Torch / CUDA Graph 后端，Qwen3-TTS 12Hz 0.6B Base 权重，bfloat16、SDPA，24 kHz 单声道 PCM16。Base 没有内置说话人；应用内置三段参考音频，用零样本克隆保留 Serena、Uncle_Fu 两个音色名；童话女声没有参考文本，走 x-vector。Serena/Uncle_Fu 的中文目标走 ICL，英文目标走 x-vector，避免参考音素串到英文里。未启用风格指令。
 
 ## 界面

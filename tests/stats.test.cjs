@@ -43,7 +43,7 @@ function statsContext({ local = {}, disk = {} } = {}) {
       throw new Error(`Unexpected require: ${id}`);
     },
   });
-  runTs(read("src/stats.ts"), context);
+  runTs(read("src/shared/stats.ts"), context);
   return { stats: context.exports, store, diskSaves, getDisk: () => diskSnapshot };
 }
 
@@ -80,7 +80,7 @@ function makeGoalDom(initialSeconds, dailyGoal) {
   const today = statsEnv.stats.dayKey();
   const log = initialSeconds > 0 ? { [today]: initialSeconds } : {};
 
-  const source = ts.createSourceFile("src/main.ts", read("src/main.ts"), ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile("src/shared/main.ts", read("src/shared/main.ts"), ts.ScriptTarget.Latest, true);
   const fnText = source.statements
     .filter((n) => ts.isFunctionDeclaration(n) && n.name?.text === "renderGoal")
     .map((n) => n.getFullText(source))

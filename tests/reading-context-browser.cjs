@@ -26,7 +26,7 @@ async function epubFixture(toc, firstIsNavigation = false, cut = '<p id="cut">å
 
 async function readSelection(page, bytes) {
   return page.evaluate(async data => {
-    const { openEpub } = await import("/src/reader/epub.ts");
+    const { openEpub } = await import("/src/shared/reader/epub.ts");
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;inset:0;background:white";
     document.body.append(host);
@@ -59,7 +59,7 @@ async function readSelection(page, bytes) {
 
 async function verifyStorage(page) {
   const result = await page.evaluate(async () => {
-    const storage = await import("/src/storage.ts");
+    const storage = await import("/src/shared/storage.ts");
     await new Promise((resolve, reject) => {
       const req = indexedDB.open("tauriview-reading-index", 1);
       req.onupgradeneeded = () => {
@@ -93,8 +93,8 @@ async function verifyStorage(page) {
 
 async function verifyRetry(page) {
   await page.evaluate(async () => {
-    const { saveAiConfig } = await import("/src/ai/client.ts");
-    const { openReadingAi } = await import("/src/ai/ui.ts");
+    const { saveAiConfig } = await import("/src/shared/ai/client.ts");
+    const { openReadingAi } = await import("/src/shared/ai/ui.ts");
     saveAiConfig({ base: "https://reading-context.invalid", model: "test", key: "test" });
     const fetch = window.fetch.bind(window);
     window.testReadingPayloads = [];

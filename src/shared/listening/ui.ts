@@ -1,0 +1,25 @@
+import { platform } from "../../platform";
+import type { ListeningContext, ListeningController } from "../../contracts";
+
+let player: ListeningController | undefined;
+
+export function initListeningUI(context: ListeningContext): void {
+  player ??= platform.createListening(context);
+}
+
+export function listenFrom(cfi: string) {
+  return player?.start(cfi);
+}
+
+export function isListeningActive(): boolean {
+  return player?.active() ?? false;
+}
+
+export function refreshListeningSettings() {
+  return player?.refreshSettings?.();
+}
+
+export function closeListeningMenu(): void {
+  const menu = document.getElementById("listenMenu");
+  if (menu) menu.hidden = true;
+}

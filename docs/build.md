@@ -1,6 +1,35 @@
-# 构建 Windows 安装包
+# 构建 TauriView
 
-## 推荐命令
+在仓库根目录使用 Node.js 22 或更高版本和 Rust stable，先执行 `npm ci`。安装脚本会应用项目的 epub.js 目录解析补丁。源码按[共享、Windows、macOS 三层](architecture.md)组织。通用检查命令如下。
+
+```sh
+npm run typecheck
+npm test
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
+
+`npm run tauri dev` 启动当前平台的桌面应用。通用配置和文件关联在 `src-tauri/tauri.conf.json`，平台差异在同目录的 `tauri.windows.conf.json` 和 `tauri.macos.conf.json`。修改窗口尺寸时需同步两个窗口配置，平台配置中的数组会替换通用数组。词典资源共用，CUDA 语音资源和 NSIS 钩子只进入 Windows 构建。
+
+## macOS
+
+安装 Xcode 命令行工具并确保可运行 Swift。当前配置的最低系统版本为 macOS 13，实际兼容性还取决于系统 WebKit。默认按当前 Mac 的 CPU 架构构建，Apple Silicon 生成 arm64 版本。
+
+```sh
+npm run test:mac
+npm run build:mac:app
+npm run build:mac -- --ci
+codesign --verify --deep --strict src-tauri/target/release/bundle/macos/TauriView.app
+hdiutil verify src-tauri/target/release/bundle/dmg/*.dmg
+```
+
+- `test:mac` 构建前端，检查 Mac 控件装配，并在临时 WKWebView 中打开仓库内的 Sherlock EPUB。检查双栏分页、搜索、选词高亮、正文翻页、携带分页缓存重开时的定位事件和本机语音可用性。测试需要图形会话及至少一个本地系统声音，使用独立临时 WebKit 存储。
+- `build:mac:app` 只生成应用，`build:mac` 同时生成 APP 与 DMG，`--ci` 适合无人值守打包。
+- 默认使用 ad hoc 本地签名。公开分发需另行配置 Developer ID 签名和公证。macOS 工作流只生成构建产物。
+- 本机书库在 `~/Library/Application Support/com.tauriview.reader/books`。手工验收可通过 Finder 打开 EPUB，翻页并高亮，关闭窗口后重开原书，检查位置、批注和去重。另检查系统全屏、改变字体、中文排版、听书及切换书籍后停止朗读。
+
+## Windows 安装包
+
+### 推荐命令
 
 ```powershell
 npm run build:desktop
@@ -10,7 +39,7 @@ npm run build:desktop
 
 这里显式只打 NSIS，是因为默认的 MSI 构建仍会因 WiX 代码页 1252 不支持中文产品字符串而失败；MSI 失败会让后面自动修复步骤不执行。
 
-## 为什么需要后处理
+### 为什么需要后处理
 
 如果打包终端本身处于低完整性级别（例如某些沙箱或受限 shell），新生成的 `tauriview.exe` 和 NSIS `setup.exe` 会继承 Low 完整性标签。双击安装时，安装器以 Low 运行，无法写入 Medium 的 `%LOCALAPPDATA%\TauriView`，会在安装中途报：
 
@@ -26,7 +55,7 @@ C:\Users\<用户>\AppData\Local\TauriView\tauriview.exe
 
 随后检查 SDDL 中不再出现 Low 标签（`;;;LW)`）。已经是 Medium 或没有显式标签的文件不会被改坏。
 
-## 手动构建
+### 手动构建
 
 如果已经直接运行过 `npm run tauri build -- --bundles nsis`，可以补跑：
 
@@ -34,7 +63,7 @@ C:\Users\<用户>\AppData\Local\TauriView\tauriview.exe
 npm run fix:installer
 ```
 
-## 说明
+### 说明
 
 - 当前发布使用 NSIS；MSI 仍受 WiX 代码页 1252 对中文产品字符串的限制，脚本不处理 MSI。
 - 该步骤只调整构建产物的完整性标签，不改变安装包内容或签名。

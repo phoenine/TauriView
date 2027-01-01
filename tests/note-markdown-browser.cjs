@@ -10,7 +10,7 @@ const ts = require("typescript");
   try {
     const page = await browser.newPage();
     await page.setContent('<div id="note"></div>');
-    const source = fs.readFileSync(path.join(__dirname, "../src/note-markdown.ts"), "utf8");
+    const source = fs.readFileSync(path.join(__dirname, "../src/shared/note-markdown.ts"), "utf8");
     await page.addScriptTag({ content: ts.transpileModule(source.replace("export function", "function"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText });

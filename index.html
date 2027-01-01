@@ -6,35 +6,6 @@
     <title>TauriView</title>
   </head>
   <body>
-    <!-- 自绘标题栏：系统标题栏高度固定、字号改不了，这里自己画 -->
-    <header id="titlebar" data-tauri-drag-region>
-      <div class="tb-left" data-tauri-drag-region>
-        <svg class="tb-logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5" /><path d="M12 7.2v9.4M12 7.2c-1.9-1-4.2-1.3-6-1v9.2c1.8-.3 4.1 0 6 1 1.9-1 4.2-1.3 6-1V6.2c-1.8-.3-4.1 0-6 1z" /></svg>
-        <span class="tb-name" id="winTitle">TauriView</span>
-      </div>
-      <div class="tb-controls">
-        <button class="tb-btn-win" id="winMin" title="最小化" aria-label="最小化">
-          <svg viewBox="0 0 12 12"><path d="M2 6h8" /></svg>
-        </button>
-        <button class="tb-btn-win" id="winMax" title="最大化" aria-label="最大化">
-          <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
-        </button>
-        <button class="tb-btn-win close" id="winClose" title="关闭" aria-label="关闭">
-          <svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg>
-        </button>
-      </div>
-    </header>
-
-    <!-- 无边框窗口自己补 8 个缩放热区 -->
-    <div class="rz rz-n" data-rz="North"></div>
-    <div class="rz rz-s" data-rz="South"></div>
-    <div class="rz rz-w" data-rz="West"></div>
-    <div class="rz rz-e" data-rz="East"></div>
-    <div class="rz rz-nw" data-rz="NorthWest"></div>
-    <div class="rz rz-ne" data-rz="NorthEast"></div>
-    <div class="rz rz-sw" data-rz="SouthWest"></div>
-    <div class="rz rz-se" data-rz="SouthEast"></div>
-
     <div id="app">
       <!-- 左侧图标栏 -->
       <nav id="rail">
@@ -270,7 +241,7 @@
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">字体</div>
-              <div class="sp-desc">读取本机已安装的字体（共 480+ 种）</div>
+              <div class="sp-desc">读取本机已安装的字体</div>
             </div>
             <select id="setFont" class="sp-select"></select>
           </div>
@@ -380,36 +351,49 @@
 
         <div class="sp-pane" data-pane="ai" hidden>
           <h3 class="sp-heading">AI 理解</h3>
-          <p class="sp-note">用于阅读时的「AI 理解」「举个栗子」和批注补充。任何 OpenAI 兼容的对话接口都能用；本机模型（如 Ollama）把地址填成 http://localhost:11434/v1，Key 可留空。</p>
+          <p class="sp-note">各服务的配置分别保存在本机，切换后立即生效。使用 AI 理解时，选区和相关上下文会发送到当前接口。</p>
 
           <div class="sp-row">
             <div class="sp-text">
-              <div class="sp-label">接口地址</div>
-              <div class="sp-desc">不含 /chat/completions，例如 https://api.deepseek.com/v1</div>
+              <label class="sp-label" for="setAiProvider">AI 服务</label>
+              <div class="sp-desc" id="setAiHint"></div>
             </div>
-            <input id="setAiBase" class="sp-input" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
+            <select id="setAiProvider" class="sp-select" aria-describedby="setAiHint"></select>
           </div>
 
           <div class="sp-row">
             <div class="sp-text">
-              <div class="sp-label">API Key</div>
-              <div class="sp-desc">只保存在本机 localStorage，不会上传到任何第三方</div>
+              <label class="sp-label" for="setAiBase">接口地址</label>
+              <div class="sp-desc">不含 /chat/completions，修改后需重新填写密钥。</div>
             </div>
-            <input id="setAiKey" class="sp-input" type="password" placeholder="sk-…" autocomplete="off" />
+            <input id="setAiBase" class="sp-input" placeholder="https://example.com/v1" spellcheck="false" autocomplete="off" />
           </div>
 
           <div class="sp-row">
             <div class="sp-text">
-              <div class="sp-label">模型</div>
-              <div class="sp-desc">要和服务商给出的模型名一致</div>
+              <label class="sp-label" for="setAiKey">API Key</label>
+              <div class="sp-desc">密钥以明文保存在本机，仅发送给当前接口。</div>
             </div>
-            <input id="setAiModel" class="sp-input" placeholder="deepseek-chat" autocomplete="off" />
+            <input id="setAiKey" class="sp-input" type="password" autocomplete="off" />
+          </div>
+
+          <div class="sp-row">
+            <div class="sp-text">
+              <label class="sp-label" for="setAiModel">对话模型</label>
+              <div class="sp-desc">手动输入模型 ID，或从服务返回的列表中选择。</div>
+            </div>
+            <div class="ai-model-fields">
+              <input id="setAiModel" class="sp-input" spellcheck="false" autocomplete="off" />
+              <button class="sp-btn" id="setAiFetch" type="button">获取模型</button>
+              <select id="setAiModels" class="sp-select" aria-label="选择可用模型" hidden></select>
+            </div>
           </div>
 
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">连接测试</div>
-              <div class="sp-desc" id="setAiStatus">发一条最小请求，确认地址、Key 与模型都可用</div>
+              <div class="sp-desc">只发送一条测试短句，不含书摘。云端服务可能计费。</div>
+              <div class="sp-desc" role="status" id="setAiStatus"></div>
             </div>
             <button class="sp-btn" id="setAiTest" type="button">测试连接</button>
           </div>
@@ -432,24 +416,6 @@
 
         <div class="sp-pane" data-pane="listening" hidden>
           <h3 class="sp-heading">听书</h3>
-          <p class="sp-note">文字 EPUB 支持从当前段落或划线位置开始听。音频分段准备，听书进度单独保存。</p>
-          <div class="sp-row">
-            <div class="sp-text"><label class="sp-label" for="setTtsVoice">音色</label><div class="sp-desc">Base 克隆音色，参考音频随应用内置；切换后，从新的朗读起点生效。</div></div>
-            <select id="setTtsVoice" class="sp-select"><option value="Serena">Serena · 温柔女声</option><option value="Uncle_Fu">福叔 · 沉稳男声</option><option value="Fairy">童话女声 · 温柔</option></select>
-          </div>
-          <div class="sp-row">
-            <div class="sp-text"><label class="sp-label" for="setTtsModel">语音模型</label><div class="sp-desc">本地中文语音 · 需要 NVIDIA CUDA 显卡</div></div>
-            <select id="setTtsModel" class="sp-select"><option>Qwen3-TTS · 0.6B Base（音色克隆）</option></select>
-          </div>
-          <div class="sp-row">
-            <div class="sp-text"><div class="sp-label">模型下载</div><div class="sp-desc" id="setTtsStatus" role="status">正在检查本地模型…</div></div>
-            <button id="setTtsDownload" class="sp-btn" type="button">下载模型</button>
-          </div>
-          <p class="sp-note">首次使用自动准备语音组件，并从 ModelScope 下载模型（Base 约 2.5 GB）。模型支持取消和断点续传；所有文件保存在默认位置，朗读过程不联网。</p>
-          <div class="sp-row">
-            <div class="sp-text"><div class="sp-label">音频缓存</div><div class="sp-desc" id="setTtsCache">音频缓存在本机。</div></div>
-            <button id="setTtsClear" class="sp-btn" type="button">清理缓存</button>
-          </div>
         </div>
 
         <div class="sp-pane" data-pane="about" hidden>
@@ -457,7 +423,7 @@
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">TauriView <span class="sp-ver" id="setVersion">0.1.0</span></div>
-              <div class="sp-desc">本地优先的 Windows 阅读器 · Tauri 2 + WebView2 + epub.js / pdf.js</div>
+              <div class="sp-desc">本地优先的 Windows 与 macOS 阅读器 · Tauri 2 + epub.js / pdf.js</div>
             </div>
           </div>
           <p class="sp-note">无广告、无书架上限。除 AI 接口和你主动下载的语音模型外，阅读与听书都在本机完成。书与进度保存在本机。</p>
@@ -602,7 +568,7 @@
     </div>
 
     <aside id="listenPlayer" class="listen-player" aria-label="听书播放器" hidden>
-      <header class="listen-head"><strong id="listenTitle">听书</strong><button id="listenMore" class="listen-tool" type="button" title="听书选项" aria-label="听书选项">···</button><button id="listenHide" class="listen-tool listen-min" type="button" title="最小化" aria-label="最小化">−</button><button id="listenClose" class="listen-tool listen-close" type="button" title="关闭听书并释放显存" aria-label="关闭听书">✕</button></header>
+      <header class="listen-head"><strong id="listenTitle">听书</strong><button id="listenMore" class="listen-tool" type="button" title="听书选项" aria-label="听书选项">···</button><button id="listenHide" class="listen-tool listen-min" type="button" title="最小化" aria-label="最小化">−</button><button id="listenClose" class="listen-tool listen-close" type="button" title="关闭听书" aria-label="关闭听书">✕</button></header>
       <div id="listenStatus" class="listen-status" role="status"></div>
       <div id="listenQuote" class="listen-quote"></div>
       <div class="listen-controls">
@@ -775,7 +741,7 @@
     </aside>
 
     <input id="filePicker" type="file" accept=".epub,.pdf" hidden />
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/shared/main.ts"></script>
 
     <!-- 导入/后台操作的轻提示 -->
     <div id="toast" class="toast" hidden>

@@ -72,12 +72,12 @@ async function chineseBook() {
     await page.waitForSelector(".tv-highlight rect", { state: "attached" });
     await expect(page.locator('.tv-note-marker')).toHaveCount(1);
     const original = await page.evaluate(async () => {
-      const storage = await import('/src/storage.ts');
+      const storage = await import('/src/shared/storage.ts');
       const book = storage.listBooks()[0];
       return { bookId: book.id, highlight: (await storage.loadAnnotations(book.id))[0] };
     });
     assert.equal(original.highlight.note, markdownNote);
-    await page.evaluate(async () => (await import('/src/annotations-ui.ts')).annOpen());
+    await page.evaluate(async () => (await import('/src/shared/annotations-ui.ts')).annOpen());
     await expect(page.locator('#annList .mark-note strong').first()).toHaveText('我的批注');
     await expect(page.locator('#annList .mark-note ul > li')).toHaveCount(2);
     await expect(page.locator('#annList .mark-note ol > li')).toHaveCount(2);
@@ -204,7 +204,7 @@ async function chineseBook() {
     await page.locator('#noteInput').fill('重新补充批注');
     await page.locator('#noteSave').click();
     await expect(page.locator('.tv-note-marker')).toHaveCount(1);
-    const restored = await page.evaluate(async bookId => (await (await import('/src/storage.ts')).loadAnnotations(bookId))[0], original.bookId);
+    const restored = await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId))[0], original.bookId);
     assert.equal(restored.cfi, original.highlight.cfi); assert.equal(restored.text, original.highlight.text);
     await page.locator('.tv-note-marker').click();
     await page.locator('#noteDelete').click();
@@ -229,7 +229,7 @@ async function chineseBook() {
       const doc = [...document.querySelectorAll('#viewer iframe')].find(f => f.contentDocument?.title === '第二章').contentDocument;
       const range = doc.createRange(); range.selectNodeContents(doc.getElementById('p1'));
       const note = { id: 'reflow-note', cfi: new EpubCFI(range, '/6/4').toString(), text: range.toString(), color: '1', note: '跨章节批注', createdAt: Date.now(), updatedAt: Date.now() };
-      await (await import('/src/storage.ts')).saveAnnotations(id, [note]);
+      await (await import('/src/shared/storage.ts')).saveAnnotations(id, [note]);
       await window.__tauriview.openBook(id, note.cfi);
       return note;
     }, id);

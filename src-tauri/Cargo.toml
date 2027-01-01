@@ -33,3 +33,7 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# macOS 的 rustc 加载过程宏时需要构建期动态库中的元数据。最终应用仍按 release 设置剥离。
+[profile.release.build-override]
+strip = false

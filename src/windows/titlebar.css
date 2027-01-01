@@ -1,0 +1,76 @@
+/* ---------------- 自绘标题栏 ---------------- */
+
+#titlebar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding-left: 14px;
+  background: var(--titlebar);
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
+  user-select: none;
+}
+
+.tb-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.tb-logo {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: 0 0 auto;
+}
+.tb-name {
+  font-size: 14.5px;
+  color: #e8edf5;
+  letter-spacing: .2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tb-controls { display: flex; align-items: stretch; height: 100%; }
+.tb-btn-win {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #cfd6e2;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.tb-btn-win svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+.tb-btn-win:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+.tb-btn-win.close:hover { background: #c42b1c; color: #fff; }
+
+/* 无边框窗口的 8 个缩放热区 */
+.rz { position: fixed; z-index: 90; }
+.rz-n { top: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
+.rz-s { bottom: 0; left: 0; right: 0; height: 5px; cursor: ns-resize; }
+.rz-w { top: 0; bottom: 0; left: 0; width: 5px; cursor: ew-resize; }
+.rz-e { top: 0; bottom: 0; right: 0; width: 5px; cursor: ew-resize; }
+.rz-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.rz-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.rz-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.rz-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+
+body.fullscreen #titlebar,
+body.fullscreen .rz { display: none; }
