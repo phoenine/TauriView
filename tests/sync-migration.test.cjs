@@ -269,10 +269,13 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.equal(rec1.revisions[0].createdAt, 50);
     assert.equal(rec1.placements[rec1.anchor.originFileHash].status, "located");
     assert.equal(rec1.placements[rec1.anchor.originFileHash].method, "legacy-cfi");
+    assert.equal(rec1.placements[rec1.anchor.originFileHash].chapterTitle, "Chapter 1");
+    assert.equal(rec1.anchor.chapterTitle, "Chapter 1");
     const rec2 = shard.annotations.find((r) => r.id === "hl-legacy-2");
     assert.ok(rec2);
     assert.equal(Object.values(rec2.placements)[0].status, "pending");
     assert.equal(Object.values(rec2.placements)[0].reason, "invalid-cfi");
+    assert.equal(Object.values(rec2.placements)[0].chapterTitle, "Chapter 1");
     assert.equal(shard.bookmarks.length, 2);
     assert.ok(shard.bookmarks.some((b) => b.id === "bm-legacy-1"));
 

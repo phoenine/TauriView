@@ -294,7 +294,7 @@ test("initStorage automatically migrates v1 library through StoragePort and expo
     fs.writeFileSync(path.join(booksDir, `${u1}.epub`), "EPUB-U1");
     fs.writeFileSync(path.join(booksDir, `${u2}.pdf`), "%PDF-U2");
     fs.writeFileSync(path.join(booksDir, `${u1}.annotations.json`), JSON.stringify([
-      { id: "legacy-hl", cfi: "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:11)", text: "Legacy text", color: "1", note: "old note", createdAt: 10, percent: 0.1 },
+      { id: "legacy-hl", cfi: "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:11)", text: "Legacy text", color: "1", note: "old note", chapter: "Chapter 1", createdAt: 10, percent: 0.1 },
     ]));
     fs.writeFileSync(path.join(booksDir, `${u2}.bookmarks.json`), JSON.stringify([
       { id: "legacy-bm", cfi: "3", percent: 0.3, createdAt: 20 },
@@ -323,6 +323,7 @@ test("initStorage automatically migrates v1 library through StoragePort and expo
     assert.equal(anns[0].text, "Legacy text");
     assert.equal(anns[0].sync.pending, false);
     assert.equal(anns[0].cfi, "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:11)");
+    assert.equal(anns[0].chapter, "Chapter 1");
     const mergedStats = await storage.loadMergedReadingStats();
     assert.deepEqual(mergedStats.totalByDate, { "2026-11-05": 120, "2026-11-06": 30 });
     assert.deepEqual(await storage.loadOwnReadingStats(), { "2026-11-05": 120, "2026-11-06": 30 });
