@@ -28,8 +28,8 @@ import { mergeReadingStats as mergeReadingStatsImpl, sanitizeStatsDays } from ".
 import { canonicalJson, normalizeForMatch, sha256HexSync, strongHintMatch } from "./sync/text";
 import {
   DEVICE_FILE, LOCAL_LIBRARY_FILE, MIGRATION_MARKER_FILE, bookFileRelPath, coverRelPath,
-  joinLogical, legacyPdfDirRelPath, linksShardRelPath, progressShardRelPath, resolveNativeStoragePath,
-  shardRelPath, statsShardRelPath,
+  joinLogical, legacyPdfDirRelPath, linksShardRelPath, normalizePathSeparators, progressShardRelPath,
+  resolveNativeStoragePath, shardRelPath, statsShardRelPath,
 } from "./sync/layout";
 import type { MigrationMarker, StoragePort } from "./sync/backup";
 import { pruneBackups, joinAbs } from "./sync/backup";
@@ -545,7 +545,7 @@ async function createTauriPort(): Promise<StoragePort> {
   const path: any = await import("@tauri-apps/api/path");
   const core: any = await import("@tauri-apps/api/core");
   const base: string = await path.appDataDir();
-  const root = base.replace(/[\\/]+$/, "");
+  const root = normalizePathSeparators(base).replace(/\/+$/, "");
   await fs.mkdir(root, { recursive: true });
   return new NativePort(root, fs, core.invoke);
 }
@@ -605,7 +605,7 @@ function abs(rel: string): string {
 /** Copy a corrupt JSON file into state/quarantine (best-effort) while keeping the original untouched. */
 async function quarantineCorruptFile(port: StoragePort, path: string, text: string): Promise<string | undefined> {
   try {
-    const root = port.root.replace(/[\\/]+$/, "");
+    const root = normalizePathSeparators(port.root).replace(/\/+$/, "");
     const rel = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
     const safe = rel.replace(/[\\/]+/g, "__").replace(/[^A-Za-z0-9._-]/g, "_");
     const hash = sha256HexSync(text).slice(0, 8);
@@ -3799,7 +3799,8 @@ async function recordFingerprintPendingOnImport(
   // Reuse an existing pending local book for the same fileHash instead of duplicating cards.
   const existing = Object.values(st.localLibrary.books).find((lb) =>
     (fileHash && lb.fingerprintPending?.fileHash === fileHash)
-    || (lb.legacyLocal?.kind === "epub" && lb.legacyLocal.filePath === src));
+    || (lb.legacyLocal?.kind === "epub" && lb.legacyLocal.filePath !== undefined
+      && normalizePathSeparators(lb.legacyLocal.filePath) === normalizePathSeparators(src)));
   if (existing) {
     if (fileHash) {
       existing.fingerprintPending = { fileHash, reason, detectedAt: now };
@@ -3923,8 +3924,9 @@ export async function previewEpubImportFromBytes(
 export async function discardEpubImport(previewOrPath: { tempPath?: string } | string): Promise<void> {
   if (!state) return;
   const st = requireState();
-  const tempPath = typeof previewOrPath === "string" ? previewOrPath : previewOrPath.tempPath;
-  if (!tempPath) return;
+  const rawTempPath = typeof previewOrPath === "string" ? previewOrPath : previewOrPath.tempPath;
+  if (!rawTempPath) return;
+  const tempPath = normalizePathSeparators(rawTempPath);
   const allowedPrefix = abs("state/import-tmp");
   if (!tempPath.startsWith(`${allowedPrefix}/`)) return;
   const tail = tempPath.slice(allowedPrefix.length + 1);

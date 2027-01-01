@@ -14,7 +14,7 @@ import {
 import {
   BACKUPS_DIR, LOCAL_LIBRARY_FILE, MIGRATION_LOCK_FILE, MIGRATION_MARKER_FILE,
   bookFileRelPath, booksFilesRelPath, coverRelPath, joinLogical, legacyPdfDirRelPath,
-  progressShardRelPath, shardRelPath, statsShardRelPath,
+  normalizePathSeparators, progressShardRelPath, shardRelPath, statsShardRelPath,
 } from "./layout";
 import type {
   MigrationMarker, MigrationSummary, MigrationStatus, StoragePort, V1BackupManifest,
@@ -1178,6 +1178,10 @@ async function verifyStaging(
   const tree = await walkTree(port, stageAbs);
   const files = tree.filter((e) => e.type === "file");
   const v2Files: Array<{ relPath: string; size: number; sha256: string }> = [];
+  const normalizedRoot = normalizePathSeparators(root);
+  const forbiddenNeedles: Array<string | RegExp> = [
+    "\"filePath\"", "\"sourcePath\"", root, normalizedRoot, "/Users/", /(^|[^A-Za-z0-9])[A-Za-z]:[\\/]/,
+  ];
   for (const file of files) {
     const digest = await port.hashFile(file.abs);
     v2Files.push({ relPath: file.rel, size: digest.size, sha256: digest.sha256 });
@@ -1217,7 +1221,7 @@ async function verifyStaging(
       } else if (parsed?.kind === "device-links") {
         if (!normalizeLinksShard(parsed)) throw new Error(`staging links shard 非法：${file.rel}`);
       }
-      for (const forbidden of ["\"filePath\"", "\"sourcePath\"", root, "/Users/", /[A-Za-z]:\\\\/]) {
+      for (const forbidden of forbiddenNeedles) {
         if (typeof forbidden === "string") {
           if (text.includes(forbidden)) throw new Error(`staging 同步 JSON 含本机路径：${file.rel}`);
         } else if (forbidden.test(text)) {
