@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod dictionary;
+pub mod drive_sync;
 pub mod library;
 pub mod obsidian;
 pub mod sync;

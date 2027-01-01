@@ -11,11 +11,12 @@ mod windows;
 #[cfg(not(target_os = "macos"))]
 use windows as platform;
 
-use shared::{ai, dictionary, library, obsidian, sync};
+use shared::{ai, dictionary, drive_sync, library, obsidian, sync};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = shared::configure(tauri::Builder::default());
+    let builder = drive_sync::configure(builder, platform::drive_sync_bridge());
     platform::configure(builder)
         .invoke_handler(tauri::generate_handler![
             library::library_dir,
@@ -34,6 +35,22 @@ pub fn run() {
             sync::sync_inspect_epub,
             sync::sync_install_epub,
             sync::sync_verify_edition,
+            drive_sync::drive_builtin_client_info,
+            drive_sync::drive_auth_start,
+            drive_sync::drive_auth_cancel,
+            drive_sync::drive_auth_status,
+            drive_sync::drive_auth_sign_out,
+            drive_sync::drive_ensure_layout,
+            drive_sync::drive_get_start_token,
+            drive_sync::drive_list_changes,
+            drive_sync::drive_list_files,
+            drive_sync::drive_read_json,
+            drive_sync::drive_upsert_json,
+            drive_sync::drive_trash_file,
+            drive_sync::drive_untrash_file,
+            drive_sync::drive_epub_upload,
+            drive_sync::drive_epub_download,
+            drive_sync::drive_cancel_transfers,
             platform::list_fonts,
             platform::set_fullscreen_mode,
             #[cfg(not(target_os = "macos"))]

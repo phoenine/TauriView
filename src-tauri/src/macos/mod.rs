@@ -1,8 +1,15 @@
+pub mod drive_sync_bridge;
+
 use std::ffi::c_void;
+use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem},
     AppHandle, Emitter, Url,
 };
+
+pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::PlatformDriveBridge> {
+    Arc::new(drive_sync_bridge::MacOsDriveBridge::new())
+}
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.menu(menu)
