@@ -137,7 +137,11 @@ function keyWords(text: string, limit: number): string[] {
 }
 
 export function readingQuery(selection: string, nearby: string) {
-  const text = searchable(selection);
+  // 仅清理检索词，发给模型的选区仍保留原文。单字术语也要走完整匹配。
+  const raw = searchable(selection).replace(/[?。!]+$/u, "").trim();
+  const term = raw.replace(/^(?:什么是|何为)|(?:是什么|是什么意思)$/gu, "").trim()
+    .replace(/^[「『“"](.+)[」』”"]$/u, "$1").trim();
+  const text = term || raw;
   const quantity = /([一二两三四五六七八九十\d]+)\s*[条项点种个]/u;
   const match = text.match(quantity)?.[1]?.replaceAll("两", "二");
   const digit = (value: string) => value ? COUNTS.indexOf(value) + 1 : 0;

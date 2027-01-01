@@ -1600,6 +1600,7 @@ body.narrow-margin .epub-page { inset: 3%; }
 .ai-body.note-markdown > :last-child { margin-bottom: 0; }
 .ai-partial-warn { margin-top: 10px; font-size: 12px; color: var(--sheet-sub, #6b6b6b); }
 .ai-foot { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 8px; }
+#aiToNote { margin-left: auto; }
 .ai-btn {
   padding: 8px 15px; border-radius: 999px;
   border: 1px solid transparent; background: var(--sheet-hover, rgba(0,0,0,.05));
