@@ -248,16 +248,25 @@ export function extractDeviceIdFromRemoteFile(entry: RemoteFileIndexEntry): Devi
 }
 
 /**
- * Compute knownDevices & activeKnownDevices per §4.6.4 step 1.
+ * Compute knownDevices & activeKnownDevices per §4.6.4 step 1:
+ * union of localDeviceId, all deviceIds found in locally persisted books/sync/ shards,
+ * all deviceIds found in remote Drive shards/device files, and cached deviceStates,
+ * minus explicitly retiredDevices.
  */
 export function computeKnownDevices(input: {
   localDeviceId: DeviceId;
+  localShardDeviceIds?: Iterable<DeviceId>;
   remoteFiles: Iterable<RemoteFileIndexEntry>;
   deviceStates: Record<DeviceId, DeviceSyncStateInfo>;
   retiredDevices: DeviceId[];
 }): { knownDevices: DeviceId[]; activeKnownDevices: DeviceId[]; retiredSet: Set<DeviceId> } {
   const known = new Set<DeviceId>();
   if (validateDeviceId(input.localDeviceId)) known.add(input.localDeviceId);
+  if (input.localShardDeviceIds) {
+    for (const devId of input.localShardDeviceIds) {
+      if (validateDeviceId(devId)) known.add(devId);
+    }
+  }
   for (const entry of input.remoteFiles) {
     if (entry.trashed) continue;
     const devId = extractDeviceIdFromRemoteFile(entry);
@@ -327,6 +336,10 @@ export function evaluateComponentGcEligibility(input: {
   deviceStates: Record<DeviceId, DeviceSyncStateInfo>;
   now: number;
   gracePeriodDays?: number;
+  /** Latest Drive modifiedTime (epoch ms) among remote deletion shards for this component (§4.6.4). */
+  remoteDeletedAt?: number;
+  /** When true, missing remoteDeletedAt conservatively blocks GC instead of falling back to local deletedAt. */
+  requireRemoteDeletedAt?: boolean;
 }): GcEligibilityResult {
   const { component, fullIndexValid, activeKnownDevices, deviceStates, now } = input;
   const graceDays = Number.isFinite(input.gracePeriodDays) ? Math.max(0, input.gracePeriodDays!) : 30;
@@ -342,7 +355,17 @@ export function evaluateComponentGcEligibility(input: {
   if (component.hasNewerRestoreStamp) {
     reasons.push("newer_restore_stamp_present");
   }
-  if (!component.deletedAt || now - component.deletedAt < graceDays * MS_PER_DAY) {
+  const hasRemoteDeletedAt =
+    typeof input.remoteDeletedAt === "number" &&
+    Number.isFinite(input.remoteDeletedAt) &&
+    input.remoteDeletedAt > 0;
+  if (input.requireRemoteDeletedAt && !hasRemoteDeletedAt) {
+    reasons.push("missing_remote_deleted_at");
+  }
+  const effectiveDeletedAt = hasRemoteDeletedAt
+    ? Math.max(component.deletedAt || 0, input.remoteDeletedAt!)
+    : component.deletedAt || 0;
+  if (!effectiveDeletedAt || now - effectiveDeletedAt < graceDays * MS_PER_DAY) {
     reasons.push("grace_period_not_elapsed");
   }
   if (!component.unreferencedFileHashes.length) {

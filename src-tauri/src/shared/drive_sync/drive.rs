@@ -344,7 +344,18 @@ impl DriveClient {
                         .bearer_auth(token)
                         .timeout(Duration::from_secs(30))
                 })
-                .await?;
+                .await
+                .map_err(|mut err| {
+                    if matches!(err.status, Some(400 | 404 | 410))
+                        && matches!(
+                            err.code.as_str(),
+                            "invalid_request" | "not_found" | "drive_api_error"
+                        )
+                    {
+                        err.code = "invalid_page_token".to_string();
+                    }
+                    err
+                })?;
             let page: ChangesPage = resp
                 .json()
                 .await

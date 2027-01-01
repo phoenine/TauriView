@@ -440,7 +440,52 @@ export function createAppFoundationAdapter(): SyncFoundationAdapter {
       const rt = await requireRuntime();
       return listPreSyncBackupsInPort(rt.port);
     },
+
+    async listLocalShardDeviceIds() {
+      const rt = await requireRuntime();
+      return listLocalShardDeviceIdsInPort(rt.port);
+    },
   };
+}
+
+/**
+ * Scan books/sync/{books,links,stats}/ for every deviceId present in any locally persisted shard
+ * (including `__drv_` conflict copies), per docs/google-drive-sync.md §4.6.4.
+ */
+export async function listLocalShardDeviceIdsInPort(port: StoragePort): Promise<DeviceId[]> {
+  const found = new Set<DeviceId>();
+  const recordFromName = (name: string) => {
+    const m = /(dev_[0-9a-f-]{36})(?:__drv_[A-Za-z0-9_-]+)?\.json$/.exec(name);
+    if (m && validateDeviceId(m[1])) found.add(m[1]);
+  };
+  const recordFromFile = async (absPath: string) => {
+    const base = absPath.split("/").pop() ?? "";
+    recordFromName(base);
+    const parsed = await readJsonSafe(port, absPath);
+    const devId = parsed && typeof parsed === "object" ? (parsed as { deviceId?: unknown }).deviceId : undefined;
+    if (typeof devId === "string" && validateDeviceId(devId)) found.add(devId);
+  };
+
+  const booksRoot = joinLogical(port.root, "books/sync/books");
+  if (await port.exists(booksRoot)) {
+    let bookDirs: string[] = [];
+    try {
+      bookDirs = (await port.list(booksRoot)).sort();
+    } catch {
+      bookDirs = [];
+    }
+    for (const bookDir of bookDirs) {
+      for (const file of await listJsonFilesInDir(port, joinAbs(booksRoot, bookDir))) {
+        await recordFromFile(file);
+      }
+    }
+  }
+  for (const relDir of ["books/sync/links", "books/sync/stats"]) {
+    for (const file of await listJsonFilesInDir(port, joinLogical(port.root, relDir))) {
+      await recordFromFile(file);
+    }
+  }
+  return [...found].sort();
 }
 
 export async function listOwnAuthoredShardsInPort(
@@ -779,6 +824,10 @@ export function createPortFoundationAdapter(
 
     async listPreSyncBackups() {
       return listPreSyncBackupsInPort(port);
+    },
+
+    async listLocalShardDeviceIds() {
+      return listLocalShardDeviceIdsInPort(port);
     },
   };
 }

@@ -273,3 +273,76 @@ test("GC passes with exact observedDeletions + directDeletingDevices + retiredDe
   assert.deepEqual(res.unconfirmedDevices, []);
   assert.deepEqual(res.fileHashesToTrash, [HASH_1, HASH_2]);
 });
+
+test("P2-2 & P2-3: local shard deviceId enters knownDevices and remoteDeletedAt > deletedAt blocks GC", () => {
+  const delStamp1 = { value: true, hlc: { wall: T0, counter: 1 }, deviceId: DEV_A, updatedAt: T0 };
+  const shards = [makeBookShard(BOOK_1, DEV_A, [makeEdition(HASH_1)], delStamp1, T0)];
+  const comps = identity.resolveBookComponents(shards, []);
+  const delInfos = gc.analyzeDeletedComponents({ components: comps, bookShards: shards });
+  const compInfo = delInfos[0];
+
+  // P2-2: DEV_C appears ONLY in localShardDeviceIds (absent from remoteFiles and deviceStates) -> must block GC!
+  const { knownDevices, activeKnownDevices } = gc.computeKnownDevices({
+    localDeviceId: DEV_A,
+    localShardDeviceIds: [DEV_A, DEV_C],
+    remoteFiles: [{ fileId: "f1", name: `${BOOK_1}.${DEV_A}.json`, appProperties: { tv_device: DEV_A } }],
+    deviceStates: {},
+    retiredDevices: [],
+  });
+  assert.deepEqual(knownDevices, [DEV_A, DEV_C]);
+  assert.deepEqual(activeKnownDevices, [DEV_A, DEV_C]);
+
+  const blockedByLocalShardDev = gc.evaluateComponentGcEligibility({
+    component: compInfo,
+    fullIndexValid: true,
+    activeKnownDevices,
+    deviceStates: {},
+    now: T0 + 40 * DAY,
+    gracePeriodDays: 30,
+    remoteDeletedAt: T0,
+    requireRemoteDeletedAt: true,
+  });
+  assert.equal(blockedByLocalShardDev.eligible, false);
+  assert.deepEqual(blockedByLocalShardDev.unconfirmedDevices, [DEV_C]);
+
+  // P2-3: component.deletedAt = T0 (35d ago), but remoteDeletedAt = T0 + 10d (only 25d ago) -> must block GC!
+  const blockedByRemoteTime = gc.evaluateComponentGcEligibility({
+    component: compInfo,
+    fullIndexValid: true,
+    activeKnownDevices: [DEV_A],
+    deviceStates: {},
+    now: T0 + 35 * DAY,
+    gracePeriodDays: 30,
+    remoteDeletedAt: T0 + 10 * DAY,
+    requireRemoteDeletedAt: true,
+  });
+  assert.equal(blockedByRemoteTime.eligible, false);
+  assert.ok(blockedByRemoteTime.reasons.includes("grace_period_not_elapsed"));
+
+  // P2-3: missing remoteDeletedAt with requireRemoteDeletedAt=true -> conservatively blocked!
+  const blockedByMissingRemoteTime = gc.evaluateComponentGcEligibility({
+    component: compInfo,
+    fullIndexValid: true,
+    activeKnownDevices: [DEV_A],
+    deviceStates: {},
+    now: T0 + 45 * DAY,
+    gracePeriodDays: 30,
+    remoteDeletedAt: undefined,
+    requireRemoteDeletedAt: true,
+  });
+  assert.equal(blockedByMissingRemoteTime.eligible, false);
+  assert.ok(blockedByMissingRemoteTime.reasons.includes("missing_remote_deleted_at"));
+
+  // Once now - max(deletedAt, remoteDeletedAt) >= 30d -> eligible!
+  const allowedAfterRemoteGrace = gc.evaluateComponentGcEligibility({
+    component: compInfo,
+    fullIndexValid: true,
+    activeKnownDevices: [DEV_A],
+    deviceStates: {},
+    now: T0 + 41 * DAY,
+    gracePeriodDays: 30,
+    remoteDeletedAt: T0 + 10 * DAY,
+    requireRemoteDeletedAt: true,
+  });
+  assert.equal(allowedAfterRemoteGrace.eligible, true);
+});

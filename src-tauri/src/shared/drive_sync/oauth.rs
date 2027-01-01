@@ -122,7 +122,7 @@ pub struct AuthStatusDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub quota_used_bytes: Option<u64>,
+    pub quota_usage_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota_limit_bytes: Option<u64>,
 }
@@ -134,7 +134,7 @@ impl AuthStatusDto {
             account_id: None,
             email: None,
             display_name: None,
-            quota_used_bytes: None,
+            quota_usage_bytes: None,
             quota_limit_bytes: None,
         }
     }
@@ -595,7 +595,7 @@ impl OAuthManager {
                 .as_ref()
                 .and_then(|u| u.display_name.clone())
                 .filter(|s| !s.trim().is_empty()),
-            quota_used_bytes: quota
+            quota_usage_bytes: quota
                 .as_ref()
                 .and_then(|q| q.usage.as_deref())
                 .and_then(|s| s.parse::<u64>().ok()),
@@ -691,7 +691,13 @@ async fn wait_for_loopback_code(
 
         let params: std::collections::HashMap<String, String> =
             parsed.query_pairs().into_owned().collect();
+        let state_ok = params.get("state").map(String::as_str) == Some(expected_state);
         if let Some(error) = params.get("error") {
+            if !state_ok {
+                // Ignore spoofed error probes from unrelated local processes.
+                let _ = send_http_response(&mut stream, 400, "Bad Request", "Invalid state").await;
+                continue;
+            }
             let html = "<!doctype html><html><meta charset=utf-8><body style='font-family:system-ui;padding:40px;text-align:center'><h2>授权未完成</h2><p>可以关闭此标签页并返回 TauriView。</p></body></html>";
             let _ = send_http_response(&mut stream, 200, "OK", html).await;
             return Err(OAuthError::Cancelled(format!(
@@ -699,14 +705,12 @@ async fn wait_for_loopback_code(
             )));
         }
 
-        let state_ok = params.get("state").map(String::as_str) == Some(expected_state);
         let code = params.get("code").cloned().filter(|s| !s.is_empty());
         if !state_ok || code.is_none() {
-            let html = "<!doctype html><html><meta charset=utf-8><body style='font-family:system-ui;padding:40px;text-align:center'><h2>授权校验失败</h2><p>回调参数无效或状态不匹配，请返回 TauriView 重试。</p></body></html>";
+            // Reject invalid probe and keep listening until legitimate browser callback or timeout/cancel.
+            let html = "<!doctype html><html><meta charset=utf-8><body style='font-family:system-ui;padding:40px;text-align:center'><h2>授权校验失败</h2><p>回调参数无效或状态不匹配。</p></body></html>";
             let _ = send_http_response(&mut stream, 400, "Bad Request", html).await;
-            return Err(OAuthError::Other(
-                "授权回调 state 校验失败或缺少授权码".into(),
-            ));
+            continue;
         }
 
         let html = "<!doctype html><html><meta charset=utf-8><body style='font-family:system-ui;padding:40px;text-align:center'><h2>Google 授权完成</h2><p>您可以关闭此标签页并返回 TauriView。</p></body></html>";

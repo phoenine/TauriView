@@ -5,21 +5,17 @@
  * `StoragePort`, `SyncFoundationAdapter`, and `DriveTransport`.
  */
 import type { StoragePort } from "../sync/backup";
-import { resolveBookComponents } from "../sync/identity";
 import { joinLogical } from "../sync/layout";
 import type {
   BookComponent,
   BookId,
-  DeviceBookShard,
   DeviceId,
   HashHex,
-  ManualWorkLink,
   ReadingStatsMerge,
   RemoteFileRef,
   WorkMergeOutput,
 } from "../sync/schema";
 import {
-  normalizeLinksShard,
   normalizeShard,
   SCHEMA_VERSION,
   validateBookId,
@@ -28,7 +24,6 @@ import {
 } from "../sync/schema";
 import { canonicalJson, sha256HexSync } from "../sync/text";
 import {
-  analyzeDeletedComponents,
   buildLocalObservedDeletions,
   computeKnownDevices,
   evaluateComponentGcEligibility,
@@ -70,7 +65,8 @@ import {
 } from "./types";
 
 export const DRIVE_SYNC_CONFIG_REL = "state/drive-sync/config.json";
-export const DRIVE_SYNC_STATE_REL = "state/drive-sync/sync-state.json";
+export const DRIVE_SYNC_STATE_REL = "state/drive-sync/state.json";
+const LEGACY_DRIVE_SYNC_STATE_REL = "state/drive-sync/sync-state.json";
 export const DRIVE_SYNC_TMP_REL = "state/drive-sync/tmp";
 
 const DEVICE_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -130,7 +126,7 @@ export function appPropertiesForShard(ref: AuthoredShardRef): Record<string, str
     tv_device: ref.deviceId,
     tv_schema: String(SCHEMA_VERSION),
   };
-  if ("bookId" in ref) base.tv_book = ref.bookId;
+  if ("bookId" in ref) base.tv_book_id = ref.bookId;
   return base;
 }
 
@@ -158,7 +154,7 @@ function compareByCreatedThenId(a: RemoteFileIndexEntry, b: RemoteFileIndexEntry
   return a.fileId < b.fileId ? -1 : a.fileId > b.fileId ? 1 : 0;
 }
 
-function classifyRemoteEntry(
+export function classifyRemoteEntry(
   entry: RemoteFileIndexEntry,
   layout: DriveLayout,
 ): ParsedRemoteDescriptor | null {
@@ -167,21 +163,24 @@ function classifyRemoteEntry(
   const tvType = p.tv_type;
 
   if (tvType === "epub" || parentId === layout.booksFolderId) {
-    const hash = p.tv_hash ?? /__([0-9a-f]{64})\.epub$/i.exec(entry.name)?.[1];
+    // Primary contract key is `tv_file_hash` (docs/google-drive-sync.md §3.2 & Rust transfer.rs);
+    // keep `tv_hash` read fallback only for backwards compatibility with early mock fixtures.
+    const hash = p.tv_file_hash ?? p.tv_hash;
     if (hash && validateHashHex(hash)) {
       return { kind: "epub", fileHash: hash };
     }
     return null;
   }
 
+  const propBookId = p.tv_book_id ?? p.tv_book;
   if (tvType === "book_shard") {
-    if (p.tv_book && validateBookId(p.tv_book) && p.tv_device && validateDeviceId(p.tv_device)) {
-      return { kind: "book_shard", bookId: p.tv_book, deviceId: p.tv_device };
+    if (propBookId && validateBookId(propBookId) && p.tv_device && validateDeviceId(p.tv_device)) {
+      return { kind: "book_shard", bookId: propBookId, deviceId: p.tv_device };
     }
   }
   if (tvType === "progress_shard") {
-    if (p.tv_book && validateBookId(p.tv_book) && p.tv_device && validateDeviceId(p.tv_device)) {
-      return { kind: "progress_shard", bookId: p.tv_book, deviceId: p.tv_device };
+    if (propBookId && validateBookId(propBookId) && p.tv_device && validateDeviceId(p.tv_device)) {
+      return { kind: "progress_shard", bookId: propBookId, deviceId: p.tv_device };
     }
   }
   if (tvType === "links_shard" && p.tv_device && validateDeviceId(p.tv_device)) {
@@ -190,7 +189,7 @@ function classifyRemoteEntry(
   if (tvType === "stats_shard" && p.tv_device && validateDeviceId(p.tv_device)) {
     return { kind: "stats_shard", deviceId: p.tv_device };
   }
-  if (tvType === "device_state" && p.tv_device && validateDeviceId(p.tv_device)) {
+  if ((tvType === "device_info" || tvType === "device_state") && p.tv_device && validateDeviceId(p.tv_device)) {
     return { kind: "device_state", deviceId: p.tv_device };
   }
 
@@ -301,6 +300,7 @@ export class DriveSyncEngine {
   private editionStatuses: Record<HashHex, EditionTransferState> = {};
   private materializedNotices: SyncNotice[] = [];
   private runtimeNotices: SyncNotice[] = [];
+  private cachedLocalShardDeviceIds: DeviceId[] = [];
 
   private lastMaterialized?: {
     components: BookComponent[];
@@ -462,6 +462,7 @@ export class DriveSyncEngine {
   } {
     const { knownDevices, retiredSet } = computeKnownDevices({
       localDeviceId: this.deviceId,
+      localShardDeviceIds: this.cachedLocalShardDeviceIds,
       remoteFiles: Object.values(this.syncState.remoteFiles),
       deviceStates: this.syncState.deviceStates,
       retiredDevices: this.config.retiredDevices,
@@ -822,11 +823,25 @@ export class DriveSyncEngine {
       if (isBootstrap) {
         pulledAnyRemote = await this.runBootstrapPull(layout);
       } else {
-        pulledAnyRemote = await this.runIncrementalPull(layout);
+        try {
+          pulledAnyRemote = await this.runIncrementalPull(layout);
+        } catch (pullErr) {
+          const parsedPull = parseDriveIpcError(pullErr);
+          if (this.isCursorInvalidError(parsedPull)) {
+            // P2-5: corrupt/invalid changes.list pageToken -> drop fullIndexValid and rebuild full index.
+            this.syncState.fullIndexValid = false;
+            this.syncState.startPageToken = undefined;
+            await this.saveSyncState();
+            pulledAnyRemote = await this.runBootstrapPull(layout, { skipBackup: true });
+          } else {
+            throw parsedPull;
+          }
+        }
       }
 
       // Materialize local library strictly from books/sync/ (never writes back to authored shards).
       this.lastMaterialized = await this.adapter.rematerializeLocalLibrary();
+      this.cachedLocalShardDeviceIds = (await this.adapter.listLocalShardDeviceIds?.()) ?? [];
       this.materializedNotices = this.lastMaterialized.notices;
       if (pulledAnyRemote && this.onRemoteDataMaterialized) {
         await this.onRemoteDataMaterialized();
@@ -873,9 +888,20 @@ export class DriveSyncEngine {
 
   /* ================= Step 1: Bootstrap & Incremental Pull ================= */
 
-  private async runBootstrapPull(layout: DriveLayout): Promise<boolean> {
+  private isCursorInvalidError(err: DriveSyncError): boolean {
+    if (err.code === "invalid_page_token" || err.code === "invalid_request") return true;
+    const msg = (err.message ?? "").toLowerCase();
+    return msg.includes("pagetoken") || msg.includes("page token") || msg.includes("startpagetoken");
+  }
+
+  private async runBootstrapPull(
+    layout: DriveLayout,
+    options: { skipBackup?: boolean } = {},
+  ): Promise<boolean> {
     // Mandatory pre-sync v2 backup before first merge (docs/google-drive-sync.md §4.8).
-    await this.adapter.createPreSyncBackup();
+    if (!options.skipBackup) {
+      await this.adapter.createPreSyncBackup();
+    }
 
     // Capture startPageToken BEFORE listing so no concurrent change during bootstrap is missed (§4.1).
     const startPageToken = await this.transport.getStartPageToken();
@@ -1144,6 +1170,14 @@ export class DriveSyncEngine {
       }
 
       const existing = this.findPrimaryRemoteFileForShard(layout, ref);
+      const contentSha = sha256HexSync(rawJson);
+      const lastShaMap = this.syncState.lastUploadedSha256 ?? (this.syncState.lastUploadedSha256 = {});
+      // P3-5: skip redundant upload when remote file exists and shard content SHA-256 is unchanged.
+      if (existing && lastShaMap[item.key] === contentSha) {
+        await this.outbox.ack(item.key, item.seq);
+        continue;
+      }
+
       const uploaded = await this.transport.upsertJson({
         fileId: existing?.fileId ?? null,
         name: formatRemoteShardFileName(ref),
@@ -1156,6 +1190,7 @@ export class DriveSyncEngine {
       indexed.lastProcessedVersion = indexed.version;
       indexed.lastProcessedModifiedTime = indexed.modifiedTime;
       this.syncState.remoteFiles[indexed.fileId] = indexed;
+      lastShaMap[item.key] = contentSha;
       await this.outbox.ack(item.key, item.seq);
     }
     await this.saveSyncState();
@@ -1190,7 +1225,34 @@ export class DriveSyncEngine {
     return set;
   }
 
+  /** P3-4: when multiple non-trashed EPUBs share the same tv_file_hash, keep earliest (createdTime, id) and trash duplicates. */
+  private async dedupeDuplicateRemoteEpubs(layout: DriveLayout): Promise<void> {
+    const byHash = new Map<HashHex, RemoteFileIndexEntry[]>();
+    for (const entry of Object.values(this.syncState.remoteFiles)) {
+      if (entry.trashed) continue;
+      const desc = classifyRemoteEntry(entry, layout);
+      if (desc?.kind !== "epub" || !desc.fileHash) continue;
+      const list = byHash.get(desc.fileHash) ?? [];
+      list.push(entry);
+      byHash.set(desc.fileHash, list);
+    }
+    for (const list of byHash.values()) {
+      if (list.length <= 1) continue;
+      list.sort(compareByCreatedThenId);
+      for (const dup of list.slice(1)) {
+        try {
+          const trashed = await this.transport.trashFile(dup.fileId);
+          this.syncState.remoteFiles[trashed.id] = toIndexEntry(trashed, dup);
+        } catch {
+          // Best-effort duplicate cleanup; do not block sync.
+        }
+      }
+    }
+  }
+
   private async processEpubTransfers(layout: DriveLayout): Promise<boolean> {
+    await this.dedupeDuplicateRemoteEpubs(layout);
+
     // 4a. Check restored components whose remote EPUB is still in Drive Trash -> untrash to recover.
     const activeComponents = (this.lastMaterialized?.components ?? []).filter((c) => !c.deleted);
     for (const comp of activeComponents) {
@@ -1258,6 +1320,16 @@ export class DriveSyncEngine {
         // Local file removed or component deleted before upload.
         await this.outbox.ack(item.key, item.seq);
         continue;
+      }
+
+      // P3-5: pre-check Google Drive quota when both usage and limit are known.
+      if (
+        typeof this.auth.quotaUsageBytes === "number" &&
+        typeof this.auth.quotaLimitBytes === "number" &&
+        this.auth.quotaLimitBytes > 0 &&
+        this.auth.quotaUsageBytes + localEd.size > this.auth.quotaLimitBytes
+      ) {
+        throw new DriveSyncError("quota_exceeded", "Google Drive 剩余配额不足，已暂停 EPUB 上传");
       }
 
       const savedSession = this.syncState.uploadSessions[fileHash]?.uri ?? null;
@@ -1446,7 +1518,7 @@ export class DriveSyncEngine {
       name: `${this.deviceId}.json`,
       parentId: layout.devicesFolderId,
       appProperties: {
-        tv_type: "device_state",
+        tv_type: "device_info",
         tv_device: this.deviceId,
         tv_schema: String(SCHEMA_VERSION),
       },
@@ -1480,14 +1552,35 @@ export class DriveSyncEngine {
 
   /* ================= Step 6: Conservative 30-Day GC + Live Fresh Gate (§4.6.4) ================= */
 
+  private estimateRemoteDeletedAtFromEntries(
+    memberBookIds: BookId[],
+    entries: Iterable<RemoteFileIndexEntry>,
+    layout: DriveLayout,
+  ): number | undefined {
+    const memberSet = new Set(memberBookIds);
+    let maxMs: number | undefined;
+    for (const entry of entries) {
+      if (entry.trashed) continue;
+      const desc = classifyRemoteEntry(entry, layout);
+      if (desc?.kind !== "book_shard" || !desc.bookId || !memberSet.has(desc.bookId)) continue;
+      const ms = parseIsoMillis(entry.modifiedTime);
+      if (ms !== undefined && (maxMs === undefined || ms > maxMs)) maxMs = ms;
+    }
+    return maxMs;
+  }
+
   private async runConservativeGc(layout: DriveLayout): Promise<void> {
     if (!this.syncState.fullIndexValid) return;
     const candidates = this.lastMaterialized?.globallyDeletedComponents ?? [];
     if (!candidates.length) return;
 
     const now = this.nowFn();
+    const localShardDeviceIds = (await this.adapter.listLocalShardDeviceIds?.()) ?? [];
+    this.cachedLocalShardDeviceIds = localShardDeviceIds;
+
     const { activeKnownDevices } = computeKnownDevices({
       localDeviceId: this.deviceId,
+      localShardDeviceIds,
       remoteFiles: Object.values(this.syncState.remoteFiles),
       deviceStates: this.syncState.deviceStates,
       retiredDevices: this.config.retiredDevices,
@@ -1495,6 +1588,11 @@ export class DriveSyncEngine {
 
     // Pre-filter locally before issuing live fresh verification queries.
     const preEligible = candidates.filter((comp) => {
+      const approxRemoteDeletedAt = this.estimateRemoteDeletedAtFromEntries(
+        comp.memberBookIds,
+        Object.values(this.syncState.remoteFiles),
+        layout,
+      );
       const check = evaluateComponentGcEligibility({
         component: comp,
         fullIndexValid: this.syncState.fullIndexValid,
@@ -1502,108 +1600,151 @@ export class DriveSyncEngine {
         deviceStates: this.syncState.deviceStates,
         now,
         gracePeriodDays: this.config.remoteEpubGraceDays,
+        remoteDeletedAt: approxRemoteDeletedAt,
+        requireRemoteDeletedAt: true,
       });
       if (!check.eligible) return false;
       return check.fileHashesToTrash.some((fh) => Boolean(this.findRemoteEpubByHash(layout, fh, false)));
     });
     if (!preEligible.length) return;
 
-    // Mandatory Pre-Trash Fresh Remote Verification Gate (§4.6.4 step 5):
-    // Re-read LIVE remote shards, links, and device states right before calling trashFile.
-    const liveBookShardFiles = await this.transport.listFiles(
-      `'${layout.bookShardsFolderId}' in parents and trashed = false`,
-    );
-    const liveLinkFiles = await this.transport.listFiles(
-      `'${layout.linksFolderId}' in parents and trashed = false`,
-    );
-    const liveStatsFiles = await this.transport.listFiles(
-      `'${layout.statsFolderId}' in parents and trashed = false`,
-    );
-    const liveDeviceFiles = await this.transport.listFiles(
-      `'${layout.devicesFolderId}' in parents and trashed = false`,
-    );
+    // Mandatory Pre-Trash Fresh Remote Verification Gate (§4.6.4):
+    // 1. Force-pull changes.list to latest newStartPageToken (persists newly arrived shards to books/sync/).
+    let pulledDuringGate = false;
+    try {
+      if (this.syncState.startPageToken) {
+        pulledDuringGate = await this.runIncrementalPull(layout);
+      }
+    } catch (gateErr) {
+      const parsed = parseDriveIpcError(gateErr);
+      if (this.isCursorInvalidError(parsed)) {
+        this.syncState.fullIndexValid = false;
+        this.syncState.startPageToken = undefined;
+        await this.saveSyncState();
+      }
+      // Fail closed: abort GC for this cycle whenever live change check fails.
+      return;
+    }
 
-    const liveIndexEntries: RemoteFileIndexEntry[] = [
+    // 2. Live-list ALL 5 folders (including booksFolderId so trash targets never rely on stale cache).
+    const [liveBooksFiles, liveBookShardFiles, liveLinkFiles, liveStatsFiles, liveDeviceFiles] =
+      await Promise.all([
+        this.transport.listFiles(`'${layout.booksFolderId}' in parents and trashed = false`),
+        this.transport.listFiles(`'${layout.bookShardsFolderId}' in parents and trashed = false`),
+        this.transport.listFiles(`'${layout.linksFolderId}' in parents and trashed = false`),
+        this.transport.listFiles(`'${layout.statsFolderId}' in parents and trashed = false`),
+        this.transport.listFiles(`'${layout.devicesFolderId}' in parents and trashed = false`),
+      ]);
+
+    const liveAllMeta = [
+      ...liveBooksFiles,
       ...liveBookShardFiles,
       ...liveLinkFiles,
       ...liveStatsFiles,
       ...liveDeviceFiles,
-    ].map((f) => toIndexEntry(f));
+    ];
+    const liveIndexEntries: RemoteFileIndexEntry[] = [];
+    for (const f of liveAllMeta) {
+      const existing = this.syncState.remoteFiles[f.id];
+      const updated = toIndexEntry(f, existing);
+      this.syncState.remoteFiles[f.id] = updated;
+      liveIndexEntries.push(updated);
+    }
 
-    // Read fresh device states
+    // Pull any unprocessed/newer live shard, link, stats, or device state to disk BEFORE rematerializing.
+    const pulledLive = await this.pullAllUnprocessedRemoteFiles(layout, liveIndexEntries);
+    if (pulledLive) pulledDuringGate = true;
+
+    // Also refresh all live device state files directly so latest observedDeletions is guaranteed current.
     const liveDeviceStates: Record<DeviceId, DeviceSyncStateInfo> = {};
     for (const f of liveDeviceFiles) {
-      const entry = toIndexEntry(f);
-      const desc = classifyRemoteEntry(entry, layout);
+      const entry = this.syncState.remoteFiles[f.id];
+      const desc = entry ? classifyRemoteEntry(entry, layout) : null;
       if (desc?.kind !== "device_state" || !desc.deviceId) continue;
       try {
         const text = await this.transport.readJson(f.id);
-        const parsed = JSON.parse(text) as Partial<DeviceSyncStateInfo>;
-        if (parsed && typeof parsed === "object" && parsed.observedDeletions) {
-          liveDeviceStates[desc.deviceId] = {
-            schemaVersion: 2,
-            kind: "drive-device-state",
-            deviceId: desc.deviceId,
-            deviceName: parsed.deviceName,
-            appVersion: parsed.appVersion,
-            lastSyncedAt: Number(parsed.lastSyncedAt) || 0,
-            observedDeletions: parsed.observedDeletions,
-          };
+        this.ingestDeviceStateJson(desc.deviceId, text);
+        if (this.syncState.deviceStates[desc.deviceId]) {
+          liveDeviceStates[desc.deviceId] = this.syncState.deviceStates[desc.deviceId];
         }
       } catch {
-        // Unreadable device state stays unconfirmed -> blocks GC conservatively.
+        // Unreadable device state remains unconfirmed -> conservatively blocks GC.
       }
     }
 
-    // Read all live links & live book shards so component expansion or restore stamps in-flight are ALWAYS caught!
-    const liveLinks: ManualWorkLink[] = [];
-    for (const f of liveLinkFiles) {
-      try {
-        const parsed = JSON.parse(await this.transport.readJson(f.id));
-        const n = normalizeLinksShard(parsed);
-        if (n) {
-          for (const l of n.links) {
-            if (l && l.kind === "confirmed-same-work" && !l.deleted) liveLinks.push(l);
-          }
-        }
-      } catch {
-        // Conservative: fail closed if links cannot be verified
-        return;
-      }
+    // 3. Rematerialize merged library from the freshly persisted books/sync/ disk state.
+    this.lastMaterialized = await this.adapter.rematerializeLocalLibrary();
+    this.materializedNotices = this.lastMaterialized.notices;
+    if (pulledDuringGate && this.onRemoteDataMaterialized) {
+      await this.onRemoteDataMaterialized();
     }
 
-    const liveBookShards: DeviceBookShard[] = [];
-    for (const f of liveBookShardFiles) {
-      const entry = toIndexEntry(f);
-      const desc = classifyRemoteEntry(entry, layout);
-      if (desc?.kind !== "book_shard") continue;
-      try {
-        const parsed = JSON.parse(await this.transport.readJson(f.id));
-        const n = normalizeShard(parsed);
-        if (n) liveBookShards.push(n);
-      } catch {
-        // Conservative: if any live book shard cannot be parsed, abort GC for this cycle.
-        return;
-      }
-    }
-
-    const liveComponents = resolveBookComponents(liveBookShards, liveLinks);
-    const liveDeletedInfos = analyzeDeletedComponents({
-      components: liveComponents,
-      bookShards: liveBookShards,
-    });
-    const liveDeletedByCanonical = new Map(liveDeletedInfos.map((d) => [d.canonicalBookId, d]));
-
+    const freshLocalShardDeviceIds = (await this.adapter.listLocalShardDeviceIds?.()) ?? [];
+    this.cachedLocalShardDeviceIds = freshLocalShardDeviceIds;
     const { activeKnownDevices: liveActiveDevices } = computeKnownDevices({
       localDeviceId: this.deviceId,
+      localShardDeviceIds: freshLocalShardDeviceIds,
       remoteFiles: liveIndexEntries,
       deviceStates: liveDeviceStates,
       retiredDevices: this.config.retiredDevices,
     });
 
+    // 4. Compute exact remoteDeletedAt from LIVE remote deletion shards' Drive modifiedTime (P2-3).
+    const freshDeletedByCanonical = new Map(
+      this.lastMaterialized.globallyDeletedComponents.map((d) => [d.canonicalBookId, d]),
+    );
+    const candidateMemberIds = new Set<BookId>();
     for (const comp of preEligible) {
-      const freshComp = liveDeletedByCanonical.get(comp.canonicalBookId);
+      const fresh = freshDeletedByCanonical.get(comp.canonicalBookId);
+      if (fresh) for (const m of fresh.memberBookIds) candidateMemberIds.add(m);
+    }
+    const remoteDeletedAtByMember = new Map<BookId, number>();
+    for (const f of liveBookShardFiles) {
+      const entry = this.syncState.remoteFiles[f.id];
+      const desc = entry ? classifyRemoteEntry(entry, layout) : null;
+      if (desc?.kind !== "book_shard" || !desc.bookId || !candidateMemberIds.has(desc.bookId)) continue;
+      try {
+        const parsed = JSON.parse(await this.transport.readJson(f.id));
+        const shard = normalizeShard(parsed);
+        if (!shard || shard.meta?.deleted?.value !== true) continue;
+        const modMs = parseIsoMillis(f.modifiedTime);
+        if (modMs !== undefined) {
+          const prev = remoteDeletedAtByMember.get(desc.bookId);
+          if (prev === undefined || modMs > prev) remoteDeletedAtByMember.set(desc.bookId, modMs);
+        }
+      } catch {
+        // Conservative: unreadable member shard aborts GC for this cycle.
+        return;
+      }
+    }
+
+    // Build fresh remote EPUB index strictly from liveBooksFiles (never stale cache).
+    const liveEpubsByHash = new Map<HashHex, RemoteFileIndexEntry[]>();
+    for (const f of liveBooksFiles) {
+      const entry = this.syncState.remoteFiles[f.id] ?? toIndexEntry(f);
+      if (entry.trashed) continue;
+      const desc = classifyRemoteEntry(entry, layout);
+      if (desc?.kind !== "epub" || !desc.fileHash) continue;
+      const list = liveEpubsByHash.get(desc.fileHash) ?? [];
+      list.push(entry);
+      liveEpubsByHash.set(desc.fileHash, list);
+    }
+
+    // 5. Evaluate freshly materialized components and trash ONLY live verified unreferenced EPUBs.
+    for (const comp of preEligible) {
+      const freshComp = freshDeletedByCanonical.get(comp.canonicalBookId);
       if (!freshComp) continue; // Component was restored or merged into an active component!
+
+      let remoteDeletedAt: number | undefined;
+      for (const memberId of freshComp.memberBookIds) {
+        const mAt = remoteDeletedAtByMember.get(memberId);
+        if (mAt === undefined) {
+          // Cannot verify remote deletion timestamp for every member -> fail closed.
+          remoteDeletedAt = undefined;
+          break;
+        }
+        remoteDeletedAt = remoteDeletedAt === undefined ? mAt : Math.max(remoteDeletedAt, mAt);
+      }
 
       const liveCheck = evaluateComponentGcEligibility({
         component: freshComp,
@@ -1612,15 +1753,18 @@ export class DriveSyncEngine {
         deviceStates: liveDeviceStates,
         now: this.nowFn(),
         gracePeriodDays: this.config.remoteEpubGraceDays,
+        remoteDeletedAt,
+        requireRemoteDeletedAt: true,
       });
       if (!liveCheck.eligible) continue;
 
       for (const fh of liveCheck.fileHashesToTrash) {
-        const remoteEpub = this.findRemoteEpubByHash(layout, fh, false);
-        if (!remoteEpub) continue;
-        // Soft trash ONLY (never permanent delete; never trash shard JSONs!).
-        const trashed = await this.transport.trashFile(remoteEpub.fileId);
-        this.syncState.remoteFiles[trashed.id] = toIndexEntry(trashed, remoteEpub);
+        const targets = liveEpubsByHash.get(fh) ?? [];
+        for (const remoteEpub of targets) {
+          // Soft trash ONLY (never permanent delete; never trash shard JSONs!).
+          const trashed = await this.transport.trashFile(remoteEpub.fileId);
+          this.syncState.remoteFiles[trashed.id] = toIndexEntry(trashed, remoteEpub);
+        }
       }
     }
   }
@@ -1859,7 +2003,11 @@ export class DriveSyncEngine {
 
   private async loadSyncState(): Promise<void> {
     try {
-      const text = await this.port.readText(joinLogical(this.port.root, DRIVE_SYNC_STATE_REL));
+      let text = await this.port.readText(joinLogical(this.port.root, DRIVE_SYNC_STATE_REL));
+      if (!text) {
+        // Transparent migration from early sync-state.json path (P3-2).
+        text = await this.port.readText(joinLogical(this.port.root, LEGACY_DRIVE_SYNC_STATE_REL));
+      }
       if (!text) return;
       const parsed = JSON.parse(text) as Partial<DriveSyncStateFile>;
       if (parsed && typeof parsed === "object" && parsed.schemaVersion === 1) {
@@ -1868,6 +2016,7 @@ export class DriveSyncEngine {
           ...parsed,
           remoteFiles: parsed.remoteFiles ?? {},
           deviceStates: parsed.deviceStates ?? {},
+          lastUploadedSha256: parsed.lastUploadedSha256 ?? {},
           uploadSessions: parsed.uploadSessions ?? {},
           cloudMissingFileHashes: Array.isArray(parsed.cloudMissingFileHashes)
             ? parsed.cloudMissingFileHashes

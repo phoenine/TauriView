@@ -14,7 +14,7 @@ const loader = createLoader({
   },
 });
 
-const { DriveSyncEngine } = loader.load("src/shared/drive-sync/engine.ts");
+const { DriveSyncEngine, classifyRemoteEntry, formatRemoteEpubFileName } = loader.load("src/shared/drive-sync/engine.ts");
 const { createPortFoundationAdapter } = loader.load("src/shared/drive-sync/foundation-adapter.ts");
 const { DriveSyncError } = loader.load("src/shared/drive-sync/types.ts");
 const { ensureDevice } = loader.load("src/shared/sync/device.ts");
@@ -38,7 +38,8 @@ function makeTempDir(prefix) {
  * - Call counters and fault injection (auth_expired / quota_exceeded / disk_full)
  */
 class MockDriveServer {
-  constructor() {
+  constructor(clock) {
+    this.clock = clock || { now: () => T0 };
     this.nextId = 1;
     this.nextChangeSeq = 1;
     this.files = new Map(); // id -> { meta, jsonText?, bytes? }
@@ -84,8 +85,8 @@ class MockDriveServer {
     });
   }
 
-  createOrUpdateFile({ fileId, name, parentId, appProperties, jsonText, bytes, sizeOverride }) {
-    const nowIso = new Date(T0 + this.nextChangeSeq * 1000).toISOString();
+  createOrUpdateFile({ fileId, name, parentId, appProperties, jsonText, bytes, sizeOverride, modifiedTimeOverride }) {
+    const nowIso = modifiedTimeOverride || new Date(this.clock.now() + this.nextChangeSeq).toISOString();
     let rec = fileId ? this.files.get(fileId) : undefined;
     if (!rec) {
       const id = `file_${String(this.nextId++).padStart(4, "0")}`;
@@ -242,7 +243,8 @@ class MockDriveServer {
         const meta = server.createOrUpdateFile({
           name: fileName,
           parentId: booksFolderId,
-          appProperties: { tv_type: "epub", tv_hash: fileHash, tv_schema: "2" },
+          // Strictly matches Rust transfer.rs & docs/google-drive-sync.md §3.2 (`tv_file_hash`)
+          appProperties: { tv_type: "epub", tv_file_hash: fileHash, tv_schema: "2" },
           bytes,
         });
         return { file: meta, sha256: actualHash, size: bytes.length, remoteChecksumVerified: true };
@@ -388,7 +390,7 @@ async function createMockDevice(server, clock, label) {
 
 test("E2E: bootstrap order, bidirectional EPUB + stats sync, anti-loop no-writeback, and zero state/stats.json", async () => {
   const clock = { t: T0, now() { return this.t; } };
-  const server = new MockDriveServer();
+  const server = new MockDriveServer(clock);
   const devA = await createMockDevice(server, clock, "devA");
   const devB = await createMockDevice(server, clock, "devB");
 
@@ -446,7 +448,7 @@ test("E2E: bootstrap order, bidirectional EPUB + stats sync, anti-loop no-writeb
 
 test("E2E: same bookId multi-edition + ManualWorkLink component sync + >50MB on-demand priority download", async () => {
   const clock = { t: T0, now() { return this.t; } };
-  const server = new MockDriveServer();
+  const server = new MockDriveServer(clock);
   const devA = await createMockDevice(server, clock, "multiA");
   const devB = await createMockDevice(server, clock, "multiB");
 
@@ -469,7 +471,7 @@ test("E2E: same bookId multi-edition + ManualWorkLink component sync + >50MB on-
   await devA.engine.connectGoogleDrive();
   // Patch mock file size for largeEpub to simulate 60 MB on Drive
   for (const rec of server.files.values()) {
-    if (rec.meta.appProperties?.tv_hash === hashLarge) rec.meta.size = String(60 * 1024 * 1024);
+    if (rec.meta.appProperties?.tv_file_hash === hashLarge) rec.meta.size = String(60 * 1024 * 1024);
   }
 
   await devB.engine.connectGoogleDrive();
@@ -512,7 +514,7 @@ test("E2E: same bookId multi-edition + ManualWorkLink component sync + >50MB on-
 
 test("E2E: component-level 30d GC blocks unconfirmed device & in-flight restore stamp, then trashes EPUB only & supports untrash recovery", async () => {
   const clock = { t: T0, now() { return this.t; } };
-  const server = new MockDriveServer();
+  const server = new MockDriveServer(clock);
   const devA = await createMockDevice(server, clock, "gcA");
   const devB = await createMockDevice(server, clock, "gcB");
 
@@ -523,7 +525,7 @@ test("E2E: component-level 30d GC blocks unconfirmed device & in-flight restore 
   await devA.engine.connectGoogleDrive();
   await devB.engine.connectGoogleDrive();
 
-  const findEpubRec = () => [...server.files.values()].find((r) => r.meta.appProperties?.tv_hash === fileHash);
+  const findEpubRec = () => [...server.files.values()].find((r) => r.meta.appProperties?.tv_file_hash === fileHash);
   assert.equal(findEpubRec().meta.trashed, false);
 
   // Device A globally deletes the book
@@ -563,7 +565,7 @@ test("E2E: component-level 30d GC blocks unconfirmed device & in-flight restore 
       origCreateOrUpdate({
         name: `${bookId}.${devB.deviceId}.json`,
         parentId: server.layout.bookShardsFolderId,
-        appProperties: { tv_type: "book_shard", tv_book: bookId, tv_device: devB.deviceId, tv_schema: "2" },
+        appProperties: { tv_type: "book_shard", tv_book_id: bookId, tv_device: devB.deviceId, tv_schema: "2" },
         jsonText: JSON.stringify({
           schemaVersion: 2,
           kind: "device-book",
@@ -593,6 +595,9 @@ test("E2E: component-level 30d GC blocks unconfirmed device & in-flight restore 
   assert.equal(injectedInFlightRestore, true);
   assert.equal(findEpubRec().meta.trashed, false, "Pre-Trash Fresh Gate must catch in-flight restore stamp");
   assert.equal(server.stats.trashCalls, 0);
+  // P2-4: verify the in-flight restore shard was actually persisted to books/sync/ during the Pre-Trash gate!
+  const persistedRestoreOnA = path.join(devA.root, "books", "sync", "books", bookId, `${devB.deviceId}.json`);
+  assert.equal(fs.existsSync(persistedRestoreOnA), true, "Pre-Trash gate must write fresh remote shard to disk before rematerializing");
 
   // Pull the restore stamp normally, then A deletes again cleanly with a newer HLC (> restoreWall).
   await devA.engine.syncNow({ reason: "a_pulls_restore" });
@@ -604,7 +609,21 @@ test("E2E: component-level 30d GC blocks unconfirmed device & in-flight restore 
   assert.equal(devB.engine.getSnapshot().state, "idle");
   assert.equal(server.stats.trashCalls, 0);
 
+  // P2-3: simulate remote Drive modifiedTime being 10 days later than local stamp -> at day 31 (only 21d since remoteDeletedAt), GC must still block!
+  const remoteDeleteRec = [...server.files.values()].find(
+    (r) => r.meta.appProperties?.tv_type === "book_shard" && r.meta.appProperties?.tv_device === devA.deviceId,
+  );
+  assert.ok(remoteDeleteRec);
+  remoteDeleteRec.meta.modifiedTime = new Date(clock.now() + 10 * DAY).toISOString();
+
   clock.t += 31 * DAY;
+  await devA.engine.syncNow({ reason: "gc_blocked_by_remote_deleted_at" });
+  assert.equal(devA.engine.getSnapshot().state, "idle");
+  assert.equal(findEpubRec().meta.trashed, false, "P2-3: remoteDeletedAt > deletedAt must extend 30d grace window");
+  assert.equal(server.stats.trashCalls, 0);
+
+  // Advance another 10 days (now 31d past remoteDeletedAt) -> GC trashes EPUB only!
+  clock.t += 10 * DAY;
   await devA.engine.syncNow({ reason: "gc_should_trash_epub_only" });
   assert.equal(devA.engine.getSnapshot().state, "idle");
   assert.equal(findEpubRec().meta.trashed, true, "EPUB should be soft-trashed after 30d + all devices confirmed");
@@ -628,7 +647,7 @@ test("E2E: component-level 30d GC blocks unconfirmed device & in-flight restore 
 
 test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_new, auth_expired, and backup rollback to paused_manual", async () => {
   const clock = { t: T0, now() { return this.t; } };
-  const server = new MockDriveServer();
+  const server = new MockDriveServer(clock);
   const devA = await createMockDevice(server, clock, "protA");
 
   const bookId = "bk_" + "5".repeat(32);
@@ -636,7 +655,7 @@ test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_ne
   const { fileHash, shardPath } = await devA.writeOwnBook(bookId, epubBytes, { title: "Protected" });
 
   await devA.engine.connectGoogleDrive();
-  const epubRec = [...server.files.values()].find((r) => r.meta.appProperties?.tv_hash === fileHash);
+  const epubRec = [...server.files.values()].find((r) => r.meta.appProperties?.tv_file_hash === fileHash);
   assert.ok(epubRec);
 
   // 1. External manual deletion on Google Drive must NOT delete local book or write local tombstone
@@ -650,7 +669,7 @@ test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_ne
 
   // Manual re-upload restores cloud file cleanly
   await devA.engine.reuploadMissingCloudEpub(fileHash);
-  const reuploaded = [...server.files.values()].find((r) => r.meta.appProperties?.tv_hash === fileHash && !r.meta.trashed);
+  const reuploaded = [...server.files.values()].find((r) => r.meta.appProperties?.tv_file_hash === fileHash && !r.meta.trashed);
   assert.ok(reuploaded);
 
   // 2. Duplicate/external remote shard for our OWN deviceId writes __drv_<fileId8>.json without overwriting local authored shard
@@ -658,7 +677,7 @@ test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_ne
   const conflictRemote = server.createOrUpdateFile({
     name: `${bookId}.${devA.deviceId}.json`,
     parentId: server.layout.bookShardsFolderId,
-    appProperties: { tv_type: "book_shard", tv_book: bookId, tv_device: devA.deviceId, tv_schema: "2" },
+    appProperties: { tv_type: "book_shard", tv_book_id: bookId, tv_device: devA.deviceId, tv_schema: "2" },
     jsonText: JSON.stringify({
       schemaVersion: 2,
       kind: "device-book",
@@ -708,4 +727,74 @@ test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_ne
   await devA.engine.rollbackToBackup(backups[0].backupId);
   assert.equal(devA.engine.getSnapshot().state, "paused_manual");
   assert.equal(devA.engine.getConfig().pausedManual, true);
+});
+
+test("P0-1 contract + P2-5 cursor rebuild + P3-4 duplicate EPUB trash + P3-5 unchanged shard skip", async () => {
+  const clock = { t: T0, now() { return this.t; } };
+  const server = new MockDriveServer(clock);
+  const layout = server.ensureLayout();
+
+  // P0-1 contract check: exact Rust transfer.rs appProperties (`tv_file_hash`) + 12-char filename
+  const hash64 = "f".repeat(64);
+  const rustLikeEpub = {
+    fileId: "file_rust_1",
+    name: formatRemoteEpubFileName("Dune", hash64),
+    parentId: layout.booksFolderId,
+    appProperties: { tv_type: "epub", tv_file_hash: hash64, tv_schema: "2" },
+  };
+  assert.ok(rustLikeEpub.name.endsWith(`__${hash64.slice(0, 12)}.epub`));
+  assert.deepEqual(classifyRemoteEntry(rustLikeEpub, layout), { kind: "epub", fileHash: hash64 });
+  // Without tv_file_hash, 12-char filename alone must NOT be misclassified
+  assert.equal(
+    classifyRemoteEntry({ fileId: "file_no_prop", name: rustLikeEpub.name, parentId: layout.booksFolderId, appProperties: { tv_type: "epub" } }, layout),
+    null,
+  );
+
+  // Full E2E: P2-5 corrupt changes.list cursor triggers automatic full index rebuild & pulls missed remote data
+  const devA = await createMockDevice(server, clock, "curA");
+  const devB = await createMockDevice(server, clock, "curB");
+  const bookId = "bk_" + "8".repeat(32);
+  const epubBytes = Buffer.from("REBUILD-EPUB-" + "r".repeat(2048));
+  const { fileHash } = await devA.writeOwnBook(bookId, epubBytes, { title: "Rebuild Book" });
+
+  await devA.engine.connectGoogleDrive();
+  await devB.engine.connectGoogleDrive();
+
+  // P3-4: create a duplicate non-primary EPUB with the same tv_file_hash on Drive -> next sync trashes duplicate only
+  const dupMeta = server.createOrUpdateFile({
+    name: formatRemoteEpubFileName("Rebuild Book", fileHash),
+    parentId: layout.booksFolderId,
+    appProperties: { tv_type: "epub", tv_file_hash: fileHash, tv_schema: "2" },
+    bytes: epubBytes,
+  });
+
+  // Also add a new stats shard from A that B must still recover after cursor corruption!
+  await devA.writeOwnStats({ "2027-03-01": 450 }, 15);
+  await devA.engine.syncNow({ reason: "a_pushes_stats_before_b_cursor_corrupt" });
+
+  // Inject invalid_page_token on B's next listChanges call
+  const tokenCallsBefore = server.stats.getStartPageTokenCalls;
+  const listFilesBefore = server.stats.listFilesCalls;
+  server.faultNext = { code: "invalid_page_token", message: "Invalid pageToken" };
+  await devB.engine.syncNow({ reason: "b_recovers_corrupt_cursor" });
+
+  assert.equal(devB.engine.getSnapshot().state, "idle");
+  assert.ok(server.stats.getStartPageTokenCalls > tokenCallsBefore, "P2-5: must fetch fresh startPageToken");
+  assert.ok(server.stats.listFilesCalls > listFilesBefore, "P2-5: must rebuild index via full files.list");
+  // Verify B recovered A's stats during full rebuild
+  const matB = await devB.adapter.rematerializeLocalLibrary();
+  assert.equal(matB.mergedStats.totalByDate["2027-03-01"], 450);
+  // Verify P3-4 trashed the duplicate EPUB while preserving the primary copy
+  assert.equal(server.files.get(dupMeta.id).meta.trashed, true);
+  const activeEpubs = [...server.files.values()].filter((r) => r.meta.appProperties?.tv_file_hash === fileHash && !r.meta.trashed);
+  assert.equal(activeEpubs.length, 1);
+
+  // Verify state persisted at canonical path state/drive-sync/state.json (P3-2)
+  assert.equal(fs.existsSync(path.join(devB.root, "state", "drive-sync", "state.json")), true);
+
+  // P3-5: re-enqueuing an unchanged authored shard skips redundant upsertJson
+  const upsertsBeforeSkip = server.stats.upsertJsonCalls;
+  devA.adapter.notifyOwnMutation({ type: "authored_shard_written", ref: { kind: "stats_shard", deviceId: devA.deviceId } });
+  await devA.engine.syncNow({ reason: "unchanged_shard_should_skip" });
+  assert.equal(server.stats.upsertJsonCalls, upsertsBeforeSkip, "P3-5: unchanged shard SHA-256 must skip upsertJson");
 });

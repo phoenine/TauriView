@@ -14,17 +14,87 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use url::Url;
 
 /// 4 MiB = 256 KiB * 16 (satisfies Google Drive resumable chunk alignment requirement).
 pub const DEFAULT_UPLOAD_CHUNK_SIZE: usize = 4 * 1024 * 1024;
 const DISK_HEADROOM_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Strictly validates a Google Drive resumable upload session URI before sending any Bearer token.
+///
+/// Production (`https://www.googleapis.com` default `api_base`):
+/// - Requires `https` scheme
+/// - Rejects any userinfo (`user:pass@host`)
+/// - Host MUST be `www.googleapis.com` or `upload.googleapis.com`
+/// - Path MUST start with `/upload/drive/v3/files` and contain no `..` traversal
+///
+/// Local mock testing (`http://127.0.0.1:<port>` `api_base`):
+/// - Requires exact same scheme (`http`), host (`127.0.0.1`), and port as `api_base`, no userinfo,
+///   and path starting with `/upload/`.
+pub fn validate_resumable_session_uri(uri: &str, api_base: &str) -> Result<(), DriveApiError> {
+    let parsed = Url::parse(uri)
+        .map_err(|_| DriveApiError::new("invalid_session_uri", "无效的上传会话地址"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(DriveApiError::new(
+            "invalid_session_uri",
+            "上传会话地址不得包含认证信息",
+        ));
+    }
+    if parsed.path().split('/').any(|seg| seg == "..") {
+        return Err(DriveApiError::new(
+            "invalid_session_uri",
+            "上传会话路径不得包含目录穿越",
+        ));
+    }
+
+    let base = Url::parse(api_base)
+        .map_err(|_| DriveApiError::new("invalid_session_uri", "Drive API 基地址无效"))?;
+    let is_local_mock = base.scheme() == "http" && base.host_str() == Some("127.0.0.1");
+    if is_local_mock {
+        if parsed.scheme() != "http"
+            || parsed.host_str() != Some("127.0.0.1")
+            || parsed.port() != base.port()
+            || !parsed.path().starts_with("/upload/")
+        {
+            return Err(DriveApiError::new(
+                "invalid_session_uri",
+                "本地测试上传会话地址不在允许范围",
+            ));
+        }
+        return Ok(());
+    }
+
+    if parsed.scheme() != "https" {
+        return Err(DriveApiError::new(
+            "invalid_session_uri",
+            "上传会话地址必须使用 HTTPS",
+        ));
+    }
+    let host_ok = matches!(
+        parsed.host_str(),
+        Some("www.googleapis.com") | Some("upload.googleapis.com")
+    );
+    if !host_ok {
+        return Err(DriveApiError::new(
+            "invalid_session_uri",
+            "上传会话主机不在 Google 官方白名单内",
+        ));
+    }
+    if !parsed.path().starts_with("/upload/drive/v3/files") {
+        return Err(DriveApiError::new(
+            "invalid_session_uri",
+            "上传会话路径不符合 Google Drive 规范",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferProgressEvent {
     pub file_hash: String,
     pub direction: String,
-    pub transferred_bytes: u64,
+    pub loaded_bytes: u64,
     pub total_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_uri: Option<String>,
@@ -34,6 +104,8 @@ pub struct TransferProgressEvent {
 #[serde(rename_all = "camelCase")]
 pub struct EpubUploadResultDto {
     pub file: DriveFileDto,
+    pub sha256: String,
+    pub size: u64,
     pub session_uri: Option<String>,
     /// true if Google Drive returned sha256Checksum and it matched fileHash;
     /// false if Drive omitted sha256Checksum (size + local stream SHA-256 still verified).
@@ -101,9 +173,15 @@ where
         return Err(DriveApiError::new("invalid_epub", "EPUB 文件为空，无法上传"));
     }
 
-    // 2. Establish or resume upload session URI.
-    let (session_uri, mut offset) = match req.resume_session_uri.as_deref() {
-        Some(existing_uri) if !existing_uri.is_empty() => {
+    // 2. Establish or resume upload session URI (strictly allowlisted before sending Bearer token).
+    let valid_resume_uri = req
+        .resume_session_uri
+        .as_deref()
+        .filter(|u| !u.is_empty())
+        .filter(|u| validate_resumable_session_uri(u, drive.api_base()).is_ok());
+
+    let (session_uri, mut offset) = match valid_resume_uri {
+        Some(existing_uri) => {
             match probe_resumable_offset(drive, existing_uri, total_size).await? {
                 ProbeResult::ResumeAt(pos) => (existing_uri.to_string(), pos),
                 ProbeResult::Completed(file) => {
@@ -122,7 +200,7 @@ where
                 }
             }
         }
-        _ => {
+        None => {
             let uri = initiate_resumable_session(
                 drive,
                 &req.file_name,
@@ -138,7 +216,7 @@ where
     on_progress(TransferProgressEvent {
         file_hash: req.file_hash.clone(),
         direction: "upload".to_string(),
-        transferred_bytes: offset,
+        loaded_bytes: offset,
         total_bytes: total_size,
         session_uri: Some(session_uri.clone()),
     });
@@ -196,7 +274,7 @@ where
             on_progress(TransferProgressEvent {
                 file_hash: req.file_hash.clone(),
                 direction: "upload".to_string(),
-                transferred_bytes: offset,
+                loaded_bytes: offset,
                 total_bytes: total_size,
                 session_uri: Some(session_uri.clone()),
             });
@@ -227,7 +305,7 @@ where
             on_progress(TransferProgressEvent {
                 file_hash: req.file_hash.clone(),
                 direction: "upload".to_string(),
-                transferred_bytes: total_size,
+                loaded_bytes: total_size,
                 total_bytes: total_size,
                 session_uri: None,
             });
@@ -275,6 +353,8 @@ async fn finalize_upload_check(
             }
             return Ok(EpubUploadResultDto {
                 file,
+                sha256: expected_hash.to_string(),
+                size: expected_size,
                 session_uri: None,
                 remote_checksum_verified: true,
             });
@@ -287,6 +367,8 @@ async fn finalize_upload_check(
     let _ = from_probe;
     Ok(EpubUploadResultDto {
         file,
+        sha256: expected_hash.to_string(),
+        size: expected_size,
         session_uri: None,
         remote_checksum_verified: false,
     })
@@ -377,6 +459,7 @@ async fn initiate_resumable_session(
         .ok_or_else(|| {
             DriveApiError::new("missing_session_uri", "Google Drive 未返回 resumable Session URI")
         })?;
+    validate_resumable_session_uri(location, drive.api_base())?;
     Ok(location.to_string())
 }
 
@@ -478,18 +561,27 @@ where
         existing_len = 0;
     }
 
-    // Pre-check disk space (`>= remaining * 1.2 + 50 MiB`).
+    // Pre-check disk space (`>= remaining * 1.2 + 50 MiB`); conservatively refuse if disk check fails.
     if expected_size > 0 {
-        let needed = ((expected_size as f64) * 1.2) as u64 + DISK_HEADROOM_BYTES;
-        if let Ok(Some(avail)) = bridge.available_disk_space(temp_part_path) {
-            if avail < needed {
+        let remaining = expected_size.saturating_sub(existing_len);
+        let needed = ((remaining as f64) * 1.2) as u64 + DISK_HEADROOM_BYTES;
+        match bridge.available_disk_space(temp_part_path) {
+            Ok(Some(avail)) => {
+                if avail < needed {
+                    return Err(DriveApiError::new(
+                        "disk_full",
+                        format!(
+                            "本机磁盘剩余空间不足（需约 {} MB，剩余 {} MB）",
+                            needed / (1024 * 1024),
+                            avail / (1024 * 1024)
+                        ),
+                    ));
+                }
+            }
+            Ok(None) | Err(_) => {
                 return Err(DriveApiError::new(
                     "disk_full",
-                    format!(
-                        "本机磁盘剩余空间不足（需约 {} MB，剩余 {} MB）",
-                        needed / (1024 * 1024),
-                        avail / (1024 * 1024)
-                    ),
+                    "无法查询本机可用磁盘空间，已保守暂停下载",
                 ));
             }
         }
@@ -538,7 +630,7 @@ where
         on_progress(TransferProgressEvent {
             file_hash: file_hash.to_string(),
             direction: "download".to_string(),
-            transferred_bytes: downloaded,
+            loaded_bytes: downloaded,
             total_bytes: total,
             session_uri: None,
         });
@@ -560,7 +652,7 @@ where
             on_progress(TransferProgressEvent {
                 file_hash: file_hash.to_string(),
                 direction: "download".to_string(),
-                transferred_bytes: downloaded,
+                loaded_bytes: downloaded,
                 total_bytes: total,
                 session_uri: None,
             });

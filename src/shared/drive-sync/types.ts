@@ -191,6 +191,8 @@ export interface SyncFoundationAdapter {
   createPreSyncBackup(): Promise<{ backupId: string; path: string }>;
   restoreBackup(backupId: string): Promise<void>;
   listPreSyncBackups?(): Promise<Array<{ backupId: string; createdAt: number }>>;
+  /** Enumerate all deviceIds appearing in any locally persisted shard under books/sync/{books,links,stats}/. */
+  listLocalShardDeviceIds?(): Promise<DeviceId[]>;
 }
 
 /* ================= Transport & Rust IPC DTOs ================= */
@@ -355,6 +357,8 @@ export interface DriveSyncStateFile {
   deviceStates: Record<DeviceId, DeviceSyncStateInfo>;
   /** Our own last uploaded observedDeletions digest to avoid redundant device state uploads. */
   lastUploadedDeviceStateDigest?: string;
+  /** Last uploaded SHA-256 per shard outbox key to skip redundant uploads when content is unchanged (P3-5). */
+  lastUploadedSha256?: Record<string, HashHex>;
   /** Resumable upload session URIs keyed by fileHash. */
   uploadSessions: Record<HashHex, { uri: string; createdAt: number }>;
   /** FileHashes whose remote EPUB disappeared externally while component is still active. */
@@ -369,6 +373,7 @@ export function emptyDriveSyncState(): DriveSyncStateFile {
     fullIndexValid: false,
     remoteFiles: {},
     deviceStates: {},
+    lastUploadedSha256: {},
     uploadSessions: {},
     cloudMissingFileHashes: [],
     dismissedNoticeIds: [],

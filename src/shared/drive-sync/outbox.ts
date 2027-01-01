@@ -76,13 +76,14 @@ export class DriveOutboxStore {
 
   private persist(): Promise<void> {
     const snapshot = JSON.stringify(this.data, null, 2);
-    this.writeChain = this.writeChain
+    const run = this.writeChain
+      .catch(() => { /* recover chain after a previous failed write */ })
       .then(async () => {
         await this.port.mkdir(this.absPath.slice(0, this.absPath.lastIndexOf("/")));
         await this.port.writeTextAtomic(this.absPath, snapshot);
-      })
-      .catch(() => { /* keep in-memory queue intact even if disk write transiently fails */ });
-    return this.writeChain;
+      });
+    this.writeChain = run;
+    return run;
   }
 
   async enqueueShard(ref: AuthoredShardRef): Promise<DriveOutboxItem> {
