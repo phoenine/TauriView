@@ -1609,6 +1609,7 @@ async function importBytes(name: string, bytes: ArrayBuffer, originalPath?: stri
     else { hideToast(); renderShelf(); }
   } catch (error) {
     hideToast();
+    renderShelf();
     alert(`导入失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -1675,6 +1676,7 @@ async function importNativePath(src: string): Promise<void> {
     else { hideToast(); renderShelf(); }
   } catch (error) {
     hideToast();
+    renderShelf();
     alert(`导入失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -1759,6 +1761,7 @@ async function addAsAnotherVersion(
     hideToast();
   } catch (error) {
     hideToast();
+    renderShelf();
     alert(`添加版本失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }

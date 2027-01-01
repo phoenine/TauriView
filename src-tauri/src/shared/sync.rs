@@ -2,6 +2,7 @@
 //! Pure Rust, no platform cfg, no sync engine or Drive code.
 
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
@@ -932,8 +933,71 @@ fn copy_with_hash(src: &Path, dest: &Path) -> Result<(String, u64), String> {
     Ok((hex_lower(&hasher.finalize()), size))
 }
 
-pub(crate) fn install_epub_impl(src: &str, dest_books_root: &str) -> Result<EpubIdentityDto, String> {
-    let root = PathBuf::from(dest_books_root);
+fn validate_install_dest_books_root(app_data_dir: &str, dest_books_root: &str) -> Result<PathBuf, String> {
+    let app_raw = Path::new(app_data_dir);
+    std::fs::create_dir_all(app_raw).map_err(|e| format!("创建应用数据目录失败：{e}"))?;
+    let app_canon = std::fs::canonicalize(app_raw).map_err(|e| format!("无法解析应用数据目录：{e}"))?;
+    let dest_raw = Path::new(dest_books_root);
+    let dest_abs = if dest_raw.is_absolute() {
+        dest_raw.to_path_buf()
+    } else {
+        app_canon.join(dest_raw)
+    };
+    if dest_abs.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err("destBooksRoot 不能包含 .. 路径段".to_string());
+    }
+    let check_name = |candidate: &Path| -> Result<(), String> {
+        let name = candidate.file_name().and_then(|s| s.to_str())
+            .ok_or_else(|| "destBooksRoot 名称非法".to_string())?;
+        if name == "books" {
+            return Ok(());
+        }
+        if let Some(rest) = name.strip_prefix("books.stage.") {
+            let valid_rest = !rest.is_empty()
+                && rest != "."
+                && rest != ".."
+                && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.');
+            if valid_rest {
+                return Ok(());
+            }
+        }
+        Err(format!("destBooksRoot 只允许 appDataDir/books 或 appDataDir/books.stage.<id>：{}", candidate.display()))
+    };
+    let check_allowed = |candidate: &Path| -> Result<(), String> {
+        let parent = candidate.parent().ok_or_else(|| "destBooksRoot 缺少父目录".to_string())?;
+        if parent != app_canon.as_path() {
+            return Err(format!("destBooksRoot 必须位于 appDataDir 内：{}", candidate.display()));
+        }
+        check_name(candidate)
+    };
+    if dest_abs.exists() {
+        let canon = std::fs::canonicalize(&dest_abs).map_err(|e| format!("无法解析 destBooksRoot：{e}"))?;
+        if !canon.is_dir() {
+            return Err(format!("destBooksRoot 不是目录：{}", canon.display()));
+        }
+        check_allowed(&canon)?;
+        return Ok(canon);
+    }
+    // For a not-yet-created direct child the parent must be appDataDir itself after canonicalize.
+    let parent = dest_abs.parent().ok_or_else(|| "destBooksRoot 缺少父目录".to_string())?;
+    let parent_canon = std::fs::canonicalize(parent)
+        .map_err(|_| format!("destBooksRoot 必须位于 appDataDir 内（父目录不存在）：{}", dest_abs.display()))?;
+    if parent_canon != app_canon {
+        return Err(format!("destBooksRoot 必须位于 appDataDir 内：{}", dest_abs.display()));
+    }
+    check_name(&dest_abs)?;
+    std::fs::create_dir_all(&dest_abs).map_err(|e| format!("创建 destBooksRoot 失败：{e}"))?;
+    let canon = std::fs::canonicalize(&dest_abs).map_err(|e| format!("无法解析 destBooksRoot：{e}"))?;
+    check_allowed(&canon)?;
+    Ok(canon)
+}
+
+pub(crate) fn install_epub_impl(
+    src: &str,
+    dest_books_root: &str,
+    app_data_dir: &str,
+) -> Result<EpubIdentityDto, String> {
+    let root = validate_install_dest_books_root(app_data_dir, dest_books_root)?;
     let files_dir = root.join("files");
     std::fs::create_dir_all(&files_dir).map_err(|e| format!("创建 files 目录失败：{e}"))?;
     let temp_path = files_dir.join(format!(".tmp.{}", temp_suffix()));
@@ -1000,8 +1064,16 @@ pub(crate) async fn sync_inspect_epub(path: String) -> Result<EpubIdentityDto, S
 }
 
 #[tauri::command]
-pub(crate) async fn sync_install_epub(src: String, dest_books_root: String) -> Result<EpubIdentityDto, String> {
-    tauri::async_runtime::spawn_blocking(move || install_epub_impl(&src, &dest_books_root))
+pub(crate) async fn sync_install_epub(
+    app: tauri::AppHandle,
+    src: String,
+    dest_books_root: String,
+) -> Result<EpubIdentityDto, String> {
+    let app_data_dir = app.path().app_data_dir()
+        .map_err(|e| format!("无法获取应用数据目录：{e}"))?
+        .to_string_lossy()
+        .into_owned();
+    tauri::async_runtime::spawn_blocking(move || install_epub_impl(&src, &dest_books_root, &app_data_dir))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1167,7 +1239,11 @@ mod tests {
         let src = dir.join("sample.epub");
         let body = r#"<p>Install test chapter text with enough characters to exceed the required threshold for strong content identity here.</p>"#;
         write_epub(&src, "Install", "Author", "0306406152", vec![("c1.xhtml", body)], true);
-        let identity = install_epub_impl(src.to_string_lossy().as_ref(), dest_root.to_string_lossy().as_ref()).unwrap();
+        let identity = install_epub_impl(
+            src.to_string_lossy().as_ref(),
+            dest_root.to_string_lossy().as_ref(),
+            dir.to_string_lossy().as_ref(),
+        ).unwrap();
         assert_eq!(identity.hints.isbn10.as_deref(), Some("0306406152"));
         assert_eq!(identity.hints.isbn13.as_deref(), Some("9780306406157"));
         let target = dest_root.join("files").join(format!("{}.epub", identity.file_hash));
@@ -1179,7 +1255,11 @@ mod tests {
         assert!(verify.ok);
         assert_eq!(verify.size, identity.size);
         // second install reuses existing edition and returns identical identity
-        let again = install_epub_impl(src.to_string_lossy().as_ref(), dest_root.to_string_lossy().as_ref()).unwrap();
+        let again = install_epub_impl(
+            src.to_string_lossy().as_ref(),
+            dest_root.to_string_lossy().as_ref(),
+            dir.to_string_lossy().as_ref(),
+        ).unwrap();
         assert_eq!(identity, again);
         // tampered file fails verify
         let mut bytes = std::fs::read(&target).unwrap();
@@ -1191,6 +1271,60 @@ mod tests {
         let (hash, size) = sha256_file_streaming(src.to_string_lossy().as_ref()).unwrap();
         assert_eq!(hash, identity.file_hash);
         assert_eq!(size, identity.size);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn install_rejects_dest_outside_app_data_or_unexpected_name() {
+        let dir = std::env::temp_dir().join(format!("tv-sync-dest-{}", temp_suffix()));
+        let app = dir.join("appdata");
+        std::fs::create_dir_all(&app).unwrap();
+        let src = dir.join("sample.epub");
+        let body = r#"<p>Destination validation chapter text with enough characters to exceed the required threshold for strong content identity here.</p>"#;
+        write_epub(&src, "Dest", "Author", "0306406152", vec![("c1.xhtml", body)], true);
+        let src_s = src.to_string_lossy().into_owned();
+        let app_s = app.to_string_lossy().into_owned();
+        // Allowed direct children: books and books.stage.<id>
+        assert!(install_epub_impl(&src_s, &app.join("books").to_string_lossy(), &app_s).is_ok());
+        assert!(install_epub_impl(&src_s, &app.join("books.stage.v1-20261105T000000Z-1").to_string_lossy(), &app_s).is_ok());
+
+        let outside_root = dir.join("outside");
+        let outside_dest = outside_root.join("books");
+        let err = install_epub_impl(&src_s, &outside_dest.to_string_lossy(), &app_s).unwrap_err();
+        assert!(err.contains("appDataDir") || err.contains("只允许"), "unexpected error: {err}");
+        assert!(!outside_dest.exists() && !outside_root.exists(), "rejected dest must not create directories");
+
+        let traversal = app.join("..").join("escaped-books");
+        let err = install_epub_impl(&src_s, &traversal.to_string_lossy(), &app_s).unwrap_err();
+        assert!(err.contains(".."), "unexpected error: {err}");
+        assert!(!dir.join("escaped-books").exists());
+
+        for bad in [app.join("dictionaries"), app.join("books/evil"), app.join("books.stage."), app.join("books.stage../x")] {
+            let err = install_epub_impl(&src_s, &bad.to_string_lossy(), &app_s).unwrap_err();
+            assert!(err.contains("只允许") || err.contains("appDataDir") || err.contains(".."), "unexpected error for {}: {err}", bad.display());
+            assert!(!bad.exists(), "rejected dest {} must not be created", bad.display());
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let target = dir.join("symlink-target");
+            std::fs::create_dir_all(&target).unwrap();
+            let link = app.join("books.stage.symlink");
+            symlink(&target, &link).unwrap();
+            let err = install_epub_impl(&src_s, &link.to_string_lossy(), &app_s).unwrap_err();
+            assert!(err.contains("appDataDir") || err.contains("只允许"), "unexpected error: {err}");
+            assert!(!target.join("files").exists(), "symlink escape must not write files outside appDataDir");
+            // symlink named books pointing outside must also be rejected
+            let books_outside = dir.join("books-outside");
+            std::fs::create_dir_all(&books_outside).unwrap();
+            let books_link = dir.join("appdata2");
+            std::fs::create_dir_all(&books_link).unwrap();
+            symlink(&books_outside, books_link.join("books")).unwrap();
+            let err = install_epub_impl(&src_s, &books_link.join("books").to_string_lossy(), &books_link.to_string_lossy()).unwrap_err();
+            assert!(err.contains("appDataDir") || err.contains("只允许"), "unexpected error: {err}");
+            assert!(!books_outside.join("files").exists(), "symlinked books dir must not escape appDataDir");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

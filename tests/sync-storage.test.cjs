@@ -21,6 +21,7 @@ function loadModules() {
     identity: loader.load("src/shared/sync/identity.ts"),
     merge: loader.load("src/shared/sync/merge.ts"),
     schema: loader.load("src/shared/sync/schema.ts"),
+    relocate: loader.load("src/shared/sync/relocate.ts"),
   };
   return sync;
 }
@@ -32,6 +33,7 @@ function loadStorage() {
     identity: loader.load("src/shared/sync/identity.ts"),
     merge: loader.load("src/shared/sync/merge.ts"),
     schema: loader.load("src/shared/sync/schema.ts"),
+    relocate: loader.load("src/shared/sync/relocate.ts"),
   };
   const storage = loader.load("src/shared/storage.ts");
   return { storage, sync };
@@ -1199,6 +1201,513 @@ test("legacy local PDF import/annotations/bookmarks/progress/remove and delete p
     shard = JSON.parse(fs.readFileSync(shardPath, "utf8"));
     assert.equal(shard.meta.deleted.value, false);
     assert.equal((await storage.loadAnnotations(bookId)).length, 0);
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+/* ================= P2-1 corrupt / unknown-version local writes ================= */
+
+function quarantineFiles(env) {
+  const dir = path.join(env.root, "state/quarantine");
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  const walk = (abs) => {
+    for (const name of fs.readdirSync(abs)) {
+      const child = path.join(abs, name);
+      if (fs.statSync(child).isDirectory()) walk(child);
+      else out.push({ path: child, bytes: fs.readFileSync(child) });
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test("P2-1: schemaVersion=3 shards or corrupt JSON reject every local mutate and preserve file bytes", async () => {
+  // Each case starts from a fresh root so previous mutations/caches cannot mask errors.
+  for (const variant of ["version3", "bad-json"]) {
+    // ---- book shard: annotation, bookmark and metadata (fav) writes ----
+    {
+      const env = makeEnv();
+      try {
+        const { storage } = env;
+        await storage.initStorage();
+        const imp = await importBook(env, "guard.epub", { digestKey: "guardDigest", title: "Guard", author: "A" });
+        const bookId = imp.result.canonicalBookId;
+        const editionHash = imp.preview.identity.fileHash;
+        const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+        const shardPath = path.join(env.root, `books/sync/books/${bookId}/${device.deviceId}.json`);
+        const payload = variant === "version3"
+          ? JSON.stringify({ schemaVersion: 3, kind: "device-book", bookId, deviceId: device.deviceId, meta: {}, editions: [], annotations: [], bookmarks: [] })
+          : "{ not valid json";
+        fs.writeFileSync(shardPath, payload);
+        const bytesBefore = fs.readFileSync(shardPath);
+        const anchor = anchorFor(env.sync, editionHash, { quote: "Guard quote", digestKey: "guardDigest", charLength: 11 });
+        const revision = {
+          revId: `${device.deviceId}:900`, deviceId: device.deviceId, hlc: { wall: clockNow, counter: 1 },
+          updatedAt: clockNow, createdAt: clockNow, source: "reader", parents: [], op: "create", color: "1",
+        };
+        await assert.rejects(storage.appendAnnotationRevision(bookId, "ann-guard", revision, anchor),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD");
+        assert.deepEqual(fs.readFileSync(shardPath), bytesBefore);
+        await assert.rejects(storage.appendBookmarkRevision(bookId, "bm-guard", { ...revision, revId: `${device.deviceId}:901` }, anchor),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD");
+        assert.deepEqual(fs.readFileSync(shardPath), bytesBefore);
+        const meta = storage.listBooks()[0];
+        await assert.rejects(storage.upsertBook({ ...meta, fav: true }),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD");
+        assert.deepEqual(fs.readFileSync(shardPath), bytesBefore);
+        if (variant === "bad-json") {
+          assert.ok(quarantineFiles(env).some((f) => f.bytes.equals(bytesBefore)), "corrupt shard must be quarantined");
+        }
+      } finally {
+        fs.rmSync(env.root, { recursive: true, force: true });
+      }
+    }
+
+    // ---- progress shard ----
+    {
+      const env = makeEnv();
+      try {
+        const { storage } = env;
+        await storage.initStorage();
+        const imp = await importBook(env, "prog-guard.epub", { digestKey: "progGuard", title: "Prog", author: "A" });
+        const bookId = imp.result.canonicalBookId;
+        const editionHash = imp.preview.identity.fileHash;
+        const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+        const progressPath = path.join(env.root, `books/sync/books/${bookId}/progress.${device.deviceId}.json`);
+        const payload = variant === "version3"
+          ? JSON.stringify({ schemaVersion: 3, kind: "device-progress", bookId, deviceId: device.deviceId, progress: { loc: "keep", percent: 0.1 } })
+          : "{{ broken progress";
+        fs.writeFileSync(progressPath, payload);
+        const bytesBefore = fs.readFileSync(progressPath);
+        await assert.rejects(
+          storage.setProgressV2(bookId, { loc: "new-loc", percent: 0.9, at: clockNow, editionFileHash: editionHash }),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD",
+        );
+        assert.deepEqual(fs.readFileSync(progressPath), bytesBefore);
+        if (variant === "bad-json") {
+          assert.ok(quarantineFiles(env).some((f) => f.bytes.equals(bytesBefore)), "corrupt progress shard must be quarantined");
+        }
+      } finally {
+        fs.rmSync(env.root, { recursive: true, force: true });
+      }
+    }
+
+    // ---- stats shard ----
+    {
+      const env = makeEnv();
+      try {
+        const { storage } = env;
+        await storage.initStorage();
+        await importBook(env, "stats-guard.epub", { digestKey: "statsGuard", title: "Stats", author: "A" });
+        const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+        const statsPath = path.join(env.root, `books/sync/stats/${device.deviceId}.json`);
+        const payload = variant === "version3"
+          ? JSON.stringify({ schemaVersion: 3, kind: "device-stats", deviceId: device.deviceId, days: { "2026-11-05": 999 } })
+          : "not-json-stats";
+        fs.writeFileSync(statsPath, payload);
+        const bytesBefore = fs.readFileSync(statsPath);
+        await assert.rejects(storage.saveOwnReadingStats({ "2026-11-06": 10 }),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD");
+        assert.deepEqual(fs.readFileSync(statsPath), bytesBefore);
+        await assert.rejects(storage.loadOwnReadingStats(),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD");
+        assert.deepEqual(fs.readFileSync(statsPath), bytesBefore);
+        if (variant === "bad-json") {
+          assert.ok(quarantineFiles(env).some((f) => f.bytes.equals(bytesBefore)), "corrupt stats shard must be quarantined");
+        }
+      } finally {
+        fs.rmSync(env.root, { recursive: true, force: true });
+      }
+    }
+
+    // ---- links shard ----
+    {
+      const env = makeEnv();
+      try {
+        const { storage } = env;
+        await storage.initStorage();
+        const a = await importBook(env, "link-a.epub", { digestKey: "linkGuardA", title: "Link A", author: "A" });
+        const b = await importBook(env, "link-b.epub", { digestKey: "linkGuardB", title: "Link B", author: "B" });
+        const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+        const linksPath = path.join(env.root, `books/sync/links/${device.deviceId}.json`);
+        const payload = variant === "version3"
+          ? JSON.stringify({ schemaVersion: 3, kind: "device-links", deviceId: device.deviceId, links: [{ id: "keep", kind: "confirmed-same-work" }] })
+          : "{broken links";
+        fs.writeFileSync(linksPath, payload);
+        const bytesBefore = fs.readFileSync(linksPath);
+        await assert.rejects(storage.confirmSameWork(b.result.canonicalBookId, a.result.canonicalBookId, "hint-prompt"),
+          (e) => variant === "version3" ? e.code === "SCHEMA_VERSION_UNSUPPORTED" : e.code === "CORRUPT_SHARD");
+        assert.deepEqual(fs.readFileSync(linksPath), bytesBefore);
+        if (variant === "bad-json") {
+          assert.ok(quarantineFiles(env).some((f) => f.bytes.equals(bytesBefore)), "corrupt links shard must be quarantined");
+        }
+      } finally {
+        fs.rmSync(env.root, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
+test("P3-3: corrupt/newer local library is quarantined, restored from backup or rejected (never silently empty)", async () => {
+  // (a) corrupt library with a pre-sync backup restores it instead of falling back to an empty shelf
+  {
+    const env = makeEnv();
+    try {
+      const { storage } = env;
+      await storage.initStorage();
+      const imp = await importBook(env, "lib-backup.epub", { digestKey: "libBackup", title: "Backup Book", author: "A" });
+      const backup = await storage.createBackup(env.port, "pre-sync", clockNow);
+      assert.ok(fs.existsSync(path.join(env.root, `backups/${backup.backupId}/state/library.v2.json`)));
+      const libPath = path.join(env.root, "state/library.v2.json");
+      fs.writeFileSync(libPath, "{broken local library");
+      const bad = fs.readFileSync(libPath);
+      // Local mutation must not overwrite the corrupt library either.
+      await assert.rejects(storage.setActiveEdition(imp.result.canonicalBookId, imp.preview.identity.fileHash),
+        (e) => e.code === "CORRUPT_SHARD");
+      assert.deepEqual(fs.readFileSync(libPath), bad);
+      await storage.initStorage();
+      assert.equal(storage.listBooks().length, 1);
+      assert.equal(storage.listBooks()[0].title, "Backup Book");
+      const recovered = JSON.parse(fs.readFileSync(libPath, "utf8"));
+      assert.equal(recovered.schemaVersion, 2);
+      assert.ok(quarantineFiles(env).some((f) => f.bytes.equals(bad)), "corrupt local library must be quarantined");
+    } finally {
+      fs.rmSync(env.root, { recursive: true, force: true });
+    }
+  }
+  // (b) corrupt library without any backup: reject startup with a clear error, preserve bytes
+  {
+    const env = makeEnv();
+    try {
+      const { storage } = env;
+      await storage.initStorage();
+      const imp = await importBook(env, "lib-no-backup.epub", { digestKey: "libNoBackup", title: "No Backup", author: "A" });
+      const libPath = path.join(env.root, "state/library.v2.json");
+      fs.writeFileSync(libPath, "not-json-library");
+      const bad = fs.readFileSync(libPath);
+      const meta = storage.listBooks()[0];
+      await assert.rejects(storage.upsertBook({ ...meta, title: "Changed", titleEdited: true }),
+        (e) => e.code === "CORRUPT_SHARD");
+      assert.deepEqual(fs.readFileSync(libPath), bad);
+      await assert.rejects(storage.initStorage(), (e) => e.code === "LOCAL_LIBRARY_CORRUPT");
+      assert.deepEqual(fs.readFileSync(libPath), bad);
+      assert.ok(quarantineFiles(env).some((f) => f.bytes.equals(bad)), "corrupt local library must be quarantined");
+      assert.equal(imp.result.createdNew, true);
+    } finally {
+      fs.rmSync(env.root, { recursive: true, force: true });
+    }
+  }
+  // (c) schemaVersion > 2 local library: reject and never overwrite
+  {
+    const env = makeEnv();
+    try {
+      const { storage } = env;
+      await storage.initStorage();
+      const imp = await importBook(env, "lib-v3.epub", { digestKey: "libV3", title: "V3", author: "A" });
+      const libPath = path.join(env.root, "state/library.v2.json");
+      const future = JSON.stringify({ schemaVersion: 3, deviceId: "future", updatedAt: 1, books: { future: { bookId: "future", legacyIds: [], editions: {} } } });
+      fs.writeFileSync(libPath, future);
+      const bytesBefore = fs.readFileSync(libPath);
+      await assert.rejects(storage.initStorage(), (e) => e.code === "SCHEMA_VERSION_UNSUPPORTED");
+      assert.deepEqual(fs.readFileSync(libPath), bytesBefore);
+      // Mutations must reject before overwriting a newer-version local library.
+      await assert.rejects(storage.setActiveEdition(imp.result.canonicalBookId, imp.preview.identity.fileHash),
+        (e) => e.code === "SCHEMA_VERSION_UNSUPPORTED");
+      assert.deepEqual(fs.readFileSync(libPath), bytesBefore);
+    } finally {
+      fs.rmSync(env.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("P3-1: new import fingerprint failure records LocalBook.fingerprintPending with no sync shard", async () => {
+  const env = makeEnv();
+  try {
+    const { storage } = env;
+    await storage.initStorage();
+    const realInspect = env.port.inspectEpub.bind(env.port);
+    const badSrc = env.incoming("broken-new.epub", { digestKey: "brokenNew" });
+    env.port.inspectEpub = async (src) => {
+      if (src === badSrc) throw new Error("EPUB ZIP 解析失败：corrupt");
+      return await realInspect(src);
+    };
+    await assert.rejects(storage.previewEpubImportFromPath(badSrc),
+      (e) => e.fingerprintPending === true && /已保存为本地待重试书籍/.test(e.message));
+    let books = storage.listBooks();
+    assert.equal(books.length, 1);
+    assert.equal(books[0].syncable, false);
+    assert.equal(books[0].kind, "epub");
+    assert.equal(books[0].title, "broken-new");
+    assert.match(books[0].id, /^bk_local_[0-9a-f]{24}$/);
+    const lib = JSON.parse(fs.readFileSync(path.join(env.root, "state/library.v2.json"), "utf8"));
+    const pending = lib.books[books[0].id];
+    assert.ok(pending.fingerprintPending);
+    assert.equal(pending.fingerprintPending.fileHash, sha256(fs.readFileSync(badSrc)));
+    assert.match(pending.fingerprintPending.reason, /ZIP 解析失败/);
+    assert.ok(pending.fingerprintPending.detectedAt > 0);
+    assert.equal(pending.legacyLocal.kind, "epub");
+    assert.ok(fs.existsSync(pending.legacyLocal.filePath));
+    assert.deepEqual(fs.readFileSync(pending.legacyLocal.filePath), fs.readFileSync(badSrc));
+    // no synchronized bookId/shard was published
+    assert.equal(fs.readdirSync(path.join(env.root, "books/sync/books")).length, 0);
+
+    // Re-importing the same bad file reuses the pending card instead of duplicating.
+    await assert.rejects(storage.previewEpubImportFromPath(badSrc), (e) => e.fingerprintPending === true);
+    assert.equal(storage.listBooks().length, 1);
+
+    // Byte import also records pending with the original filename and cleans the temp file.
+    const bytes = new TextEncoder().encode("BROKEN-EPUB-BYTES");
+    env.port.inspectEpub = async () => { throw new Error("EPUB 缺少 OPF"); };
+    await assert.rejects(storage.previewEpubImportFromBytes("named-broken.epub", bytes),
+      (e) => e.fingerprintPending === true);
+    books = storage.listBooks();
+    assert.equal(books.length, 2);
+    const named = books.find((b) => b.title === "named-broken");
+    assert.ok(named);
+    const lib2 = JSON.parse(fs.readFileSync(path.join(env.root, "state/library.v2.json"), "utf8"));
+    const pending2 = lib2.books[named.id];
+    assert.equal(pending2.fingerprintPending.fileHash, sha256(bytes));
+    assert.deepEqual(fs.readFileSync(pending2.legacyLocal.filePath), Buffer.from(bytes));
+    const tmpDir = path.join(env.root, "state/import-tmp");
+    assert.equal(fs.existsSync(tmpDir) ? fs.readdirSync(tmpDir).length : 0, 0);
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("P3-4: path helpers reject traversal/URL schemes and keep external read paths normalized", () => {
+  const layout = createLoader().load("src/shared/sync/layout.ts");
+  assert.equal(layout.assertSafeLogicalRel("books\\sync\\a.json"), "books/sync/a.json");
+  assert.equal(layout.joinLogical("/root/app", "books/files/./a.json"), "/root/app/books/files/a.json");
+  assert.throws(() => layout.assertSafeLogicalRel("books/../evil"), /\.\./);
+  assert.throws(() => layout.joinLogical("/root/app", "../evil"), /\.\./);
+  assert.throws(() => layout.assertSafeLogicalRel("/absolute"), /绝对/);
+  assert.throws(() => layout.assertSafeLogicalRel("file:///etc/passwd"), /协议/);
+  const root = "/root/app";
+  assert.equal(layout.resolveNativeStoragePath(root, "books/file.json"), "/root/app/books/file.json");
+  assert.equal(layout.resolveNativeStoragePath(`${root}/`, "books"), "/root/app/books");
+  assert.equal(layout.resolveNativeStoragePath(root, `${root}/books`), "/root/app/books");
+  assert.equal(layout.resolveNativeStoragePath(root, "/tmp/source.epub", { allowOutside: true }), "/tmp/source.epub");
+  assert.throws(() => layout.resolveNativeStoragePath(root, "books/../../outside"), /\.\./);
+  assert.throws(() => layout.resolveNativeStoragePath(root, `${root}/../evil`), /\.\./);
+  assert.throws(() => layout.resolveNativeStoragePath(root, "/etc/passwd"), /越出/);
+  assert.throws(() => layout.resolveNativeStoragePath(root, "file:///etc/passwd"), /协议/);
+});
+
+/* ================= P3-6 integrated relocation closure ================= */
+
+test("integration case 2: adding a same-digest edition relocates annotations into placement-only and keeps failures pending", async () => {
+  const env = makeEnv();
+  try {
+    const { storage, sync } = env;
+    await storage.initStorage();
+    const a = await importBook(env, "reloc-a.epub", { digestKey: "relocSame", title: "Reloc", author: "A" });
+    const bookId = a.result.canonicalBookId;
+    const ed1 = a.preview.identity.fileHash;
+    const chapterHash = sync.text.sha256HexSync("tv:chapter-text:v1\nrelocSame");
+    const goodAnchor = anchorFor(sync, ed1, {
+      quote: "Reloc text alpha", digestKey: "relocSame", offset: 6,
+      contextBefore: "intro ", contextAfter: " tail",
+      originCfi: "epubcfi(/6/2!/4/2/1:6,/6/2!/4/2/1:22)",
+    });
+    const badAnchor = anchorFor(sync, ed1, {
+      quote: "Missing phrase", digestKey: "relocSame", offset: 0,
+      originCfi: "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:14)",
+    });
+    const annGood = await storage.createAnnotation(bookId, { anchor: goodAnchor, color: "1", note: "good" });
+    const annBad = await storage.createAnnotation(bookId, { anchor: badAnchor, color: "2", note: "bad" });
+    // Same chapterSetDigest, different fileHash -> second edition in the same book
+    const a2 = await importBook(env, "reloc-a2.epub", { digestKey: "relocSame", title: "Reloc", author: "A" });
+    assert.equal(a2.result.canonicalBookId, bookId);
+    assert.equal(a2.result.createdNew, false);
+    const ed2 = a2.preview.identity.fileHash;
+    assert.notEqual(ed2, ed1);
+    const book = storage.listBooks()[0];
+    assert.equal(book.editions.length, 2);
+    assert.equal(book.activeEditionHash, ed2);
+
+    const chapters = [{
+      chapterIndex: 0, chapterHash, chapterHref: "c1.xhtml", chapterTitle: "Chapter 1",
+      index: sync.relocate.makeChapterTextIndex("intro Reloc text alpha tail"),
+    }];
+    const mkCfi = ({ offset, charLength }) => `epubcfi(/6/2!/4/2/1:${offset},/6/2!/4/2/1:${offset + charLength})`;
+    const hlc = { wall: 1, counter: 1 };
+    const goodPlacement = sync.relocate.decidePlacement({
+      anchor: goodAnchor, targetFileHash: ed2, chapters, allowCrossChapter: true, makeCfi: mkCfi,
+      hlc, deviceId: "dev_00000000-0000-4000-8000-00000000000a", updatedAt: 1,
+    });
+    assert.equal(goodPlacement.status, "relocated");
+    assert.equal(goodPlacement.method, "text-context");
+    assert.ok(goodPlacement.placedKey);
+    const badPlacement = sync.relocate.decidePlacement({
+      anchor: badAnchor, targetFileHash: ed2, chapters, allowCrossChapter: true, makeCfi: mkCfi,
+      hlc, deviceId: "dev_00000000-0000-4000-8000-00000000000a", updatedAt: 1,
+    });
+    assert.equal(badPlacement.status, "pending");
+    assert.equal(badPlacement.reason, "text-not-found");
+    assert.equal(badPlacement.placedKey, undefined);
+
+    // Background relocation writes placement-only into the annotation homeBookId directory.
+    await storage.appendPlacementOnly(bookId, annGood.id, { [ed2]: goodPlacement });
+    await storage.appendPlacementOnly(bookId, annBad.id, { [ed2]: badPlacement });
+    const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+    const shard = JSON.parse(fs.readFileSync(path.join(env.root, `books/sync/books/${bookId}/${device.deviceId}.json`), "utf8"));
+    const recGood = shard.annotations.find((r) => r.id === annGood.id);
+    const recBad = shard.annotations.find((r) => r.id === annBad.id);
+    assert.equal(recGood.placements[ed2].status, "relocated");
+    assert.equal(recGood.placements[ed2].placedKey, goodPlacement.placedKey);
+    assert.equal(recBad.placements[ed2].status, "pending");
+    assert.equal(recBad.placements[ed2].reason, "text-not-found");
+
+    const loaded = await storage.loadAnnotations(bookId);
+    assert.equal(loaded.length, 2);
+    const good = loaded.find((x) => x.id === annGood.id);
+    assert.equal(good.sync.pending, false);
+    assert.equal(good.sync.placements[ed2].status, "relocated");
+    assert.match(good.cfi, /^epubcfi/);
+    assert.equal(good.note, "good");
+    const bad = loaded.find((x) => x.id === annBad.id);
+    assert.equal(bad.sync.pending, true);
+    assert.equal(bad.sync.pendingReason, "text-not-found");
+    assert.equal(bad.cfi, "");
+    assert.equal(bad.note, "bad");
+    const pending = await storage.listPendingAnnotations(bookId);
+    assert.deepEqual(pending.map((x) => x.annotationId), [annBad.id]);
+    assert.equal(pending[0].reason, "text-not-found");
+    assert.equal(pending[0].note, "bad");
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("integration case 4/16: confirm same work + cross-version placedKey merge keeps originAnchors/notes, unlink keeps home data separate", async () => {
+  const env = makeEnv();
+  try {
+    const { storage, sync } = env;
+    await storage.initStorage();
+    const a = await importBook(env, "work-a.epub", { digestKey: "workA", title: "Work A", author: "A" });
+    const b = await importBook(env, "work-b.epub", { digestKey: "workB", title: "Work B", author: "B" });
+    const bookA = a.result.canonicalBookId;
+    const bookB = b.result.canonicalBookId;
+    const hashA = a.preview.identity.fileHash;
+    const hashB = b.preview.identity.fileHash;
+    const chapterHashA = sync.text.sha256HexSync("tv:chapter-text:v1\nworkA");
+    const quote = "Shared quote";
+    const anchorA = anchorFor(sync, hashA, {
+      quote, digestKey: "workA", offset: 0,
+      originCfi: "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:12)",
+    });
+    const anchorB = anchorFor(sync, hashB, {
+      quote, digestKey: "workB", offset: 0,
+      originCfi: "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:12)",
+    });
+    const annA = await storage.createAnnotation(bookA, { anchor: anchorA, color: "1", note: "note A" });
+    const annB = await storage.createAnnotation(bookB, { anchor: anchorB, color: "2", note: "note B" });
+
+    await storage.confirmSameWork(bookB, bookA, "hint-prompt");
+    assert.equal(storage.listBooks().length, 1);
+    const component = storage.getBookComponents()[0];
+    assert.equal(component.memberBookIds.length, 2);
+
+    // Relocate B's annotation onto A's edition (cross-chapter fallback because chapter hashes differ).
+    const targetChapters = [{
+      chapterIndex: 0, chapterHash: chapterHashA, chapterHref: "c1.xhtml", chapterTitle: "Chapter 1",
+      index: sync.relocate.makeChapterTextIndex(quote),
+    }];
+    const placementBOnA = sync.relocate.decidePlacement({
+      anchor: anchorB, targetFileHash: hashA, chapters: targetChapters, allowCrossChapter: true,
+      makeCfi: () => "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:12)",
+      hlc: { wall: 1, counter: 1 }, deviceId: "dev_00000000-0000-4000-8000-00000000000a", updatedAt: 1,
+    });
+    assert.equal(placementBOnA.status, "relocated");
+    assert.equal(placementBOnA.method, "cross-chapter-text");
+    assert.ok(placementBOnA.placedKey);
+    const preView = await storage.loadBookSyncView(bookA);
+    const preA = preView.annotations.find((x) => x.id === annA.id);
+    assert.equal(preA.placements[hashA].placedKey, placementBOnA.placedKey);
+
+    // placement-only goes only to B's home book directory
+    await storage.appendPlacementOnly(bookB, annB.id, { [hashA]: placementBOnA });
+    const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+    const shardB = JSON.parse(fs.readFileSync(path.join(env.root, `books/sync/books/${bookB}/${device.deviceId}.json`), "utf8"));
+    const shardA = JSON.parse(fs.readFileSync(path.join(env.root, `books/sync/books/${bookA}/${device.deviceId}.json`), "utf8"));
+    assert.ok(shardB.annotations.find((r) => r.id === annB.id).placements[hashA]);
+    assert.ok(!shardA.annotations.some((r) => r.id === annB.id));
+
+    const mergedView = await storage.loadBookSyncView(bookA);
+    assert.equal(mergedView.annotations.length, 1);
+    const merged = mergedView.annotations[0];
+    assert.equal(merged.id, [annA.id, annB.id].sort()[0]);
+    assert.equal(merged.originAnchors.length, 2);
+    assert.deepEqual(merged.originAnchors.map((x) => x.originFileHash).sort(), [hashA, hashB].sort());
+    assert.equal(merged.placements[hashA].status, "located");
+    assert.equal(merged.placements[hashA].placedKey, placementBOnA.placedKey);
+    assert.equal(merged.placements[hashB].status, "located");
+    assert.equal(merged.conflict.kind, "note-diverged");
+    assert.deepEqual(merged.conflict.noteVersions.slice().sort(), ["note A", "note B"]);
+
+    const loadedMerged = await storage.loadAnnotations(bookA);
+    assert.equal(loadedMerged.length, 1);
+    assert.equal(loadedMerged[0].sync.originAnchors.length, 2);
+    assert.equal(loadedMerged[0].sync.conflict.kind, "note-diverged");
+    assert.deepEqual((loadedMerged[0].sync.noteVersions ?? []).map((v) => v.note).sort(), ["note A", "note B"]);
+
+    // Revoking the same-work link splits the component; data stays on each home book.
+    await storage.unlinkSameWork(bookA, bookB);
+    assert.equal(storage.listBooks().length, 2);
+    assert.equal(storage.getBookComponents().length, 2);
+    const annsA = await storage.loadAnnotations(bookA);
+    const annsB = await storage.loadAnnotations(bookB);
+    assert.equal(annsA.length, 1);
+    assert.equal(annsA[0].id, annA.id);
+    assert.equal(annsA[0].note, "note A");
+    assert.equal(annsA[0].sync.conflict, undefined);
+    assert.equal(annsB.length, 1);
+    assert.equal(annsB[0].id, annB.id);
+    assert.equal(annsB[0].note, "note B");
+    // B's placement-only record for A remains stored on B's own home shard (not lost, not leaked).
+    const shardB2 = JSON.parse(fs.readFileSync(path.join(env.root, `books/sync/books/${bookB}/${device.deviceId}.json`), "utf8"));
+    assert.ok(shardB2.annotations.find((r) => r.id === annB.id).placements[hashA]);
+    assert.equal(annsA[0].sync.placements[hashB], undefined);
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("P3-2: unlinkSameWork revokes only the specified link pair in a 3-member component", async () => {
+  const env = makeEnv();
+  try {
+    const { storage } = env;
+    await storage.initStorage();
+    const a = await importBook(env, "tri-a.epub", { digestKey: "triA", title: "Tri A", author: "A" });
+    const b = await importBook(env, "tri-b.epub", { digestKey: "triB", title: "Tri B", author: "B" });
+    const c = await importBook(env, "tri-c.epub", { digestKey: "triC", title: "Tri C", author: "C" });
+    const idA = a.result.canonicalBookId;
+    const idB = b.result.canonicalBookId;
+    const idC = c.result.canonicalBookId;
+    await storage.confirmSameWork(idB, idA, "hint-prompt");
+    const abComponent = storage.getBookComponents().find((x) => x.memberBookIds.includes(idA));
+    assert.equal(abComponent.memberBookIds.length, 2);
+    await storage.confirmSameWork(idC, abComponent.canonicalBookId, "hint-prompt");
+    const triple = storage.getBookComponents().find((x) => x.memberBookIds.includes(idA));
+    assert.equal(triple.memberBookIds.length, 3);
+    const allLinks = storage.listWorkLinks(triple.canonicalBookId);
+    assert.equal(allLinks.length, 2);
+    const abLink = allLinks.find((l) => [l.bookIdA, l.bookIdB].includes(idA) && [l.bookIdA, l.bookIdB].includes(idB));
+    const otherLink = allLinks.find((l) => l.id !== abLink.id);
+    assert.ok(abLink && otherLink);
+
+    await storage.unlinkSameWork(idA, idB);
+    const remaining = storage.listWorkLinks();
+    assert.deepEqual(remaining.map((l) => l.id), [otherLink.id]);
+    assert.equal(storage.listBooks().length, 2);
+    assert.equal(storage.getBookComponents().length, 2);
+    const device = JSON.parse(fs.readFileSync(path.join(env.root, "device.json"), "utf8"));
+    const linksShard = JSON.parse(fs.readFileSync(path.join(env.root, `books/sync/links/${device.deviceId}.json`), "utf8"));
+    assert.equal(linksShard.links.find((l) => l.id === abLink.id).deleted, true);
+    assert.equal(linksShard.links.find((l) => l.id === otherLink.id).deleted, undefined);
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }

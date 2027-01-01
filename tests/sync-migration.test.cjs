@@ -709,14 +709,88 @@ test("backup retention: keep 3 v1 (newest never pruned, non-terminal kept) and 5
   }
 });
 
-test("prepareV2Storage on migrated root loads via initStorage-like path and cleanup of old reading index is guarded", async () => {
-  // sanity: migration output is accepted by merge engine
+function makeFakeIndexedDb(initialEntries = []) {
+  const records = new Map();
+  for (const { key, value } of initialEntries) records.set(JSON.stringify(key), { key, value });
+  const objectStoreNames = { contains: (name) => name === "terms" };
+  const makeTx = () => {
+    let scheduled = false;
+    const scheduleComplete = () => {
+      if (scheduled) return;
+      scheduled = true;
+      setImmediate(() => { try { tx.oncomplete?.(); } catch { /* ignore */ } });
+    };
+    const tx = {
+      error: null,
+      oncomplete: null,
+      onabort: null,
+      objectStore(name) {
+        assert.equal(name, "terms");
+        return {
+          clear() { records.clear(); scheduleComplete(); },
+          put(value, key) { records.set(JSON.stringify(key), { key, value }); scheduleComplete(); },
+          delete() { scheduleComplete(); },
+        };
+      },
+    };
+    return tx;
+  };
+  const indexedDB = {
+    open() {
+      const req = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null, transaction: null };
+      setImmediate(() => {
+        const db = {
+          objectStoreNames,
+          createObjectStore() { return {}; },
+          deleteObjectStore() {},
+          close() {},
+          transaction() { const tx = makeTx(); req.transaction = tx; return tx; },
+        };
+        req.result = db;
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+  const IDBKeyRange = { bound(lower, upper) { return { lower, upper }; } };
+  return { indexedDB, IDBKeyRange, records };
+}
+
+test("initStorage migration clears old UUID reading index and rebuilds under the new bookId", async () => {
+  // Runtime migration + real initStorage path (result.state === "migrated" triggers cleanup).
   const modules = loadSync();
   const root = tempRoot();
+  const prevIndexedDB = globalThis.indexedDB;
+  const prevKeyRange = globalThis.IDBKeyRange;
   try {
     const fixture = writeV1Fixture(root, modules);
     const fake = makeFakeInstall(root, fixture.spec, modules);
-    await modules.migrate.runMigrationV1ToV2(fake.port, { now: Date.UTC(2026, 10, 9), installEpub: fake.installEpub });
+    fake.port.inspectEpub = fake.inspectEpub;
+    fake.port.installEpub = fake.installEpub;
+    fake.port.verifyEdition = fake.verifyEdition;
+    const storageLoader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+    const storage = storageLoader.load("src/shared/storage.ts");
+    storage.__setStoragePortForTests(fake.port);
+    const oldEntry = { section: 0, signature: "old-sig", filter: new Uint32Array([1, 2]), listCounts: [1] };
+    const idb = makeFakeIndexedDb([
+      { key: [fixture.uuid1, 0], value: oldEntry },
+      { key: [fixture.uuid2, 0], value: oldEntry },
+    ]);
+    globalThis.indexedDB = idb.indexedDB;
+    globalThis.IDBKeyRange = idb.IDBKeyRange;
+    await storage.initStorage();
+    assert.equal(idb.records.size, 0, "migrated initStorage must clear old UUID reading-index terms");
+    const migratedBook = storage.listBooks().find((b) => b.syncable);
+    assert.ok(migratedBook);
+    await storage.saveReadingIndexSection(migratedBook.id, {
+      section: 0, signature: "new-sig", filter: new Uint32Array([3]), listCounts: [2],
+    });
+    assert.ok(idb.records.has(JSON.stringify([migratedBook.id, 0])), "first post-migration index write uses the new bookId");
+    assert.ok(!idb.records.has(JSON.stringify([fixture.uuid1, 0])));
+    globalThis.indexedDB = prevIndexedDB;
+    globalThis.IDBKeyRange = prevKeyRange;
+
+    // Migration output remains accepted by the merge engine.
     const shards = [];
     const progress = [];
     const walk = (dir) => {
@@ -753,5 +827,41 @@ test("prepareV2Storage on migrated root loads via initStorage-like path and clea
         assert.ok(bm.homeBookId);
       }
     }
-  } finally { rmTree(root); }
+  } finally {
+    globalThis.indexedDB = prevIndexedDB;
+    globalThis.IDBKeyRange = prevKeyRange;
+    rmTree(root);
+  }
+});
+
+test("restoreBackup rejects malicious backupId, syncFiles and plan path traversal", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const port = createNodePort(root);
+    // pre-sync backup with traversal in syncFiles
+    const syncDir = path.join(root, "backups", "sync-evil");
+    fs.mkdirSync(syncDir, { recursive: true });
+    fs.writeFileSync(path.join(syncDir, "manifest.json"), JSON.stringify({
+      schemaVersion: 1, kind: "pre-sync", backupId: "sync-evil", createdAt: 1, appDataDir: root,
+      files: [], syncFiles: ["../../outside.json"], deviceFile: "device.json", libraryFile: "state/library.v2.json",
+    }));
+    await assert.rejects(modules.backup.restoreBackup(port, "sync-evil"), /非法逻辑路径|\.\./);
+    assert.equal(fs.existsSync(path.join(root, "outside.json")), false);
+    assert.equal(fs.existsSync(path.join(root, "books/outside.json")), false);
+    // invalid backup id
+    await assert.rejects(modules.backup.restoreBackup(port, "../evil"), /非法备份 ID/);
+    // migration backup plan traversal
+    const migDir = path.join(root, "backups", "v1-evil");
+    fs.mkdirSync(path.join(migDir, "source"), { recursive: true });
+    fs.writeFileSync(path.join(migDir, "manifest.json"), JSON.stringify({
+      schemaVersion: 1, kind: "migration-v1-backup", backupId: "v1-evil", createdAt: 1,
+      deviceId: "dev_22222222-2222-4222-8222-222222222222", appDataDir: root, status: "done",
+      plan: { entries: [{ relPath: "../../escape.txt", type: "file" }], totalFiles: 1, totalBytes: 0 },
+    }));
+    await assert.rejects(modules.backup.restoreBackup(port, "v1-evil"), /非法逻辑路径|\.\./);
+    assert.equal(fs.existsSync(path.join(root, "escape.txt")), false);
+  } finally {
+    rmTree(root);
+  }
 });

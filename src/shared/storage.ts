@@ -15,7 +15,7 @@ import type {
   RelocationFailureReason, WorkMergeOutput,
 } from "./sync/schema";
 import {
-  BOOK_SHARD_SCHEMA_VERSION, normalizeShard, normalizeLinksShard, normalizeProgressShard,
+  BOOK_SHARD_SCHEMA_VERSION, SCHEMA_VERSION, normalizeShard, normalizeLinksShard, normalizeProgressShard,
   normalizeStatsShard,
 } from "./sync/schema";
 import { cloneClock, compareHlc, compareVersion, tickHlc } from "./sync/clock";
@@ -27,8 +27,9 @@ import { mergePlacementMap, mergeWorkGroup, resolveAnnotationHeads } from "./syn
 import { mergeReadingStats as mergeReadingStatsImpl, sanitizeStatsDays } from "./sync/stats";
 import { canonicalJson, normalizeForMatch, sha256HexSync, strongHintMatch } from "./sync/text";
 import {
-  DEVICE_FILE, LOCAL_LIBRARY_FILE, MIGRATION_MARKER_FILE, bookFileRelPath, coverRelPath, joinLogical,
-  legacyPdfDirRelPath, linksShardRelPath, progressShardRelPath, shardRelPath, statsShardRelPath,
+  DEVICE_FILE, LOCAL_LIBRARY_FILE, MIGRATION_MARKER_FILE, bookFileRelPath, coverRelPath,
+  joinLogical, legacyPdfDirRelPath, linksShardRelPath, progressShardRelPath, resolveNativeStoragePath,
+  shardRelPath, statsShardRelPath,
 } from "./sync/layout";
 import type { MigrationMarker, StoragePort } from "./sync/backup";
 import { pruneBackups, joinAbs } from "./sync/backup";
@@ -115,6 +116,49 @@ export function isComponentDeletedError(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && (error as any).code === COMPONENT_DELETED_RESTORE_FIRST);
 }
 
+/** 写入被拒绝（未知 schemaVersion / 损坏 JSON / 分片身份不匹配）；原文件必须保持字节不变。 */
+export class ShardWriteRejectedError extends Error {
+  code: string;
+  path: string;
+  quarantinePath?: string;
+  schemaVersion?: number;
+  constructor(code: string, path: string, message: string, options: { quarantinePath?: string; schemaVersion?: number } = {}) {
+    super(message);
+    this.name = "ShardWriteRejectedError";
+    this.code = code;
+    this.path = path;
+    if (options.quarantinePath) this.quarantinePath = options.quarantinePath;
+    if (options.schemaVersion !== undefined) this.schemaVersion = options.schemaVersion;
+  }
+}
+
+export class UnsupportedSchemaVersionError extends ShardWriteRejectedError {
+  constructor(label: string, path: string, foundVersion: number) {
+    super("SCHEMA_VERSION_UNSUPPORTED", path,
+      `${label}由更高版本创建（schemaVersion=${foundVersion}，当前支持 ${SCHEMA_VERSION}），请升级应用；已保留原文件：${path}`,
+      { schemaVersion: foundVersion });
+    this.name = "UnsupportedSchemaVersionError";
+  }
+}
+
+export class CorruptShardError extends ShardWriteRejectedError {
+  constructor(label: string, path: string, detail: string, quarantinePath?: string) {
+    super("CORRUPT_SHARD", path,
+      `${label}无法解析或规范化（${detail}），已拒绝写入并保留原文件：${path}${quarantinePath ? `；隔离副本：${quarantinePath}` : ""}`,
+      { quarantinePath });
+    this.name = "CorruptShardError";
+  }
+}
+
+export class LocalLibraryCorruptError extends ShardWriteRejectedError {
+  constructor(path: string, detail: string, quarantinePath?: string) {
+    super("LOCAL_LIBRARY_CORRUPT", path,
+      `本地书架库无法解析且没有可用备份（${detail}）；原文件已保留：${path}${quarantinePath ? `；隔离副本：${quarantinePath}` : ""}。请从 backups/ 目录手工恢复。`,
+      { quarantinePath });
+    this.name = "LocalLibraryCorruptError";
+  }
+}
+
 /* ================= Ports ================= */
 
 const sha256Bytes = async (bytes: Uint8Array): Promise<string> => {
@@ -143,12 +187,11 @@ class NativePort implements StoragePort {
     this.fs = fs;
     this.invoke = invoke;
   }
-  private resolvePath(path: string): string {
-    if (path === this.root || path.startsWith(`${this.root}/`) || path.includes("://")) return path;
-    return joinLogical(this.root, path);
+  private resolvePath(path: string, options: { allowOutside?: boolean } = {}): string {
+    return resolveNativeStoragePath(this.root, path, options);
   }
   async readText(path: string): Promise<string | undefined> {
-    const p = this.resolvePath(path);
+    const p = this.resolvePath(path, { allowOutside: true });
     try {
       if (typeof this.fs.exists === "function" && !(await this.fs.exists(p))) return undefined;
       return await this.fs.readTextFile(p);
@@ -169,7 +212,7 @@ class NativePort implements StoragePort {
     }
   }
   async readBytes(path: string): Promise<Uint8Array | undefined> {
-    const p = this.resolvePath(path);
+    const p = this.resolvePath(path, { allowOutside: true });
     try {
       if (typeof this.fs.exists === "function" && !(await this.fs.exists(p))) return undefined;
       const data = await this.fs.readFile(p);
@@ -183,14 +226,19 @@ class NativePort implements StoragePort {
     await this.mkdir(p.slice(0, p.lastIndexOf("/")));
     const tmp = nativeTempName(p);
     await this.fs.writeFile(tmp, bytes);
-    await this.fs.rename(tmp, p);
+    try {
+      await this.fs.rename(tmp, p);
+    } catch (error) {
+      try { if (await this.fs.exists(tmp)) await this.fs.remove(tmp); } catch { /* ignore */ }
+      throw error;
+    }
   }
   async exists(path: string): Promise<boolean> {
-    const p = this.resolvePath(path);
+    const p = this.resolvePath(path, { allowOutside: true });
     try { return Boolean(await this.fs.exists(p)); } catch { return false; }
   }
   async stat(path: string): Promise<{ size: number; isFile: boolean; isDir: boolean } | undefined> {
-    const p = this.resolvePath(path);
+    const p = this.resolvePath(path, { allowOutside: true });
     try {
       const info = await this.fs.stat(p);
       return {
@@ -208,7 +256,7 @@ class NativePort implements StoragePort {
     await this.fs.rename(s, d);
   }
   async copy(src: string, dest: string): Promise<void> {
-    const s = this.resolvePath(src), d = this.resolvePath(dest);
+    const s = this.resolvePath(src, { allowOutside: true }), d = this.resolvePath(dest);
     await this.mkdir(d.slice(0, d.lastIndexOf("/")));
     await this.fs.copyFile(s, d);
   }
@@ -234,17 +282,17 @@ class NativePort implements StoragePort {
     await this.fs.mkdir(p, { recursive: true });
   }
   async hashFile(path: string): Promise<{ sha256: string; size: number }> {
-    const p = this.resolvePath(path);
+    const p = this.resolvePath(path, { allowOutside: true });
     const result = await this.invoke("sync_hash_file", { path: p });
     return { sha256: String(result.sha256), size: Number(result.size) || 0 };
   }
   async inspectEpub(path: string): Promise<EpubIdentity> {
-    const p = this.resolvePath(path);
+    const p = this.resolvePath(path, { allowOutside: true });
     return await this.invoke("sync_inspect_epub", { path: p });
   }
   async installEpub(src: string, destBooksRoot: string): Promise<EpubIdentity> {
     return await this.invoke("sync_install_epub", {
-      src: this.resolvePath(src),
+      src: this.resolvePath(src, { allowOutside: true }),
       destBooksRoot: this.resolvePath(destBooksRoot),
     });
   }
@@ -554,6 +602,140 @@ function abs(rel: string): string {
   return joinLogical(requireState().port.root, rel);
 }
 
+/** Copy a corrupt JSON file into state/quarantine (best-effort) while keeping the original untouched. */
+async function quarantineCorruptFile(port: StoragePort, path: string, text: string): Promise<string | undefined> {
+  try {
+    const root = port.root.replace(/[\\/]+$/, "");
+    const rel = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+    const safe = rel.replace(/[\\/]+/g, "__").replace(/[^A-Za-z0-9._-]/g, "_");
+    const hash = sha256HexSync(text).slice(0, 8);
+    const dest = joinLogical(port.root, `state/quarantine/${safe}.${hash}.json`);
+    await port.mkdir(dest.slice(0, dest.lastIndexOf("/")));
+    if (!(await port.exists(dest))) {
+      try {
+        if (text.length === 0 && typeof port.readBytes === "function" && typeof port.writeBytesAtomic === "function") {
+          const bytes = await port.readBytes(path);
+          if (bytes) await port.writeBytesAtomic(dest, bytes);
+          else await port.writeTextAtomic(dest, text);
+        } else {
+          await port.writeTextAtomic(dest, text);
+        }
+      } catch { /* best-effort quarantine */ }
+    }
+    return dest;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read an existing JSON file for a write path; throws instead of treating corrupt files as absent. */
+async function readExistingJsonForWrite(
+  port: StoragePort,
+  path: string,
+  label: string,
+): Promise<unknown | undefined> {
+  const text = await port.readText(path);
+  if (text === undefined) {
+    if (await port.exists(path).catch(() => false)) {
+      const quarantinePath = await quarantineCorruptFile(port, path, "").catch(() => undefined);
+      throw new CorruptShardError(label, path, "文件存在但无法读取", quarantinePath);
+    }
+    return undefined;
+  }
+  if (!text.trim()) {
+    const quarantinePath = await quarantineCorruptFile(port, path, text);
+    throw new CorruptShardError(label, path, "文件为空", quarantinePath);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    const quarantinePath = await quarantineCorruptFile(port, path, text);
+    throw new CorruptShardError(label, path, "JSON 语法错误", quarantinePath);
+  }
+}
+
+/**
+ * Read and validate an existing own shard before mutating it.
+ * - schemaVersion > SCHEMA_VERSION -> UnsupportedSchemaVersionError (file preserved, no overwrite)
+ * - invalid/corrupt JSON/shape -> CorruptShardError (file preserved + quarantined)
+ * - identity mismatch -> CorruptShardError (file preserved)
+ */
+async function readExistingShardForWrite<T>(
+  port: StoragePort,
+  path: string,
+  label: string,
+  normalize: (input: unknown) => T | undefined,
+  validate: (shard: T) => boolean,
+): Promise<T | undefined> {
+  const parsed = await readExistingJsonForWrite(port, path, label);
+  if (parsed === undefined) return undefined;
+  if (parsed && typeof parsed === "object") {
+    const version = (parsed as any).schemaVersion;
+    if (typeof version === "number" && version > SCHEMA_VERSION) {
+      throw new UnsupportedSchemaVersionError(label, path, version);
+    }
+  }
+  const normalized = normalize(parsed);
+  if (!normalized) {
+    let quarantinePath: string | undefined;
+    try {
+      const text = await port.readText(path);
+      if (text !== undefined) quarantinePath = await quarantineCorruptFile(port, path, text);
+    } catch { /* ignore */ }
+    throw new CorruptShardError(label, path, "字段缺失或类型不符", quarantinePath);
+  }
+  if (!validate(normalized)) throw new CorruptShardError(label, path, "分片 bookId/deviceId 与目标不匹配");
+  return normalized;
+}
+
+function parseLocalLibraryJson(input: unknown): LocalLibraryState | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const parsed = input as Partial<LocalLibraryState>;
+  if (parsed.schemaVersion !== 2) return undefined;
+  if (!parsed.books || typeof parsed.books !== "object" || Array.isArray(parsed.books)) return undefined;
+  for (const [bookId, lb] of Object.entries(parsed.books as Record<string, unknown>)) {
+    if (!lb || typeof lb !== "object" || Array.isArray(lb)) return undefined;
+    if ((lb as any).bookId !== bookId) return undefined;
+    if ((lb as any).editions && typeof (lb as any).editions !== "object") return undefined;
+  }
+  return {
+    schemaVersion: 2,
+    deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : "",
+    updatedAt: Number(parsed.updatedAt) || 0,
+    books: parsed.books as Record<string, LocalBook>,
+  };
+}
+
+async function findValidLocalLibraryBackup(
+  port: StoragePort,
+): Promise<{ backupId: string; library: LocalLibraryState } | undefined> {
+  const backupsAbs = joinLogical(port.root, "backups");
+  let names: string[] = [];
+  try { names = (await port.list(backupsAbs)).sort().reverse(); } catch { return undefined; }
+  for (const name of names) {
+    if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) continue;
+    const candidatePath = joinLogical(port.root, `backups/${name}/state/library.v2.json`);
+    const text = await port.readText(candidatePath).catch(() => undefined);
+    if (!text) continue;
+    try {
+      const raw = JSON.parse(text);
+      if (raw && typeof raw === "object" && typeof (raw as any).schemaVersion === "number" && (raw as any).schemaVersion > SCHEMA_VERSION) continue;
+      const library = parseLocalLibraryJson(raw);
+      if (library) return { backupId: name, library };
+    } catch { /* try next backup */ }
+  }
+  return undefined;
+}
+
+function withStartupDeviceLibrary(library: LocalLibraryState, deviceId: string, now: number): LocalLibraryState {
+  return {
+    schemaVersion: 2,
+    deviceId,
+    updatedAt: Number(library.updatedAt) || now,
+    books: library.books ?? {},
+  };
+}
+
 function isSyncBookId(id: string): boolean {
   return /^bk_[0-9a-f]{32}$/.test(id);
 }
@@ -584,7 +766,11 @@ async function persistLocalLibrary(): Promise<void> {
   st.localLibrary.updatedAt = nowMs();
   const path = joinLogical(st.port.root, LOCAL_LIBRARY_FILE);
   const snapshot = JSON.stringify(st.localLibrary, null, 2);
-  await enqueuePath(path, () => st.port.writeTextAtomic(path, snapshot));
+  await enqueuePath(path, async () => {
+    // Never overwrite a corrupt or newer-version local library; preserve its bytes and report.
+    await readExistingShardForWrite(st.port, path, "本地书架库", parseLocalLibraryJson, () => true);
+    await st.port.writeTextAtomic(path, snapshot);
+  });
 }
 
 async function nextHlc(): Promise<{ wall: number; counter: number }> {
@@ -1023,28 +1209,76 @@ async function loadViewForBookId(bookId: string): Promise<{ component: BookCompo
 
 /* ================= init / flush ================= */
 
+async function restoreOrThrowLocalLibrary(
+  port: StoragePort,
+  path: string,
+  text: string,
+  deviceId: string,
+  now: number,
+  reason: string,
+): Promise<LocalLibraryState> {
+  const quarantinePath = await quarantineCorruptFile(port, path, text);
+  const backup = await findValidLocalLibraryBackup(port);
+  if (!backup) throw new LocalLibraryCorruptError(path, reason, quarantinePath);
+  const restored = withStartupDeviceLibrary(backup.library, deviceId, now);
+  await port.writeTextAtomic(path, JSON.stringify(restored, null, 2));
+  try { console.warn(`本地书架库损坏，已从备份 ${backup.backupId} 恢复；隔离副本：${quarantinePath ?? "无"}`); } catch { /* ignore */ }
+  return restored;
+}
+
+/**
+ * Load state/library.v2.json strictly for startup.
+ * - schemaVersion > 2 -> reject (never overwrite/delete unknown versions)
+ * - corrupt/invalid JSON -> quarantine copy + restore newest valid backup; if none, throw
+ * - missing -> empty library (fresh install path is governed by prepareV2Storage)
+ */
+async function loadLocalLibraryForStartup(
+  port: StoragePort,
+  deviceId: string,
+  now: number,
+): Promise<LocalLibraryState> {
+  const path = joinLogical(port.root, LOCAL_LIBRARY_FILE);
+  const text = await port.readText(path);
+  if (text === undefined) {
+    if (await port.exists(path).catch(() => false)) {
+      return await restoreOrThrowLocalLibrary(port, path, "", deviceId, now, "文件存在但无法读取");
+    }
+    return { schemaVersion: 2, deviceId, updatedAt: now, books: {} };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return await restoreOrThrowLocalLibrary(port, path, text, deviceId, now, "JSON 语法错误");
+  }
+  if (parsed && typeof parsed === "object" && typeof (parsed as any).schemaVersion === "number"
+    && (parsed as any).schemaVersion > SCHEMA_VERSION) {
+    throw new UnsupportedSchemaVersionError("本地书架库", path, (parsed as any).schemaVersion);
+  }
+  const library = parseLocalLibraryJson(parsed);
+  if (!library) return await restoreOrThrowLocalLibrary(port, path, text, deviceId, now, "结构非法");
+  return withStartupDeviceLibrary(library, deviceId, now);
+}
+
 export async function initStorage(): Promise<void> {
   const port = await resolvePort();
   const now = nowMs();
+  // Preflight the local library before prepareV2Storage so a corrupt/newer local library can be
+  // quarantined (and restored from backup) instead of silently becoming an empty library.
+  const markerPath = joinLogical(port.root, MIGRATION_MARKER_FILE);
+  const markerRaw = await readJsonFile(port, markerPath).catch(() => undefined);
+  const markerValid = Boolean(markerRaw && typeof markerRaw === "object" && (markerRaw as any).schemaVersion === 2);
+  if (markerValid) {
+    const libPath = joinLogical(port.root, LOCAL_LIBRARY_FILE);
+    if (await port.exists(libPath).catch(() => false)) {
+      const deviceProbe = await ensureDevice(port, now);
+      // Parse/validate now; throws or restores before prepareV2Storage makes its v2/fresh decision.
+      await loadLocalLibraryForStartup(port, deviceProbe.deviceId, now);
+    }
+  }
   const result = await prepareV2Storage(port, { now });
   const device = await ensureDevice(port, now);
-  const libraryText = await port.readText(joinLogical(port.root, LOCAL_LIBRARY_FILE));
-  let localLibrary: LocalLibraryState = {
-    schemaVersion: 2, deviceId: device.deviceId, updatedAt: now, books: {},
-  };
-  if (libraryText) {
-    try {
-      const parsed = JSON.parse(libraryText) as Partial<LocalLibraryState>;
-      if (parsed.schemaVersion === 2 && parsed.books && typeof parsed.books === "object") {
-        localLibrary = {
-          schemaVersion: 2,
-          deviceId: device.deviceId,
-          updatedAt: Number(parsed.updatedAt) || now,
-          books: parsed.books as Record<string, LocalBook>,
-        };
-      }
-    } catch { /* fall back empty */ }
-  }
+  const localLibrary = await loadLocalLibraryForStartup(port, device.deviceId, now);
   state = {
     port,
     device,
@@ -1576,7 +1810,13 @@ export async function writeProgressShardInternal(
     hlc: full.hlc,
     progress: full,
   };
-  await enqueuePath(path, () => port.writeTextAtomic(path, JSON.stringify(shard, null, 2)));
+  await enqueuePath(path, async () => {
+    await readExistingShardForWrite(
+      port, path, "进度分片", normalizeProgressShard,
+      (candidate) => candidate.bookId === homeBookId && candidate.deviceId === st.device.deviceId,
+    );
+    await port.writeTextAtomic(path, JSON.stringify(shard, null, 2));
+  });
   await persistDevice();
   if (opts.refresh) await refreshSyncStateAndShelf();
   return full;
@@ -1612,9 +1852,9 @@ export async function setProgressV2(
 async function flushPendingProgress(): Promise<void> {
   if (!state || !pendingProgress.size) return;
   const entries = [...pendingProgress.entries()];
-  pendingProgress.clear();
-  for (const [, entry] of entries) {
+  for (const [key, entry] of entries) {
     await writeProgressShardInternal(entry.homeBookId, entry.record, { refresh: false });
+    if (pendingProgress.get(key) === entry) pendingProgress.delete(key);
   }
   await refreshSyncStateAndShelf();
 }
@@ -2373,31 +2613,22 @@ async function writeOwnBookShardInternal(
   const port = st.port;
   const path = abs(shardRelPath(homeBookId, st.device.deviceId));
   await enqueuePath(path, async () => {
-    const existingText = await port.readText(path);
-    let shard: DeviceBookShard | undefined;
-    if (existingText) {
-      try {
-        const parsed = JSON.parse(existingText);
-        const normalized = normalizeShard(parsed);
-        if (normalized && normalized.bookId === homeBookId && normalized.deviceId === st.device.deviceId) {
-          shard = normalized;
-        }
-      } catch { /* corrupt own shard: start fresh? preserve by rewriting */ }
-    }
-    if (!shard) {
-      shard = {
-        schemaVersion: BOOK_SHARD_SCHEMA_VERSION,
-        kind: "device-book",
-        bookId: homeBookId,
-        deviceId: st.device.deviceId,
-        updatedAt: nowMs(),
-        hlc: cloneClock(st.device.hlc),
-        meta: {},
-        editions: [],
-        annotations: [],
-        bookmarks: [],
-      };
-    }
+    const existing = await readExistingShardForWrite(
+      port, path, "书籍分片", normalizeShard,
+      (candidate) => candidate.bookId === homeBookId && candidate.deviceId === st.device.deviceId,
+    );
+    let shard: DeviceBookShard = existing ?? {
+      schemaVersion: BOOK_SHARD_SCHEMA_VERSION,
+      kind: "device-book",
+      bookId: homeBookId,
+      deviceId: st.device.deviceId,
+      updatedAt: nowMs(),
+      hlc: cloneClock(st.device.hlc),
+      meta: {},
+      editions: [],
+      annotations: [],
+      bookmarks: [],
+    };
     if (!shard.meta) shard.meta = {};
     if (!Array.isArray(shard.editions)) shard.editions = [];
     if (!Array.isArray(shard.annotations)) shard.annotations = [];
@@ -2563,25 +2794,18 @@ async function appendWorkLinkInternal(link: ManualWorkLink, refresh = true): Pro
   const port = st.port;
   const path = abs(linksShardRelPath(st.device.deviceId));
   await enqueuePath(path, async () => {
-    let shard: DeviceLinksShard | undefined;
-    const existingText = await port.readText(path);
-    if (existingText) {
-      try {
-        const parsed = JSON.parse(existingText);
-        const normalized = normalizeLinksShard(parsed);
-        if (normalized && normalized.deviceId === st.device.deviceId) shard = normalized;
-      } catch { /* ignore corrupt */ }
-    }
-    if (!shard) {
-      shard = {
-        schemaVersion: BOOK_SHARD_SCHEMA_VERSION,
-        kind: "device-links",
-        deviceId: st.device.deviceId,
-        updatedAt: nowMs(),
-        hlc: cloneClock(st.device.hlc),
-        links: [],
-      };
-    }
+    const existing = await readExistingShardForWrite(
+      port, path, "链接分片", normalizeLinksShard,
+      (candidate) => candidate.deviceId === st.device.deviceId,
+    );
+    const shard: DeviceLinksShard = existing ?? {
+      schemaVersion: BOOK_SHARD_SCHEMA_VERSION,
+      kind: "device-links",
+      deviceId: st.device.deviceId,
+      updatedAt: nowMs(),
+      hlc: cloneClock(st.device.hlc),
+      links: [],
+    };
     const next = { ...link, hlc: link.hlc ?? cloneClock(st.device.hlc), updatedAt: link.updatedAt ?? nowMs() };
     shard.links = [...(shard.links ?? []).filter((l) => l.id !== next.id), next];
     shard.updatedAt = nowMs();
@@ -2614,7 +2838,13 @@ export async function writeOwnStats(log: Record<string, number>): Promise<void> 
     days: sortedDays,
   };
   const path = abs(statsShardRelPath(st.device.deviceId));
-  await enqueuePath(path, () => port.writeTextAtomic(path, JSON.stringify(shard, null, 2)));
+  await enqueuePath(path, async () => {
+    await readExistingShardForWrite(
+      port, path, "统计分片", normalizeStatsShard,
+      (candidate) => candidate.deviceId === st.device.deviceId,
+    );
+    await port.writeTextAtomic(path, JSON.stringify(shard, null, 2));
+  });
   await persistDevice();
 }
 
@@ -2622,10 +2852,11 @@ export async function loadOwnReadingStats(): Promise<Record<string, number>> {
   if (!state) await initStorage();
   const st = requireState();
   const path = abs(statsShardRelPath(st.device.deviceId));
-  const parsed = await readJsonFile(st.port, path);
-  if (!parsed || typeof parsed !== "object") return {};
-  const shard = normalizeStatsShard(parsed);
-  if (!shard || shard.deviceId !== st.device.deviceId) return {};
+  const shard = await readExistingShardForWrite(
+    st.port, path, "统计分片", normalizeStatsShard,
+    (candidate) => candidate.deviceId === st.device.deviceId,
+  );
+  if (!shard) return {};
   return sanitizeStatsDays(shard.days).days;
 }
 
@@ -3320,12 +3551,13 @@ export async function unlinkSameWork(bookA: string, bookB: string): Promise<void
   const memberSet = new Set(component.memberBookIds);
   const active = requireState().activeLinks.filter((l) => memberSet.has(l.bookIdA) && memberSet.has(l.bookIdB));
   if (!active.length) return;
-  const argsSet = new Set([bookA, bookB, component.canonicalBookId]);
-  let chosen = active.filter((l) =>
-    (l.bookIdA === bookA || l.bookIdA === bookB || l.bookIdB === bookA || l.bookIdB === bookB)
-    || l.id === buildWorkLinkId(bookA, bookB)
-    || (argsSet.has(l.bookIdA) && argsSet.has(l.bookIdB)));
-  if (!chosen.length) chosen = active.length === 1 ? active : active;
+  // Only revoke the link(s) between the two specified sides; never touch unrelated links
+  // in a multi-member component (UI revokes all links by iterating listWorkLinks()).
+  const chosen = active.filter((l) => {
+    const endpoints = new Set([l.bookIdA, l.bookIdB]);
+    return l.id === buildWorkLinkId(bookA, bookB) || (endpoints.has(bookA) && endpoints.has(bookB));
+  });
+  if (!chosen.length) return;
   const now = nowMs();
   for (const link of chosen) {
     const hlc = await nextHlc();
@@ -3528,11 +3760,123 @@ async function computeStrongHintCandidates(hints: IdentityHints): Promise<Strong
   return out.sort((a, b) => a.canonicalBookId.localeCompare(b.canonicalBookId));
 }
 
-export async function previewEpubImportFromPath(src: string): Promise<EpubImportPreview> {
+function localLegacyBookIdFor(legacyId: string): string {
+  return `bk_local_${sha256HexSync(`legacy:${legacyId}`).slice(0, 24)}`;
+}
+
+function fileLabelFromPath(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path;
+  return base.replace(/\.epub$/i, "") || base;
+}
+
+function validateHashHexValue(value: string | undefined): value is HashHex {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+/**
+ * New import fingerprint failure: keep local pending state (no sync bookId/shard),
+ * store the file for later retry, and report the error. Never publishes a file: identity.
+ */
+async function recordFingerprintPendingOnImport(
+  src: string,
+  reason: string,
+  options: { originalName?: string } = {},
+): Promise<{ bookId: string; storedPath: string } | undefined> {
+  const st = requireState();
+  let fileHash: HashHex | undefined;
+  try {
+    if (st.port.hashFile) {
+      const digest = await st.port.hashFile(src);
+      if (validateHashHexValue(digest?.sha256)) fileHash = digest.sha256;
+    }
+    if (!fileHash && typeof st.port.readBytes === "function") {
+      const bytes = await st.port.readBytes(src);
+      if (bytes) fileHash = sha256HexSync(bytes);
+    }
+  } catch { /* file may be unreadable; still keep local legacy card if possible */ }
+  const now = nowMs();
+  const titleFromName = options.originalName ? fileLabelFromPath(options.originalName) : fileLabelFromPath(src);
+  // Reuse an existing pending local book for the same fileHash instead of duplicating cards.
+  const existing = Object.values(st.localLibrary.books).find((lb) =>
+    (fileHash && lb.fingerprintPending?.fileHash === fileHash)
+    || (lb.legacyLocal?.kind === "epub" && lb.legacyLocal.filePath === src));
+  if (existing) {
+    if (fileHash) {
+      existing.fingerprintPending = { fileHash, reason, detectedAt: now };
+    }
+    const storedPath = existing.legacyLocal?.filePath ?? src;
+    await persistLocalLibrary();
+    await refreshSyncStateAndShelf();
+    return { bookId: existing.bookId, storedPath };
+  }
+  const legacyId = newId();
+  const bookId = localLegacyBookIdFor(legacyId);
+  const storedRel = `state/legacy/epub/${legacyId}/${legacyId}.epub`;
+  const storedAbs = abs(storedRel);
+  let storedPath: string | undefined;
+  try {
+    await st.port.mkdir(storedAbs.slice(0, storedAbs.lastIndexOf("/")));
+    await st.port.copy(src, storedAbs);
+    storedPath = storedAbs;
+  } catch {
+    try {
+      if (typeof st.port.readBytes === "function" && typeof st.port.writeBytesAtomic === "function") {
+        const bytes = await st.port.readBytes(src);
+        if (bytes) {
+          await st.port.writeBytesAtomic(storedAbs, bytes);
+          storedPath = storedAbs;
+        }
+      }
+    } catch { /* fall back to original path */ }
+  }
+  const finalPath = storedPath ?? src;
+  const localBook: LocalBook = {
+    bookId,
+    legacyIds: [legacyId],
+    editions: {},
+    legacyLocal: {
+      kind: "epub",
+      legacyId,
+      title: titleFromName,
+      author: "",
+      annotations: [],
+      bookmarks: [],
+      filePath: finalPath,
+    },
+  };
+  if (fileHash) localBook.fingerprintPending = { fileHash, reason, detectedAt: now };
+  st.localLibrary.books[bookId] = localBook;
+  await persistLocalLibrary();
+  await refreshSyncStateAndShelf();
+  return { bookId, storedPath: finalPath };
+}
+
+export async function previewEpubImportFromPath(
+  src: string,
+  options: { originalName?: string } = {},
+): Promise<EpubImportPreview> {
   if (!state) await initStorage();
   const st = requireState();
   if (!st.port.inspectEpub) throw new Error("当前存储后端不支持 EPUB 指纹检查");
-  const identity = await st.port.inspectEpub(src);
+  let identity: EpubIdentity;
+  try {
+    identity = await st.port.inspectEpub(src);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    let pending: { bookId: string; storedPath: string } | undefined;
+    try {
+      pending = await recordFingerprintPendingOnImport(src, detail, options);
+    } catch { /* keep original inspect error */ }
+    const wrapped = new Error(
+      `EPUB 指纹计算失败：${detail}${pending ? `（已保存为本地待重试书籍；可在书架再次尝试导入）` : ""}`,
+    ) as Error & { fingerprintPending?: boolean; pendingBookId?: string; pendingFilePath?: string };
+    wrapped.fingerprintPending = true;
+    if (pending) {
+      wrapped.pendingBookId = pending.bookId;
+      wrapped.pendingFilePath = pending.storedPath;
+    }
+    throw wrapped;
+  }
   const classified = classifyIdentityInState(identity);
   const candidates = await computeStrongHintCandidates(identity.hints ?? {});
   const preview: EpubImportPreview = {
@@ -3561,14 +3905,17 @@ export async function previewEpubImportFromBytes(
   const tempPath = joinAbs(tmpDir, safeName);
   await st.port.writeBytesAtomic(tempPath, data);
   try {
-    const preview = await previewEpubImportFromPath(tempPath);
+    const preview = await previewEpubImportFromPath(tempPath, { originalName: name });
     preview.tempPath = tempPath;
     if (name) {
       preview.identity = { ...preview.identity, hints: { ...(preview.identity.hints ?? {}), sourceFileName: preview.identity.hints?.sourceFileName ?? name } };
     }
     return preview;
   } catch (error) {
-    await st.port.remove(tempPath).catch(() => {});
+    const pendingPath = (error as any)?.pendingFilePath;
+    if (!pendingPath || pendingPath !== tempPath) {
+      await st.port.remove(tempPath).catch(() => {});
+    }
     throw error;
   }
 }
@@ -3579,7 +3926,9 @@ export async function discardEpubImport(previewOrPath: { tempPath?: string } | s
   const tempPath = typeof previewOrPath === "string" ? previewOrPath : previewOrPath.tempPath;
   if (!tempPath) return;
   const allowedPrefix = abs("state/import-tmp");
-  if (!tempPath.startsWith(allowedPrefix)) return;
+  if (!tempPath.startsWith(`${allowedPrefix}/`)) return;
+  const tail = tempPath.slice(allowedPrefix.length + 1);
+  if (!tail || tail === "." || tail === ".." || tail.includes("/") || tail.includes("\\")) return;
   if (await st.port.exists(tempPath)) await st.port.remove(tempPath).catch(() => {});
 }
 

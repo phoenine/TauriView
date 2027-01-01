@@ -3,9 +3,10 @@
  * All filesystem access is injected; sync modules never import Tauri/fs directly.
  */
 import type { DeviceFile, EpubIdentity, HashHex } from "./schema";
+import { validateHashHex } from "./schema";
 import { BACKUP_KEEP_MIGRATION, BACKUP_KEEP_SYNC, BACKUP_SYNC_MAX_AGE_DAYS } from "./schema";
 import {
-  BACKUPS_DIR, DEVICE_FILE, LOCAL_LIBRARY_FILE, joinLogical,
+  BACKUPS_DIR, DEVICE_FILE, LOCAL_LIBRARY_FILE, assertSafeLogicalRel, joinLogical,
 } from "./layout";
 
 export type MigrationStatus =
@@ -105,7 +106,8 @@ export interface StoragePort {
 }
 
 export function joinAbs(dir: string, name: string): string {
-  return `${dir.replace(/[\\/]+$/, "")}/${name.replace(/^[\\/]+/, "")}`;
+  const safe = assertSafeLogicalRel(name);
+  return `${dir.replace(/[\\/]+$/, "")}/${safe}`;
 }
 
 export type BackupKind = "migration-v1" | "pre-sync";
@@ -293,13 +295,33 @@ export async function createBackup(
   return { backupId, path: backupAbs };
 }
 
+function assertSafeBackupId(backupId: string): string {
+  if (typeof backupId !== "string" || !backupId || backupId === "." || backupId === ".."
+    || backupId.includes("/") || backupId.includes("\\") || backupId.includes("\0")) {
+    throw new Error(`非法备份 ID：${String(backupId)}`);
+  }
+  return backupId;
+}
+
 export async function restoreBackup(port: StoragePort, backupId: string): Promise<void> {
-  const backupAbs = joinLogical(port.root, `${BACKUPS_DIR}/${backupId}`);
+  const safeBackupId = assertSafeBackupId(backupId);
+  const backupAbs = joinLogical(port.root, `${BACKUPS_DIR}/${safeBackupId}`);
   const manifestText = await port.readText(joinAbs(backupAbs, "manifest.json"));
   if (!manifestText) throw new Error(`备份不存在或缺少 manifest：${backupId}`);
   const manifest = JSON.parse(manifestText) as V1BackupManifest | SyncBackupManifest;
   if (manifest.kind === "pre-sync") {
-    for (const rel of [DEVICE_FILE, LOCAL_LIBRARY_FILE]) {
+    if (!Array.isArray(manifest.syncFiles) || !Array.isArray(manifest.files)) {
+      throw new Error("pre-sync 备份 manifest 缺少 syncFiles/files");
+    }
+    const fixedRels = [DEVICE_FILE, LOCAL_LIBRARY_FILE].map((rel) => assertSafeLogicalRel(rel));
+    const syncRels = manifest.syncFiles.map((rel) => assertSafeLogicalRel(rel));
+    const fileHashes = manifest.files.map((ref) => {
+      if (!ref || typeof ref.fileHash !== "string" || !validateHashHex(ref.fileHash)) {
+        throw new Error(`pre-sync 备份包含非法 fileHash：${String(ref?.fileHash)}`);
+      }
+      return ref.fileHash;
+    });
+    for (const rel of fixedRels) {
       const src = joinAbs(backupAbs, rel);
       if (await port.exists(src)) {
         const dest = joinLogical(port.root, rel);
@@ -307,7 +329,7 @@ export async function restoreBackup(port: StoragePort, backupId: string): Promis
         await port.copy(src, dest);
       }
     }
-    for (const rel of manifest.syncFiles) {
+    for (const rel of syncRels) {
       const src = joinAbs(backupAbs, `sync/${rel}`);
       if (!(await port.exists(src))) continue;
       const dest = joinLogical(port.root, `books/sync/${rel}`);
@@ -315,23 +337,35 @@ export async function restoreBackup(port: StoragePort, backupId: string): Promis
       await port.copy(src, dest);
     }
     const missing: string[] = [];
-    for (const ref of manifest.files) {
-      const target = joinLogical(port.root, `books/files/${ref.fileHash}.epub`);
-      if (!(await port.exists(target))) missing.push(ref.fileHash);
+    for (const fileHash of fileHashes) {
+      const target = joinLogical(port.root, `books/files/${fileHash}.epub`);
+      if (!(await port.exists(target))) missing.push(fileHash);
     }
     if (missing.length) {
       throw new Error(`恢复后缺少 ${missing.length} 个 edition 文件：${missing.join(", ")}`);
     }
     return;
   }
-  // migration-v1: copy every planned file back from source/
+  if (manifest.kind !== "migration-v1-backup" || !manifest.plan || !Array.isArray(manifest.plan.entries)) {
+    throw new Error("无法识别的备份 manifest");
+  }
+  // Validate every planned relative path before copying anything.
+  const plannedFiles: Array<{ rel: string; src: string; dest: string }> = [];
   for (const entry of manifest.plan.entries) {
-    if (entry.type !== "file") continue;
-    const src = joinAbs(backupAbs, `source/${entry.relPath}`);
-    if (!(await port.exists(src))) throw new Error(`备份缺少 ${entry.relPath}`);
-    const dest = joinLogical(port.root, `books/${entry.relPath}`);
-    await port.mkdir(dest.slice(0, dest.lastIndexOf("/")));
-    await port.copy(src, dest);
+    if (!entry || entry.type !== "file") continue;
+    const safeRel = assertSafeLogicalRel(entry.relPath);
+    plannedFiles.push({
+      rel: safeRel,
+      src: joinAbs(backupAbs, `source/${safeRel}`),
+      dest: joinLogical(port.root, `books/${safeRel}`),
+    });
+  }
+  for (const item of plannedFiles) {
+    if (!(await port.exists(item.src))) throw new Error(`备份缺少 ${item.rel}`);
+  }
+  for (const item of plannedFiles) {
+    await port.mkdir(item.dest.slice(0, item.dest.lastIndexOf("/")));
+    await port.copy(item.src, item.dest);
   }
 }
 
