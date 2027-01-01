@@ -82,6 +82,7 @@ pub(crate) struct VerifyEditionDto {
 
 /* ================= id validation ================= */
 
+#[allow(dead_code)]
 pub(crate) fn validate_book_id_strict(id: &str) -> Result<(), String> {
     let ok = id.len() == 35
         && id.starts_with("bk_")
@@ -94,6 +95,7 @@ pub(crate) fn validate_file_hash(hash: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(format!("无效的 fileHash：{hash}")) }
 }
 
+#[allow(dead_code)]
 pub(crate) fn validate_device_id(device: &str) -> Result<(), String> {
     let rest = device.strip_prefix("dev_").ok_or_else(|| format!("无效的 deviceId：{device}"))?;
     let ok = rest.len() == 36 && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');

@@ -326,6 +326,14 @@
             </div>
             <button class="sp-switch" id="setConfirmRemove" data-pref="confirmRemove" type="button"><i></i></button>
           </div>
+
+          <div class="sp-row">
+            <div class="sp-text">
+              <div class="sp-label">设备标识</div>
+              <div class="sp-desc" id="setDeviceIdValue">同步分片按设备标识分区；整机拷贝到另一台机器后可在此重置</div>
+            </div>
+            <button class="sp-btn" id="setResetDevice" type="button">重置设备标识</button>
+          </div>
         </div>
 
         <div class="sp-pane" data-pane="export" hidden>
@@ -499,6 +507,7 @@
             <button data-act="ann">标注与笔记</button>
             <button data-act="typo">字号与主题</button>
             <button data-act="rename">编辑书名</button>
+            <button data-act="add-edition">添加为本书另一版本</button>
           </div>
 
           <div id="viewer"><div class="placeholder">未打开书籍</div></div>

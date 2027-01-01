@@ -20,13 +20,13 @@ import {
 } from "./settings-ui";
 import {
   BookMeta,
+  Highlight,
   initStorage,
   flushStorage,
   lastRead,
   listBooks,
   upsertBook,
   removeBook,
-  putBytes,
   getBytes,
   putCover,
   getCoverUrl,
@@ -34,10 +34,32 @@ import {
   getProgress,
   progressAt,
   loadAnnotations,
-  saveAnnotations,
-  Highlight,
-  newId,
   fileSignature,
+  removeLocalBook,
+  restoreLocalBook,
+  deleteBookEverywhere,
+  restoreBookEverywhere,
+  confirmSameWork,
+  unlinkSameWork,
+  resetDeviceId,
+  previewEpubImportFromPath,
+  previewEpubImportFromBytes,
+  commitEpubImport,
+  discardEpubImport,
+  importLegacyLocalBook,
+  refreshAvailability as refreshStorageAvailability,
+  findComponentByBookId,
+  getBookComponents,
+  listWorkLinks,
+  loadBookSyncView,
+  appendPlacementOnly,
+  appendBookmarkPlacementOnly,
+  setRelocationResolver,
+  editAnnotation as editAnnotationById,
+  deleteAnnotation as deleteAnnotationById,
+  getDeviceId,
+  type EpubImportPreview,
+  type StrongHintCandidate,
 } from "./storage";
 import { HIGHLIGHT_COLORS, type EpubHandle } from "./reader/theme";
 import type { PdfHandle } from "./reader/pdf";
@@ -182,6 +204,25 @@ let lastPercent = 0;
 function annHandle(): AnnHandle | null {
   const h = handle as Partial<AnnHandle> | null;
   return h && typeof h.addHighlight === "function" ? (h as AnnHandle) : null;
+}
+
+function baseRevIdsForHighlight(h: Highlight): string[] {
+  if (h.sync?.conflict?.heads?.length) return [...h.sync.conflict.heads];
+  return (h.sync?.noteVersions ?? []).map((v) => v.revId);
+}
+
+function pendingReasonLabel(reason?: string): string {
+  switch (reason) {
+    case "edition-missing": return "等待文件下载";
+    case "chapter-missing": return "目标版本没有对应章节";
+    case "chapter-unreadable": return "章节无法读取";
+    case "invalid-cfi": return "原位置 CFI 失效";
+    case "text-not-found": return "原文未找到";
+    case "ambiguous-context": return "上下文无法唯一确定";
+    case "ambiguous-occurrence": return "原文出现多次无法消歧";
+    case "insufficient-anchor": return "锚点信息不足";
+    default: return "无法定位";
+  }
 }
 
 /** 封面 objectURL 缓存，避免每次重排都重新读盘；in-flight 去重防并发泄漏 */
@@ -504,6 +545,10 @@ function buildCard(b: BookMeta): HTMLElement {
     }
     void openBook(b.id);
   });
+  card.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openCardContextMenu(b, card);
+  });
   return card;
 }
 
@@ -785,8 +830,11 @@ async function collectAnnGroups(): Promise<AnnGroup[]> {
       let items = await loadAnnotations(b.id);
       // 「只显示收藏夹」筛的是这条批注本身，不是书
       if (annOnlyFav) items = items.filter((a) => a.fav);
-      if (annFilterKind === "note") items = items.filter((a) => !!a.note?.trim());
-      if (annFilterKind === "hl") items = items.filter((a) => !a.note?.trim());
+      const hasNote = (a: Highlight) => Boolean(a.note?.trim())
+        || a.sync?.conflict?.kind === "note-diverged"
+        || Boolean(a.sync?.noteVersions?.some((v) => v.note?.trim()));
+      if (annFilterKind === "note") items = items.filter(hasNote);
+      if (annFilterKind === "hl") items = items.filter((a) => !hasNote(a));
       if (!items.length) return null;
       items.sort((x, y) => y.createdAt - x.createdAt);
       return { book: b, items } as AnnGroup;
@@ -829,27 +877,28 @@ function chapterLabelOf(book: BookMeta, a: Highlight): string {
 
 /** 收藏 / 取消收藏某条批注（写回该书的 annotations 文件） */
 async function toggleAnnFav(book: BookMeta, ann: Highlight): Promise<void> {
-  const list = await loadAnnotations(book.id);
-  const hit = list.find((a) => a.id === ann.id);
-  if (!hit) return;
-  hit.fav = !hit.fav;
-  await saveAnnotations(book.id, list);
+  try {
+    await editAnnotationById(book.id, ann.id, { fav: !ann.fav }, baseRevIdsForHighlight(ann));
+  } catch (error) {
+    alert(`保存失败：${error instanceof Error ? error.message : String(error)}`);
+  }
   void renderAnnView();
 }
 
 /** 删除一条高亮/批注：从该书的 annotations 文件里去掉，正文里同步撤掉 */
 async function deleteAnnotation(book: BookMeta, ann: Highlight): Promise<void> {
+  if (ann.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
   if (ann.note?.trim() && !window.confirm("这条批注带笔记，删除后无法恢复。仍要删除？")) return;
-  const list = await loadAnnotations(book.id);
-  await saveAnnotations(book.id, list.filter((a) => a.id !== ann.id));
+  try {
+    await deleteAnnotationById(book.id, ann.id, baseRevIdsForHighlight(ann));
+  } catch (error) {
+    alert(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
   if (currentId === book.id) {
     const h = annHandle();
     if (h) {
-      try {
-        h.removeHighlight(ann);
-      } catch {
-        /* 该书没打开或未绘制 */
-      }
+      try { h.removeHighlight(ann); } catch { /* 该书没打开或未绘制 */ }
     }
   }
   void renderAnnView();
@@ -955,7 +1004,11 @@ async function renderAnnView(): Promise<void> {
 
       const path = document.createElement("div");
       path.className = "ann-path";
-      path.textContent = chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`;
+      const badges: string[] = [];
+      if (a.sync?.pending) badges.push(`待定位·${pendingReasonLabel(a.sync.pendingReason)}`);
+      if (a.sync?.conflict) badges.push(a.sync.conflict.kind === "delete-vs-edit" ? "删除冲突" : "笔记冲突");
+      else if ((a.sync?.noteVersions?.length ?? 0) > 1) badges.push(`${a.sync!.noteVersions!.length} 个版本`);
+      path.textContent = `${chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`}${badges.length ? ` · ${badges.join(" / ")}` : ""}`;
 
       const rowMeta = document.createElement("div");
       rowMeta.className = "ann-row-meta";
@@ -996,7 +1049,19 @@ async function renderAnnView(): Promise<void> {
       text.textContent = a.text;
       content.append(rowHead, text);
 
-      if (a.note?.trim()) {
+      if (a.sync?.conflict) {
+        const conflictBox = document.createElement("div");
+        conflictBox.className = "ann-note";
+        const label = document.createElement("b");
+        label.textContent = a.sync.conflict.kind === "delete-vs-edit" ? "冲突：另一端已删除，仍保留本端修改" : "冲突：笔记存在多个版本";
+        conflictBox.appendChild(label);
+        for (const v of a.sync.noteVersions ?? []) {
+          const line = document.createElement("div");
+          line.textContent = v.note && v.note.trim() ? v.note : "（无笔记）";
+          conflictBox.appendChild(line);
+        }
+        content.appendChild(conflictBox);
+      } else if (a.note?.trim()) {
         const note = document.createElement("div");
         note.className = "ann-note";
         const label = document.createElement("b");
@@ -1011,7 +1076,8 @@ async function renderAnnView(): Promise<void> {
 
       row.addEventListener("click", () => {
         lastListView = "ann";
-        void openBook(book.id, a.cfi);
+        if (a.sync?.pending) void openBook(book.id);
+        else void openBook(book.id, a.cfi);
       });
       body.appendChild(row);
     }
@@ -1112,6 +1178,7 @@ function showLibrary(): void {
   ++readerSession;
   handle?.destroy();
   handle = null;
+  setRelocationResolver(null);
   viewer.replaceChildren();
   refreshTocCache();
   currentId = null;
@@ -1135,6 +1202,7 @@ function closeReader(): void {
   ++readerSession;
   handle?.destroy();
   handle = null;
+  setRelocationResolver(null);
   viewer.replaceChildren();
   refreshTocCache();
   currentId = null;
@@ -1163,6 +1231,45 @@ function closeReader(): void {
 
 /* ---------------- 打开书 ---------------- */
 
+async function runBackgroundRelocation(bookId: string, editionHash: string | undefined, active: () => boolean): Promise<void> {
+  if (!editionHash) return;
+  const h = handle as Partial<EpubHandle> | null;
+  if (!h || typeof h.relocateAnchor !== "function") return;
+  let view;
+  try { view = await loadBookSyncView(bookId); } catch { return; }
+  if (!active()) return;
+  const canonical = view.component.canonicalBookId;
+  for (const ann of view.annotations) {
+    if (!active()) return;
+    if (ann.placements?.[editionHash]) continue;
+    try {
+      const placement = await h.relocateAnchor(ann.anchor);
+      if (!placement || !active()) continue;
+      placement.editionFileHash = editionHash;
+      await appendPlacementOnly(ann.homeBookId ?? canonical, ann.id, { [editionHash]: placement });
+    } catch (error) {
+      console.warn("后台重定位批注失败", error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  for (const bm of (view.bookmarks as any[])) {
+    if (!active()) return;
+    if (bm.placements?.[editionHash]) continue;
+    try {
+      const placement = await h.relocateAnchor(bm.anchor);
+      if (!placement || !active()) continue;
+      placement.editionFileHash = editionHash;
+      await appendBookmarkPlacementOnly(bm.homeBookId ?? canonical, bm.id, { [editionHash]: placement });
+    } catch (error) {
+      console.warn("后台重定位书签失败", error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  if (active()) {
+    await annLoadFor(bookId).catch(() => {});
+  }
+}
+
 // 双击卡片会连发两次 openBook（两次读大文件/两次解析），这里做同书去抖
 let lastOpenAt = 0;
 let lastOpenId = "";
@@ -1175,6 +1282,13 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
 
   const meta = listBooks().find((b) => b.id === id);
   if (!meta) return;
+  const foundComponent = findComponentByBookId(id);
+  const component = foundComponent && "memberBookIds" in foundComponent ? foundComponent : undefined;
+  const allowCrossChapter = Boolean(meta.kind === "epub" && (
+    (meta.editions?.length ?? 0) > 1
+    || (component?.memberBookIds.length ?? 0) > 1
+    || component?.reasons.includes("confirmed-link")
+  ));
 
   const session = ++readerSession;
   const active = () => session === readerSession;
@@ -1226,6 +1340,9 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
         startCfi: from,
         readingIndex: { bookId: id, signature: pageMapSig },
         highlights: saved,
+        editionFileHash: meta.activeEditionHash,
+        contentIdentity: meta.content,
+        allowCrossChapter,
         onSelect: (selection) => { if (active()) { noteReadingActivity(); annOnSelect(selection); } },
         onHighlightClick: (highlightId) => { if (active()) { noteReadingActivity(); annOnClick(highlightId); } },
         onHighlightHover: (hit) => { if (active()) annOnHover(hit); },
@@ -1323,6 +1440,24 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
       return;
     }
     handle = opened;
+    if (meta.kind === "epub") {
+      const openedEditionHash = meta.activeEditionHash;
+      setRelocationResolver({
+        locate: async (bookId, annotationId, editionFileHash) => {
+          const h = handle as Partial<EpubHandle> | null;
+          if (!h || typeof h.relocateAnchor !== "function") throw new Error("当前阅读器不支持重定位");
+          const latestMeta = listBooks().find((b) => b.id === currentId) ?? meta;
+          if (editionFileHash && latestMeta.activeEditionHash && editionFileHash !== latestMeta.activeEditionHash) {
+            throw new Error("请先打开目标版本再重试重定位。");
+          }
+          const view = await loadBookSyncView(bookId);
+          const ann = view.annotations.find((a) => a.id === annotationId || (a.aliases ?? []).includes(annotationId));
+          if (!ann) throw new Error("未找到批注");
+          return await h.relocateAnchor(ann.anchor);
+        },
+      });
+      void runBackgroundRelocation(id, openedEditionHash, active).catch(() => {});
+    }
     refreshTocCache();
     if (meta.kind === "epub") await persistTocMap();
   } catch (error) {
@@ -1356,36 +1491,126 @@ function detectKind(name: string): "epub" | "pdf" | null {
   return null;
 }
 
+async function finalizeImportedBook(bookId: string, kind: "epub" | "pdf", fallbackBytes?: ArrayBuffer): Promise<void> {
+  let bytes = fallbackBytes;
+  if (!bytes) {
+    const meta = listBooks().find((b) => b.id === bookId);
+    if (meta) {
+      try { bytes = await getBytes(meta); } catch { bytes = undefined; }
+    }
+  }
+  if (bytes) {
+    try {
+      const cover = kind === "epub" ? await extractEpubCover(bytes) : await extractPdfCover(bytes);
+      if (cover) await putCover(bookId, cover);
+    } catch { /* 没封面就退回占位卡片 */ }
+  }
+  renderShelf();
+  hideToast();
+  if (kind === "epub") {
+    if (!(currentId === bookId && !readerView.hidden)) await openBook(bookId, undefined, bytes);
+  } else if (!(currentId === bookId && !readerView.hidden)) {
+    await openBook(bookId);
+  }
+}
+
+async function handleOrdinaryImport(
+  preview: EpubImportPreview,
+  opts: { originalPath?: string; sourcePath?: string; mtime?: number } = {},
+): Promise<{ canonicalBookId: string } | null> {
+  try {
+    if (preview.classification === "deleted-component") {
+      const comp = preview.component;
+      const title = preview.identity.hints?.title || "该书";
+      if (!comp || !window.confirm(`《${title}》已从所有设备删除。\n是否恢复整个组件并继续导入？`)) {
+        await discardEpubImport(preview).catch(() => {});
+        return null;
+      }
+      await restoreBookEverywhere(comp.canonicalBookId);
+    }
+    if (preview.classification === "existing-edition" || preview.classification === "existing-book") {
+      const result = await commitEpubImport(preview, opts);
+      await discardEpubImport(preview).catch(() => {});
+      return { canonicalBookId: result.canonicalBookId };
+    }
+    let joinTarget: StrongHintCandidate | undefined;
+    const candidates = preview.strongHintCandidates ?? [];
+    if (candidates.length && !preview.digestMatchesDeletedComponent) {
+      if (candidates.length === 1) {
+        const target = candidates[0];
+        const join = window.confirm(
+          `可能是《${target.title}》的另一版本（依据：${target.reasons.join("、")}）。\n点“确定”加入目标书；点“取消”可选择作为独立新书导入。`,
+        );
+        if (join) joinTarget = target;
+        else {
+          const keepNew = window.confirm("作为独立新书导入吗？\n点“确定”独立导入，点“取消”放弃本次导入。");
+          if (!keepNew) {
+            await discardEpubImport(preview).catch(() => {});
+            return null;
+          }
+        }
+      } else {
+        const listText = candidates
+          .map((c, i) => `${i + 1}. ${c.title}${c.author ? `（${c.author}）` : ""} [${c.reasons.join("、")}]`)
+          .join("\n");
+        const choice = window.prompt(
+          `可能是以下书籍的另一版本：\n${listText}\n输入序号加入目标书（1-${candidates.length}）；输入 0 作为独立新书；留空取消导入。`,
+          "1",
+        );
+        if (choice === null || choice.trim() === "") {
+          await discardEpubImport(preview).catch(() => {});
+          return null;
+        }
+        const idx = Number(choice.trim());
+        if (Number.isInteger(idx) && idx >= 1 && idx <= candidates.length) {
+          joinTarget = candidates[idx - 1];
+        } else if (idx !== 0) {
+          await discardEpubImport(preview).catch(() => {});
+          return null;
+        }
+      }
+    }
+    const result = await commitEpubImport(preview, opts);
+    await discardEpubImport(preview).catch(() => {});
+    if (joinTarget && result.canonicalBookId !== joinTarget.canonicalBookId) {
+      try {
+        await confirmSameWork(result.canonicalBookId, joinTarget.canonicalBookId, "hint-prompt");
+      } catch (error) {
+        alert(`确认同书失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+      const comp = findComponentByBookId(result.canonicalBookId);
+      const canonical = comp && "canonicalBookId" in comp ? comp.canonicalBookId : result.canonicalBookId;
+      return { canonicalBookId: canonical };
+    }
+    return { canonicalBookId: result.canonicalBookId };
+  } catch (error) {
+    await discardEpubImport(preview).catch(() => {});
+    throw error;
+  }
+}
+
 async function importBytes(name: string, bytes: ArrayBuffer, originalPath?: string): Promise<void> {
   const kind = detectKind(name);
   if (!kind) {
     alert(`不支持的文件类型：${name}（目前只吃 .epub / .pdf）`);
     return;
   }
-
-  const id = newId();
-  showToast(`正在导入《${name.replace(/\.(epub|pdf)$/i, "")}》…`);
-  const filePath = await putBytes(id, bytes, kind);
-
+  const title = name.replace(/\.(epub|pdf)$/i, "");
+  showToast(`正在导入《${title}》…`);
   try {
-    const cover = kind === "epub" ? await extractEpubCover(bytes) : await extractPdfCover(bytes);
-    if (cover) await putCover(id, cover);
-  } catch {
-    /* 没封面就退回占位卡片 */
+    if (kind === "pdf") {
+      const meta = await importLegacyLocalBook({ kind: "pdf", title, author: "", bytes, originalPath });
+      await finalizeImportedBook(meta.id, "pdf", bytes);
+      return;
+    }
+    const preview = await previewEpubImportFromBytes(name, bytes);
+    const result = await handleOrdinaryImport(preview, { originalPath });
+    if (result) await finalizeImportedBook(result.canonicalBookId, "epub", bytes);
+    else { hideToast(); renderShelf(); }
+  } catch (error) {
+    hideToast();
+    alert(`导入失败：${error instanceof Error ? error.message : String(error)}`);
   }
-
-  await upsertBook({
-    id,
-    title: name.replace(/\.(epub|pdf)$/i, ""),
-    author: "",
-    kind,
-    size: bytes.byteLength,
-    addedAt: Date.now(),
-    filePath: filePath ?? originalPath,
-  });
-  renderShelf();
-  hideToast();
-  await openBook(id, undefined, bytes);
 }
 
 async function pickNative(): Promise<void> {
@@ -1397,14 +1622,6 @@ async function pickNative(): Promise<void> {
   });
   const paths: string[] = Array.isArray(picked) ? picked : picked ? [picked] : [];
   for (const p of paths) await enqueueImport(p);
-}
-
-interface ImportedFile {
-  path: string;
-  size: number;
-  mtime: number;
-  /** 书库里已有同一文件的副本时，Rust 不复制、直接返回那本书的 id */
-  duplicateId?: string;
 }
 
 /** 书库里已经导入过这个源文件的那本书（没有则 undefined） */
@@ -1425,8 +1642,9 @@ function enqueueImport(src: string): Promise<void> {
 }
 
 /**
- * Tauri 导入：由 Rust 把文件复制进 $APPDATA/books，
- * 前端只读复制后的副本 —— 所以 fs scope 不需要放开任意路径。
+ * Tauri 导入：v2 走 StoragePort 的 Rust inspect/install 指纹命令（或浏览器 fallback）。
+ * 普通导入一律独立评估身份：已删组件只提示恢复、同 fileHash/bookId 活跃复用、
+ * 仅指纹不同才新书评估并按强提示确认。
  */
 async function importNativePath(src: string): Promise<void> {
   const known = findBySource(src);
@@ -1443,57 +1661,202 @@ async function importNativePath(src: string): Promise<void> {
     alert(`不支持的文件类型：${name}（目前只吃 .epub / .pdf）`);
     return;
   }
-
-  const id = newId();
-  showToast(`正在导入《${name.replace(/\.(epub|pdf)$/i, "")}》…`);
-  let info: ImportedFile;
+  const title = name.replace(/\.(epub|pdf)$/i, "");
+  showToast(`正在导入《${title}》…`);
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    info = await invoke<ImportedFile>("import_book", { src, id });
-  } catch (e) {
+    if (kind === "pdf") {
+      const meta = await importLegacyLocalBook({ kind: "pdf", title, author: "", sourcePath: src, originalPath: src });
+      await finalizeImportedBook(meta.id, "pdf");
+      return;
+    }
+    const preview = await previewEpubImportFromPath(src);
+    const result = await handleOrdinaryImport(preview, { originalPath: src, sourcePath: src });
+    if (result) await finalizeImportedBook(result.canonicalBookId, "epub");
+    else { hideToast(); renderShelf(); }
+  } catch (error) {
     hideToast();
-    alert(`导入失败：${String(e)}`);
-    return;
+    alert(`导入失败：${error instanceof Error ? error.message : String(error)}`);
   }
+}
 
-  const duplicate = info.duplicateId ? listBooks().find((b) => b.id === info.duplicateId) : undefined;
-  if (duplicate) {
-    await upsertBook({ ...duplicate, sourcePath: src });
+/* ---------------- 同书链接 / 另一版本 / 组件删除入口 ---------------- */
+
+async function chooseEpubSourceForAdd(): Promise<{ src?: string; name?: string; bytes?: ArrayBuffer } | null> {
+  if (isTauri) {
+    const dialog: any = await import("@tauri-apps/plugin-dialog");
+    const picked = await dialog.open({
+      multiple: false,
+      title: "选择 EPUB 文件",
+      filters: [{ name: "EPUB", extensions: ["epub"] }],
+    });
+    if (!picked) return null;
+    const src = Array.isArray(picked) ? picked[0] : picked;
+    return src ? { src, name: String(src).split(/[\\/]/).pop() } : null;
+  }
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".epub";
+  const file = await new Promise<File | null>((resolve) => {
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.click();
+  });
+  if (!file) return null;
+  return { name: file.name, bytes: await file.arrayBuffer() };
+}
+
+async function addAsAnotherVersion(
+  targetBookId: string,
+  source?: { src?: string; name?: string; bytes?: ArrayBuffer },
+): Promise<void> {
+  const targetResolved = findComponentByBookId(targetBookId);
+  const targetComp = targetResolved && "memberBookIds" in targetResolved ? targetResolved : undefined;
+  if (!targetComp) { alert("未找到目标书籍。"); return; }
+  if (targetComp.deleted) { alert("已从所有设备删除的组件需先恢复，才能添加另一版本。"); return; }
+  const targetCanonical = targetComp.canonicalBookId;
+  const all = listBooks();
+  const targetMeta = all.find((b) => b.id === targetBookId)
+    ?? all.find((b) => targetComp.memberBookIds.includes(b.id))
+    ?? all.find((b) => b.id === targetCanonical);
+  const targetTitle = targetMeta?.title ?? "目标书";
+  try {
+    const chosen = source ?? await chooseEpubSourceForAdd();
+    if (!chosen) return;
+    showToast(`正在检查《${chosen.name ?? "所选文件"}》…`);
+    const preview = chosen.bytes && chosen.name
+      ? await previewEpubImportFromBytes(chosen.name, chosen.bytes)
+      : await previewEpubImportFromPath(chosen.src!);
+    if (preview.classification === "deleted-component") {
+      alert("该文件属于已从所有设备删除的组件，请先恢复整个组件后再导入。");
+      await discardEpubImport(preview).catch(() => {});
+      hideToast();
+      return;
+    }
+    const opts = chosen.src ? { originalPath: chosen.src, sourcePath: chosen.src } : { sourcePath: preview.sourcePath };
+    if (preview.classification === "existing-edition" || preview.classification === "existing-book") {
+      const res = await commitEpubImport(preview, opts);
+      await discardEpubImport(preview).catch(() => {});
+      const currentComp = findComponentByBookId(res.canonicalBookId);
+      const already = currentComp && "memberBookIds" in currentComp && currentComp.memberBookIds.includes(targetCanonical);
+      if (!already) {
+        if (window.confirm(`《${targetTitle}》与所选文件已是不同的书，是否将其视为同一本书？`)) {
+          await confirmSameWork(res.canonicalBookId, targetCanonical, "explicit-add-edition");
+        }
+      }
+      renderShelf();
+      hideToast();
+      return;
+    }
+    const fileLabel = preview.identity.hints?.title || chosen.name || "所选文件";
+    if (!window.confirm(`将文件《${fileLabel}》添加为《${targetTitle}》的另一版本？`)) {
+      await discardEpubImport(preview).catch(() => {});
+      hideToast();
+      return;
+    }
+    const res = await commitEpubImport(preview, opts);
+    await discardEpubImport(preview).catch(() => {});
+    await confirmSameWork(res.canonicalBookId, targetCanonical, "explicit-add-edition");
     renderShelf();
     hideToast();
-    if (!(currentId === duplicate.id && !readerView.hidden)) await openBook(duplicate.id);
+  } catch (error) {
+    hideToast();
+    alert(`添加版本失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function pickAndConfirmSameWork(bookId: string): Promise<void> {
+  const resolved = findComponentByBookId(bookId);
+  const comp = resolved && "memberBookIds" in resolved ? resolved : undefined;
+  if (!comp) { alert("未找到书籍。"); return; }
+  if (comp.deleted) { alert("已从所有设备删除的组件需先恢复，才能与其它书合并。"); return; }
+  const self = new Set(comp.memberBookIds);
+  const selfMeta = listBooks().find((b) => b.id === bookId) ?? listBooks().find((b) => self.has(b.id));
+  const candidates = listBooks().filter((b) => {
+    if (self.has(b.id)) return false;
+    const other = findComponentByBookId(b.id);
+    return !(other && "deleted" in other && other.deleted);
+  });
+  if (!candidates.length) { alert("没有其他可合并的书籍。"); return; }
+  for (const cand of candidates) {
+    if (!window.confirm(`将《${cand.title}》与《${selfMeta?.title ?? "本书"}》视为同一本书吗？`)) continue;
+    try {
+      await confirmSameWork(bookId, cand.id, "explicit-add-edition");
+      renderShelf();
+      void runBackgroundRelocation(bookId, selfMeta?.activeEditionHash, () => true);
+    } catch (error) {
+      alert(`合并失败：${error instanceof Error ? error.message : String(error)}`);
+    }
     return;
   }
+}
 
-  const bookId = info.duplicateId ?? id;
-
-  // 抽封面：读复制后的文件（scope 允许），并复用字节交给 openBook，避免二次读盘
-  let prefetchedBytes: ArrayBuffer | undefined;
-  try {
-    const fs: any = await import("@tauri-apps/plugin-fs");
-    const bytes: Uint8Array = await fs.readFile(info.path);
-    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    prefetchedBytes = buf;
-    const cover = kind === "epub" ? await extractEpubCover(buf) : await extractPdfCover(buf);
-    if (cover) await putCover(bookId, cover);
-  } catch {
-    /* 没封面就退回占位卡片 */
+async function unlinkComponentLinks(bookId: string): Promise<void> {
+  const resolved = findComponentByBookId(bookId);
+  const comp = resolved && "memberBookIds" in resolved ? resolved : undefined;
+  if (!comp) return;
+  if (comp.deleted) { alert("已从所有设备删除的组件需先恢复，才能取消同书合并。"); return; }
+  const links = listWorkLinks(bookId);
+  if (!links.length) { alert("当前组件没有可撤销的同书链接。"); return; }
+  if (!window.confirm(`取消该组件的 ${links.length} 条“同一本”链接？`)) return;
+  for (const link of links) {
+    try { await unlinkSameWork(link.bookIdA, link.bookIdB); }
+    catch (error) { alert(`取消合并失败：${error instanceof Error ? error.message : String(error)}`); return; }
   }
-
-  await upsertBook({
-    id: bookId,
-    title: name.replace(/\.(epub|pdf)$/i, ""),
-    author: "",
-    kind,
-    size: info.size,
-    addedAt: Date.now(),
-    mtime: info.mtime,
-    filePath: info.path,
-    sourcePath: src,
-  });
   renderShelf();
-  hideToast();
-  await openBook(bookId, undefined, prefetchedBytes);
+}
+
+function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement): void {
+  const items = [
+    {
+      label: "从所有设备删除（保留批注）",
+      on: false,
+      run: () => {
+        if (!window.confirm(`从所有设备删除《${book.title}》？\n所有设备都会隐藏这本书，批注与进度默认保留。`)) return;
+        void (async () => {
+          try {
+            const resolved = findComponentByBookId(book.id);
+            const comp = resolved && "memberBookIds" in resolved ? resolved : undefined;
+            if (comp && currentId && comp.memberBookIds.includes(currentId)) closeReader();
+            await deleteBookEverywhere(book.id);
+            for (const id of comp?.memberBookIds ?? [book.id]) revokeCover(id);
+            selectedIds.delete(book.id);
+            renderShelf();
+          } catch (error) {
+            alert(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+          }
+        })();
+      },
+    },
+    {
+      label: "添加为本书另一版本…",
+      on: false,
+      run: () => { void addAsAnotherVersion(book.id); },
+    },
+    {
+      label: "与其他书视为同一本…",
+      on: false,
+      run: () => { void pickAndConfirmSameWork(book.id); },
+    },
+    {
+      label: "取消视为同一本",
+      on: false,
+      run: () => { void unlinkComponentLinks(book.id); },
+    },
+    {
+      label: "移除本机副本",
+      on: false,
+      run: () => {
+        if (prefs.confirmRemove && !window.confirm(`从本机移除《${book.title}》？本机副本会被删除。`)) return;
+        void (async () => {
+          if (currentId === book.id) closeReader();
+          await removeLocalBook(book.id);
+          revokeCover(book.id);
+          selectedIds.delete(book.id);
+          renderShelf();
+        })();
+      },
+    },
+  ];
+  openLibMenu(anchorEl, items);
 }
 
 filePicker.addEventListener("change", async () => {
@@ -1833,34 +2196,29 @@ moreMenu.addEventListener("click", (e) => {
     toggleSettings();
   } else if (act === "rename") {
     openRename();
+  } else if (act === "add-edition") {
+    if (currentId) void addAsAnotherVersion(currentId);
   }
 });
 
 /* ---------------- 启动 ---------------- */
 
-/** 「下载」= 本机文件还在；文件被外部删掉时这里会标 false */
+/** 「下载」= 本机 edition 文件还在；文件被外部删掉时这里会标 false */
 async function refreshAvailability(): Promise<void> {
-  const books = listBooks();
-  if (!isTauri) {
-    for (const b of books) fileOk.set(b.id, true);
-    return;
-  }
-  try {
-    const fs: any = await import("@tauri-apps/plugin-fs");
-    const path: any = await import("@tauri-apps/api/path");
-    const base: string = await path.appDataDir();
-    const dir = `${base.replace(/[\\/]+$/, "")}/books`;
-    await Promise.all(
-      books.map(async (b) => {
-        try {
-          fileOk.set(b.id, await fs.exists(`${dir}/${b.id}.${b.kind}`));
-        } catch {
-          fileOk.set(b.id, false);
-        }
-      }),
-    );
-  } catch {
-    for (const b of books) fileOk.set(b.id, true);
+  try { await refreshStorageAvailability(); } catch { /* 存储未就绪时保留旧状态 */ }
+  for (const b of listBooks()) {
+    if (b.syncable) {
+      fileOk.set(b.id, Boolean((b.editions ?? []).some((e) => e.availability === "local")));
+    } else if (b.filePath && isTauri) {
+      try {
+        const fs: any = await import("@tauri-apps/plugin-fs");
+        fileOk.set(b.id, await fs.exists(b.filePath));
+      } catch {
+        fileOk.set(b.id, false);
+      }
+    } else {
+      fileOk.set(b.id, true);
+    }
   }
 }
 
@@ -1902,6 +2260,9 @@ async function boot(): Promise<void> {
     handle: annHandle,
     percent: () => lastPercent,
     chapterPath: (label) => chapterPath(label),
+    editionFileHash: () => listBooks().find((b) => b.id === currentId)?.activeEditionHash
+      ?? listBooks().find((b) => b.id === currentId)?.editions?.[0]?.fileHash
+      ?? null,
   });
   initListeningUI({
     current: () => {
@@ -1931,7 +2292,29 @@ async function boot(): Promise<void> {
     const recent = lastRead();
     if (recent) void openBook(recent.id);
   });
-  (window as any).__tauriview = { importBytes, openBook, listBooks, showLibrary, measureEpubPages };
+  const resetDeviceBtn = document.getElementById("setResetDevice") as HTMLButtonElement | null;
+  const deviceIdLabel = document.getElementById("setDeviceIdValue");
+  const syncDeviceLabel = () => {
+    if (deviceIdLabel) deviceIdLabel.textContent = `当前设备标识：${getDeviceId() ?? "未初始化"}`;
+  };
+  syncDeviceLabel();
+  resetDeviceBtn?.addEventListener("click", () => {
+    void (async () => {
+      if (!window.confirm("重置设备标识？\n旧设备的分片与统计会保留并继续合并，之后本机写入使用新设备标识。")) return;
+      const id = await resetDeviceId();
+      await initStats();
+      await refreshAvailability();
+      renderShelf();
+      syncDeviceLabel();
+      alert(`设备标识已重置：${id}`);
+    })().catch((error) => alert(`重置失败：${error instanceof Error ? error.message : String(error)}`));
+  });
+  (window as any).__tauriview = {
+    importBytes, openBook, listBooks, showLibrary, measureEpubPages, getBookComponents,
+    loadBookSyncView, removeLocalBook, restoreLocalBook, deleteBookEverywhere,
+    restoreBookEverywhere, confirmSameWork, unlinkSameWork, resetDeviceId, getDeviceId,
+    addAsAnotherVersion, flushStorage,
+  };
 
   // 先订阅，再取出冷启动期间到达的文件。Finder 一次可以交给应用多本书。
   if (isTauri) {

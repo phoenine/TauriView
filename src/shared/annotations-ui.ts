@@ -8,12 +8,19 @@ import {
   Highlight,
   Bookmark,
   loadAnnotations,
-  saveAnnotations,
   loadBookmarks,
-  saveBookmarks,
-  newId,
   listBooks,
+  createAnnotation,
+  editAnnotation,
+  deleteAnnotation,
+  mergeAnnotationVersions,
+  confirmDeleteConflict,
+  addBookmark,
+  removeBookmark,
+  retryRelocation,
+  setManualPlacement,
 } from "./storage";
+import type { Anchor } from "./sync/schema";
 import { HIGHLIGHT_COLORS, type HighlightClickHit } from "./reader/theme";
 import { renderNoteMarkdown } from "./note-markdown";
 import type { ReadingAnchor } from "./ai/context";
@@ -27,6 +34,7 @@ export interface AnnHandle {
   currentLabel(): string;
   cfi(): string;
   percentFor?(cfi: string): number;
+  capturePointAnchor?(): Anchor | undefined;
 }
 
 export interface AnnCtx {
@@ -39,6 +47,8 @@ export interface AnnCtx {
   percent(): number;
   /** 目录面包屑（「第2章 他不是懒孩子 › 疯狂的麦卡锡」） */
   chapterPath(label?: string): string;
+  /** 当前打开的 edition fileHash（用于待定位重试/手动定位） */
+  editionFileHash?(): string | null;
 }
 
 type Filter = "all" | "hl" | "note" | "bm";
@@ -134,13 +144,11 @@ let filter: Filter = "all";
 /** 标注视图：只看收藏的条目（星标按钮切换） */
 let favOnly = false;
 let sortDesc = true;
-type PendingSelection = Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext">;
+type PendingSelection = Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { anchor?: Anchor };
 let pending: PendingSelection | null = null;
 /** 浮动工具栏当前对应的已有高亮 id（点击已有高亮时有值，新选区时为 null） */
 let activeHighlightId: string | null = null;
 let editing: string | null = null;
-let dirtyHl = false;
-let dirtyBm = false;
 let wired = false;
 let loadVersion = 0;
 
@@ -158,8 +166,6 @@ export async function annLoadFor(id: string): Promise<Highlight[]> {
   bookId = id;
   highlights = loadedHighlights;
   bookmarks = loadedBookmarks;
-  dirtyHl = false;
-  dirtyBm = false;
   renderCount();
   if (!panel.hidden) render();
   return highlights;
@@ -173,8 +179,6 @@ export function annClear(): void {
   bookId = null;
   highlights = [];
   bookmarks = [];
-  dirtyHl = false;
-  dirtyBm = false;
   pending = null;
   activeHighlightId = null;
   editing = null;
@@ -249,7 +253,7 @@ function showBarAt(rect: { left: number; top: number; width: number; height: num
 export function annOnSelect(sel: PendingSelection & { rect: { left: number; top: number; width: number; height: number } }): void {
   if (!sel.cfi || !sel.text) return;
   hidePreview();
-  pending = { cfi: sel.cfi, text: sel.text, passage: sel.passage, loadPassage: sel.loadPassage, loadContext: sel.loadContext };
+  pending = { cfi: sel.cfi, text: sel.text, passage: sel.passage, loadPassage: sel.loadPassage, loadContext: sel.loadContext, anchor: sel.anchor };
   activeHighlightId = null;
   editing = null;
   showBarAt(sel.rect);
@@ -274,6 +278,7 @@ export function annOnClick(hit: string | HighlightClickHit): void {
     text: h.text,
     loadPassage: payload.loadPassage,
     loadContext: payload.loadContext,
+    anchor: h.sync?.anchor,
   };
   showBarAt(payload.rect, h.color);
 }
@@ -302,16 +307,39 @@ function renderCount(): void {
   bmCount.hidden = bookmarks.length === 0;
 }
 
-function persistHighlights(): void {
-  if (!bookId || !dirtyHl) return;
-  dirtyHl = false;
-  void saveAnnotations(bookId, highlights).catch(() => { dirtyHl = true; });
+function baseRevIdsFor(h: Highlight): string[] {
+  if (h.sync?.conflict?.heads?.length) return [...h.sync.conflict.heads];
+  return (h.sync?.noteVersions ?? []).map((v) => v.revId);
 }
 
-function persistBookmarks(): void {
-  if (!bookId || !dirtyBm) return;
-  dirtyBm = false;
-  void saveBookmarks(bookId, bookmarks);
+function replaceHighlight(updated: Highlight, oldId?: string): void {
+  let index = highlights.findIndex((h) => h.id === updated.id);
+  if (index < 0 && oldId) index = highlights.findIndex((h) => h.id === oldId);
+  if (index < 0) {
+    index = highlights.findIndex((h) =>
+      (updated.sync?.aliases ?? []).includes(h.id) || (h.sync?.aliases ?? []).includes(updated.id));
+  }
+  if (index >= 0) highlights[index] = updated;
+  else highlights.push(updated);
+}
+
+function showActionError(error: unknown): void {
+  console.error(error);
+  try { window.alert(error instanceof Error ? error.message : String(error)); } catch { /* ignore */ }
+}
+
+function reasonLabel(reason?: string): string {
+  switch (reason) {
+    case "edition-missing": return "等待文件下载";
+    case "chapter-missing": return "目标版本没有对应章节";
+    case "chapter-unreadable": return "章节无法读取";
+    case "invalid-cfi": return "原位置 CFI 失效";
+    case "text-not-found": return "原文未找到";
+    case "ambiguous-context": return "上下文无法唯一确定";
+    case "ambiguous-occurrence": return "原文出现多次无法消歧";
+    case "insufficient-anchor": return "锚点信息不足";
+    default: return "无法定位";
+  }
 }
 
 function percentOf(cfi: string, fallback?: number): number {
@@ -319,51 +347,59 @@ function percentOf(cfi: string, fallback?: number): number {
   return typeof live === "number" && live > 0 ? live : (fallback ?? 0);
 }
 
-function createHighlight(color: string, note?: string): Highlight | null {
-  if (!pending) return null;
-  const h: Highlight = {
-    id: newId(),
-    cfi: pending.cfi,
-    text: pending.text,
-    color,
-    note: note?.trim() || undefined,
-    chapter: ctx?.handle()?.currentLabel() || undefined,
-    percent: ctx?.percent() ?? 0,
-    createdAt: Date.now(),
-  };
-  highlights.push(h);
-  ctx?.handle()?.addHighlight(h);
-  dirtyHl = true;
-  persistHighlights();
-  renderCount();
-  if (!panel.hidden) render();
-  pending = null;
-  return h;
+async function createHighlight(color: string, note?: string): Promise<Highlight | null> {
+  if (!pending || !bookId) return null;
+  const captured = pending;
+  if (!captured.anchor) {
+    showActionError(new Error("无法创建同步批注：选区锚点采集失败，请重新选择文本。"));
+    return null;
+  }
+  try {
+    const created = await createAnnotation(bookId, {
+      anchor: captured.anchor,
+      color,
+      note: note?.trim() || undefined,
+      fav: false,
+    });
+    highlights.push(created);
+    ctx?.handle()?.addHighlight(created);
+    renderCount();
+    if (!panel.hidden) render();
+    pending = null;
+    return created;
+  } catch (error) {
+    showActionError(error);
+    return null;
+  }
 }
 
-/** 在当前位置加/取消书签 */
-function toggleBookmarkHere(): void {
+/** 在当前位置加/取消书签（显式 revision API） */
+async function toggleBookmarkHere(): Promise<void> {
   const handle = ctx?.handle();
-  if (!handle) return;
+  if (!handle || !bookId) return;
   const cfi = handle.cfi();
   if (!cfi) return;
-
-  const exist = bookmarks.find((b) => b.cfi === cfi);
-  if (exist) {
-    bookmarks = bookmarks.filter((b) => b.id !== exist.id);
-  } else {
-    bookmarks.push({
-      id: newId(),
-      cfi,
-      chapter: handle.currentLabel(),
-      percent: ctx?.percent() ?? 0,
-      createdAt: Date.now(),
-    });
+  const exist = bookmarks.find((b) => !b.sync?.pending && b.cfi === cfi);
+  try {
+    if (exist) {
+      await removeBookmark(bookId, exist.id, []);
+      bookmarks = bookmarks.filter((b) => b.id !== exist.id);
+    } else {
+      const anchor = handle.capturePointAnchor?.();
+      if (!anchor) {
+        showActionError(new Error("无法采集当前书签锚点，请稍后重试。"));
+        return;
+      }
+      const added = await addBookmark(bookId, anchor);
+      const idx = bookmarks.findIndex((b) => b.id === added.id);
+      if (idx >= 0) bookmarks[idx] = added;
+      else bookmarks.push(added);
+    }
+    renderCount();
+    render();
+  } catch (error) {
+    showActionError(error);
   }
-  dirtyBm = true;
-  persistBookmarks();
-  renderCount();
-  render();
 }
 
 function openNote(h: Highlight): void {
@@ -375,7 +411,9 @@ function openNote(h: Highlight): void {
   noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
   noteQuote.textContent = h.text;
   noteQuote.scrollTop = 0;
-  noteInput.value = h.note ?? "";
+  noteInput.value = h.sync?.conflict
+    ? (h.sync.noteVersions ?? []).map((v) => v.note ?? "").filter((n) => n.trim().length > 0).join("\n\n")
+    : (h.note ?? "");
   noteInput.scrollTop = 0;
   $<HTMLElement>("#noteDelete").hidden = false;
   noteBox.hidden = false;
@@ -419,7 +457,8 @@ function render(): void {
     for (const b of bookmarks) rows.push({ at: b.createdAt, build: () => bookmarkRow(b) });
   } else {
     for (const h of highlights) {
-      const isNote = !!h.note;
+      const isNote = Boolean(h.note) || h.sync?.conflict?.kind === "note-diverged"
+        || Boolean(h.sync?.noteVersions?.some((v) => v.note));
       if (filter === "note" && !isNote) continue;
       if (filter === "hl" && isNote) continue;
       if (favOnly && !h.fav) continue;
@@ -463,11 +502,147 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
   text.textContent = h.text;
   body.appendChild(text);
 
+  const stop = (fn: () => void) => (e: MouseEvent) => { e.stopPropagation(); fn(); };
+
   if (h.note) {
     const note = document.createElement("div");
     note.className = "mark-note";
     renderNoteMarkdown(note, h.note);
     body.appendChild(note);
+  }
+
+  if (h.sync?.conflict) {
+    const conflict = h.sync.conflict;
+    const box = document.createElement("div");
+    box.className = "mark-conflict";
+    const label = document.createElement("b");
+    label.textContent = conflict.kind === "delete-vs-edit"
+      ? "冲突：另一端已删除，这条批注仍被修改"
+      : "笔记分歧：请选择版本或手动合并";
+    box.appendChild(label);
+    const versions = h.sync.noteVersions ?? [];
+    for (const version of versions) {
+      const row = document.createElement("div");
+      row.className = "mark-version";
+      const content = document.createElement("span");
+      content.textContent = version.note && version.note.length > 0 ? version.note : "（无笔记）";
+      row.appendChild(content);
+      if (conflict.kind === "note-diverged" && bookId) {
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.textContent = "选用此版本";
+        pick.addEventListener("click", stop(() => {
+          if (!bookId) return;
+          void mergeAnnotationVersions(bookId, h.id, {
+            note: version.note ?? "",
+            color: h.color,
+            fav: Boolean(h.fav),
+          }, conflict.heads).then((updated) => {
+            replaceHighlight(updated, h.id);
+            ctx?.handle()?.addHighlight(updated);
+            renderCount();
+            if (!panel.hidden) render();
+          }).catch(showActionError);
+        }));
+        row.appendChild(pick);
+      }
+      box.appendChild(row);
+    }
+    const actions = document.createElement("div");
+    actions.className = "mark-conflict-actions";
+    const addAction = (labelText: string, fn: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = labelText;
+      b.addEventListener("click", stop(fn));
+      actions.appendChild(b);
+    };
+    if (conflict.kind === "delete-vs-edit") {
+      addAction("保留修改", () => {
+        if (!bookId) return;
+        void confirmDeleteConflict(bookId, h.id, "keep-edit").then(async () => {
+          if (!bookId) return;
+          highlights = await loadAnnotations(bookId);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
+      });
+      addAction("确认删除", () => {
+        if (!bookId) return;
+        void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
+          ctx?.handle()?.removeHighlight(h);
+          if (!bookId) return;
+          highlights = await loadAnnotations(bookId);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
+      });
+    } else {
+      addAction("合并编辑", () => openNote(h));
+      addAction("确认删除", () => {
+        if (!bookId) return;
+        void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
+          ctx?.handle()?.removeHighlight(h);
+          if (!bookId) return;
+          highlights = await loadAnnotations(bookId);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
+      });
+    }
+    box.appendChild(actions);
+    body.appendChild(box);
+  }
+
+  if (h.sync?.pending) {
+    const box = document.createElement("div");
+    box.className = "mark-pending";
+    const label = document.createElement("b");
+    label.textContent = `待定位 · ${reasonLabel(h.sync.pendingReason)}`;
+    box.appendChild(label);
+    const anchor = h.sync.anchor;
+    const ctxText = document.createElement("div");
+    ctxText.className = "mark-pending-context";
+    const context = [anchor.contextBefore, `[${anchor.quote || "点"} ]`, anchor.contextAfter].filter(Boolean).join(" ");
+    ctxText.textContent = context;
+    box.appendChild(ctxText);
+    const actions = document.createElement("div");
+    actions.className = "mark-conflict-actions";
+    const edition = ctx?.editionFileHash?.() ?? Object.keys(h.sync.placements ?? {})[0] ?? null;
+    const addAction = (labelText: string, fn: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = labelText;
+      b.addEventListener("click", stop(fn));
+      actions.appendChild(b);
+    };
+    if (bookId && edition) {
+      addAction("重新定位", () => {
+        if (!bookId || !edition) return;
+        void retryRelocation(bookId, h.id, edition).then(async () => {
+          if (!bookId) return;
+          highlights = await loadAnnotations(bookId);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
+      });
+      addAction("手动定位", () => {
+        if (!bookId || !edition) return;
+        let cfi: string | null = null;
+        try { cfi = window.prompt("输入手动定位 CFI", anchor.originCfi ?? ""); } catch { cfi = null; }
+        if (!cfi || !cfi.trim()) return;
+        void setManualPlacement(bookId, h.id, edition, cfi.trim()).then(async () => {
+          if (!bookId) return;
+          highlights = await loadAnnotations(bookId);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
+      });
+    } else {
+      addAction("稍后再说", () => hideNote());
+    }
+    box.appendChild(actions);
+    body.appendChild(box);
   }
 
   const sub = document.createElement("div");
@@ -490,14 +665,17 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
   star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
   star.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (!bookId) return;
     const target = highlights.find((x) => x.id === h.id);
     if (!target) return;
-    target.fav = !target.fav;
-    star.classList.toggle("on", !!target.fav);
-    star.title = target.fav ? "取消收藏" : "收藏这条标注";
-    dirtyHl = true;
-    persistHighlights();
-    if (favOnly) render();
+    const nextFav = !target.fav;
+    void editAnnotation(bookId, target.id, { fav: nextFav }, baseRevIdsFor(target)).then((updated) => {
+      replaceHighlight(updated, target.id);
+      ctx?.handle()?.addHighlight(updated);
+      if (favOnly) { if (!panel.hidden) render(); return; }
+      star.classList.toggle("on", Boolean(updated.fav));
+      star.title = updated.fav ? "取消收藏" : "收藏这条标注";
+    }).catch(showActionError);
   });
 
   const del = document.createElement("button");
@@ -506,16 +684,23 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
   del.textContent = "✕";
   del.addEventListener("click", (e) => {
     e.stopPropagation();
-    highlights = highlights.filter((x) => x.id !== h.id);
-    ctx?.handle()?.removeHighlight(h);
-    dirtyHl = true;
-    persistHighlights();
-    renderCount();
-    render();
+    if (!bookId) return;
+    if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
+    void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
+      highlights = highlights.filter((x) => x.id !== h.id);
+      ctx?.handle()?.removeHighlight(h);
+      renderCount();
+      if (!panel.hidden) render();
+    }).catch(showActionError);
   });
 
   li.append(badge, body, pct, star, del);
   li.addEventListener("click", () => {
+    if (h.sync?.pending || h.sync?.conflict) {
+      openNote(h);
+      return;
+    }
+    if (!h.cfi) return;
     ctx?.handle()?.display(h.cfi);
     panel.hidden = true;
   });
@@ -534,8 +719,6 @@ function bookmarkRow(b: Bookmark): HTMLElement {
   const body = document.createElement("div");
   body.className = "mark-body";
 
-  // 书签行只放位置信息：章节路径 + 读到百分之多少（不再重复写「书签」二字，
-  // 图标已经说明类型；也不能混进高亮的原文）
   const pctValue = Math.round(percentOf(b.cfi, b.percent) * 100);
 
   const text = document.createElement("div");
@@ -545,14 +728,22 @@ function bookmarkRow(b: Bookmark): HTMLElement {
 
   const sub = document.createElement("div");
   sub.className = "mark-sub";
-  sub.textContent = `读到 ${pctValue}%`;
+  sub.textContent = b.sync?.pending
+    ? `待定位 · ${reasonLabel(b.sync.pendingReason)}`
+    : `读到 ${pctValue}%`;
   body.appendChild(sub);
+
+  if (b.sync?.deleteConflict) {
+    const warn = document.createElement("div");
+    warn.className = "mark-conflict";
+    warn.textContent = "另一设备曾删除这个书签，已保留。再次删除将覆盖该删除记录。";
+    body.appendChild(warn);
+  }
 
   const time = document.createElement("div");
   time.className = "mark-time";
   time.textContent = ymd(b.createdAt);
   body.appendChild(time);
-
 
   const del = document.createElement("button");
   del.className = "mark-del";
@@ -560,15 +751,17 @@ function bookmarkRow(b: Bookmark): HTMLElement {
   del.textContent = "✕";
   del.addEventListener("click", (e) => {
     e.stopPropagation();
-    bookmarks = bookmarks.filter((x) => x.id !== b.id);
-    dirtyBm = true;
-    persistBookmarks();
-    renderCount();
-    render();
+    if (!bookId) return;
+    void removeBookmark(bookId, b.id, []).then(() => {
+      bookmarks = bookmarks.filter((x) => x.id !== b.id);
+      renderCount();
+      if (!panel.hidden) render();
+    }).catch(showActionError);
   });
 
   li.append(badge, body, del);
   li.addEventListener("click", () => {
+    if (b.sync?.pending || !b.cfi) return;
     ctx?.handle()?.display(b.cfi);
     panel.hidden = true;
   });
@@ -605,19 +798,19 @@ function wireOnce(): void {
       const color = dot.dataset.color || "1";
       if (activeHighlightId) {
         const h = highlights.find((x) => x.id === activeHighlightId);
-        if (h && h.color !== color) {
-          h.color = color;
-          h.updatedAt = Date.now();
-          ctx?.handle()?.addHighlight(h);
-          dirtyHl = true;
-          persistHighlights();
-          if (!panel.hidden) render();
+        if (h && h.color !== color && bookId) {
+          const targetId = h.id;
+          void editAnnotation(bookId, targetId, { color }, baseRevIdsFor(h)).then((updated) => {
+            replaceHighlight(updated, targetId);
+            ctx?.handle()?.addHighlight(updated);
+            if (!panel.hidden) render();
+          }).catch(showActionError);
         }
         hideBar();
         pending = null;
         return;
       }
-      createHighlight(color);
+      void createHighlight(color);
       hideBar();
       clearSelection();
     });
@@ -631,34 +824,36 @@ function wireOnce(): void {
       return;
     }
     if (!pending) return;
-    const h = createHighlight("1");
-    if (!h) return;
-    closeReadingAi();
-    closeDictionary();
-    editing = h.id;
-    noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
-    noteQuote.textContent = h.text;
-    noteQuote.scrollTop = 0;
-    noteInput.value = "";
-    noteInput.scrollTop = 0;
-    $<HTMLElement>("#noteDelete").hidden = false;
     hideBar();
     clearSelection();
-    noteBox.hidden = false;
-    noteInput.focus();
+    void createHighlight("1").then((h) => {
+      if (!h) return;
+      closeReadingAi();
+      closeDictionary();
+      editing = h.id;
+      noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
+      noteQuote.textContent = h.text;
+      noteQuote.scrollTop = 0;
+      noteInput.value = "";
+      noteInput.scrollTop = 0;
+      $<HTMLElement>("#noteDelete").hidden = false;
+      noteBox.hidden = false;
+      noteInput.focus();
+    });
   });
 
   document.getElementById("hlDelete")?.addEventListener("click", (e) => {
     e.stopPropagation();
     if (!activeHighlightId) return;
     const h = highlights.find((x) => x.id === activeHighlightId);
-    if (h) {
-      highlights = highlights.filter((x) => x.id !== h.id);
-      ctx?.handle()?.removeHighlight(h);
-      dirtyHl = true;
-      persistHighlights();
-      renderCount();
-      if (!panel.hidden) render();
+    if (h && bookId) {
+      const targetId = h.id;
+      void deleteAnnotation(bookId, targetId, baseRevIdsFor(h)).then(() => {
+        highlights = highlights.filter((x) => x.id !== targetId);
+        ctx?.handle()?.removeHighlight(h);
+        renderCount();
+        if (!panel.hidden) render();
+      }).catch(showActionError);
     }
     pending = null;
     hideBar();
@@ -672,15 +867,21 @@ function wireOnce(): void {
   });
 
   $<HTMLElement>("#noteSave").addEventListener("click", () => {
-    if (editing) {
+    const value = noteInput.value.trim() || undefined;
+    if (editing && bookId) {
       const h = highlights.find((x) => x.id === editing);
       if (h) {
-        h.note = noteInput.value.trim() || undefined;
-        h.updatedAt = Date.now();
-        ctx?.handle()?.addHighlight(h);
-        dirtyHl = true;
-        persistHighlights();
-        if (!panel.hidden) render();
+        const targetId = h.id;
+        const base = baseRevIdsFor(h);
+        const promise = h.sync?.conflict
+          ? mergeAnnotationVersions(bookId, targetId, { note: value ?? "", color: h.color, fav: Boolean(h.fav) }, base)
+          : editAnnotation(bookId, targetId, { note: value }, base);
+        void promise.then((updated) => {
+          replaceHighlight(updated, targetId);
+          ctx?.handle()?.addHighlight(updated);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
       }
     }
     hideNote();
@@ -695,13 +896,16 @@ function wireOnce(): void {
   $<HTMLElement>("#noteDelete").addEventListener("click", () => {
     if (!editing) return;
     const h = highlights.find((x) => x.id === editing);
-    if (h) {
-      highlights = highlights.filter((x) => x.id !== h.id);
-      ctx?.handle()?.removeHighlight(h);
-      dirtyHl = true;
-      persistHighlights();
-      renderCount();
-      if (!panel.hidden) render();
+    if (h && bookId) {
+      const targetId = h.id;
+      if (!h.sync?.conflict || window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) {
+        void deleteAnnotation(bookId, targetId, baseRevIdsFor(h)).then(() => {
+          highlights = highlights.filter((x) => x.id !== targetId);
+          ctx?.handle()?.removeHighlight(h);
+          renderCount();
+          if (!panel.hidden) render();
+        }).catch(showActionError);
+      }
     }
     hideNote();
     editing = null;
@@ -753,19 +957,34 @@ function wireOnce(): void {
     if (bookId !== selection.bookId || ctx?.bookId() !== selection.bookId) {
       throw new Error("已切换图书，请回到原书后重试。");
     }
-    const existing = highlights.find((h) => h.cfi === selection.cfi);
-    const note = existing?.note ? existing.note + `\n\n${label}：\n` + output : `${label}：\n` + output;
-    const highlight: Highlight = existing ? { ...existing, note, updatedAt: Date.now() } : {
-      id: newId(), cfi: selection.cfi, text: selection.text, color: "1", note,
-      chapter: selection.chapter, percent: selection.percent, createdAt: Date.now(),
-    };
-    const next = existing ? highlights.map((h) => h.id === existing.id ? highlight : h) : [...highlights, highlight];
-    if (dictionary) highlight.dictionary = dictionary;
     const version = loadVersion;
-    await saveAnnotations(selection.bookId, next);
-    if (version !== loadVersion) return;
-    highlights = next;
-    ctx?.handle()?.addHighlight(highlight);
+    const selectionAnchor = (selection as any).anchor as Anchor | undefined;
+    const existing = highlights.find((h) => h.cfi === selection.cfi || Boolean(selectionAnchor && h.sync?.anchor
+      && h.sync.anchor.chapterHash === selectionAnchor.chapterHash
+      && h.sync.anchor.quoteHash === selectionAnchor.quoteHash
+      && JSON.stringify(h.sync.anchor.position) === JSON.stringify(selectionAnchor.position)));
+    const suffix = `${label}：\n` + output;
+    if (existing) {
+      const nextNote = existing.note ? existing.note + "\n\n" + suffix : suffix;
+      const updated = await editAnnotation(selection.bookId, existing.id, {
+        note: nextNote,
+        ...(dictionary ? { dictionary } : {}),
+      }, baseRevIdsFor(existing));
+      if (version !== loadVersion) return;
+      replaceHighlight(updated, existing.id);
+      ctx?.handle()?.addHighlight(updated);
+    } else {
+      if (!selectionAnchor) throw new Error("无法保存同步批注：选区锚点缺失，请重新选择文本。");
+      const created = await createAnnotation(selection.bookId, {
+        anchor: selectionAnchor,
+        color: "1",
+        note: suffix,
+        ...(dictionary ? { dictionary } : {}),
+      });
+      if (version !== loadVersion) return;
+      highlights.push(created);
+      ctx?.handle()?.addHighlight(created);
+    }
     renderCount();
     if (!panel.hidden) render();
   };

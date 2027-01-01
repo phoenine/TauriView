@@ -1,11 +1,21 @@
 /**
  * 阅读统计：
- *  1. 把每次阅读的时长累加到「日期 → 秒」的账本里（localStorage 同步热写 + Tauri 磁盘 stats.json 持久化）
- *  2. 提供按周期自动落盘、空闲暂停、休眠防跳变、跨午夜拆分、听书保活的会话计时器
- *  3. 提供按天/按周/按月的整理工具，给首页「今日阅读」与「阅读见解」页用
+ *  1. 本机热账本 localStorage["tauriview.readseconds"] 只保存本设备每日秒数；
+ *     addReadingRange/initStats 只累加/落盘本机桶（libs/storage 的 books/sync/stats/<deviceId>.json）
+ *  2. loadSeconds() 返回跨设备合并合计（其他设备求和 + max(本机桶, localStorage)），用于 UI 展示
+ *  3. 提供会话计时器与按天/周/月统计整理工具
  */
 
-import { loadReadingStats, saveReadingStats } from "./storage";
+import * as storage from "./storage";
+import type { ReadingStatsMerge } from "./sync/schema";
+
+function isValidCalendarDate(key: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const [y, m, d] = key.split("-").map(Number);
+  if (y < 1970 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
 
 const SECONDS_KEY = "tauriview.readseconds";
 const MAX_DIRECT_MS = 12 * 60 * 60 * 1000;
@@ -23,7 +33,7 @@ function sanitizeLog(raw: unknown): SecondsLog {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: SecondsLog = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+    if (!isValidCalendarDate(k)) continue;
     const sec = Math.floor(Number(v));
     if (Number.isFinite(sec) && sec > 0) out[k] = sec;
   }
@@ -39,59 +49,133 @@ function readLocalSeconds(): SecondsLog {
   }
 }
 
-let cachedLog: SecondsLog | null = null;
+/** 本机桶镜像（books/sync/stats/<deviceId>.json）；只用于本机累加账本 */
+let cachedOwn: SecondsLog | null = null;
+/** 跨设备合并缓存（initStats / 同步刷新时重建）；不写回本机桶 */
+let mergedCache: ReadingStatsMerge | null = null;
 let diskSyncTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingDiskSnapshot: SecondsLog | null = null;
 
-export function loadSeconds(): SecondsLog {
+/** 本机累加底账：max(本机桶, localStorage 热账本) */
+export function loadOwnSeconds(): SecondsLog {
   const local = readLocalSeconds();
-  if (!cachedLog) return local;
-  const merged: SecondsLog = { ...cachedLog };
+  if (!cachedOwn) return local;
+  const merged: SecondsLog = { ...cachedOwn };
   for (const [k, v] of Object.entries(local)) {
     merged[k] = Math.max(merged[k] ?? 0, v);
   }
   return merged;
 }
 
+function maxLogs(a: SecondsLog, b: SecondsLog): SecondsLog {
+  const out: SecondsLog = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = Math.max(out[k] ?? 0, v);
+  return out;
+}
+
+/**
+ * UI 展示用跨设备每日合计（只读合并视图）。
+ * 其他设备按日期求和；本设备取 max(本机分片/合并桶, localStorage 热账本)。
+ */
+export function loadSeconds(): SecondsLog {
+  const local = readLocalSeconds();
+  if (mergedCache && typeof (storage as any).getDeviceId === "function") {
+    const ownDeviceId = (storage as any).getDeviceId() as string | null;
+    if (ownDeviceId) {
+      const other: SecondsLog = {};
+      for (const [deviceId, days] of Object.entries(mergedCache.byDevice ?? {})) {
+        if (deviceId === ownDeviceId) continue;
+        for (const [date, sec] of Object.entries(days ?? {})) {
+          if (!isValidCalendarDate(date)) continue;
+          const n = Math.floor(Number(sec));
+          if (!Number.isFinite(n) || n <= 0) continue;
+          other[date] = (other[date] ?? 0) + n;
+        }
+      }
+      const own = maxLogs(maxLogs(mergedCache.byDevice?.[ownDeviceId] ?? {}, cachedOwn ?? {}), local);
+      const out: SecondsLog = { ...other };
+      for (const [date, sec] of Object.entries(own)) out[date] = (out[date] ?? 0) + sec;
+      return out;
+    }
+  }
+  return loadOwnSeconds();
+}
+
+function updateMergedOwnCache(clean: SecondsLog): void {
+  if (!mergedCache || typeof (storage as any).getDeviceId !== "function") return;
+  const ownDeviceId = (storage as any).getDeviceId() as string | null;
+  if (!ownDeviceId) return;
+  const prev = mergedCache.byDevice?.[ownDeviceId] ?? {};
+  const next = maxLogs(prev, clean);
+  mergedCache.byDevice = { ...(mergedCache.byDevice ?? {}), [ownDeviceId]: next };
+  // recompute shared totalByDate for any consumer holding the cache
+  const total: SecondsLog = {};
+  for (const days of Object.values(mergedCache.byDevice)) {
+    for (const [date, sec] of Object.entries(days ?? {})) total[date] = (total[date] ?? 0) + sec;
+  }
+  const sorted: SecondsLog = {};
+  for (const k of Object.keys(total).sort()) sorted[k] = total[k];
+  mergedCache.totalByDate = sorted;
+}
+
 function persistDiskSoon(snapshot: SecondsLog): void {
+  pendingDiskSnapshot = snapshot;
   if (typeof setTimeout === "function") {
     if (diskSyncTimer !== undefined) clearTimeout(diskSyncTimer);
     diskSyncTimer = setTimeout(() => {
       diskSyncTimer = undefined;
-      void saveReadingStats(snapshot).catch(() => { /* 磁盘写入失败时仍保留 localStorage */ });
+      const snap = pendingDiskSnapshot;
+      pendingDiskSnapshot = null;
+      if (snap) void storage.saveReadingStats(snap).catch(() => { /* 磁盘写入失败时仍保留 localStorage */ });
     }, 300);
     return;
   }
-  void saveReadingStats(snapshot).catch(() => {});
+  pendingDiskSnapshot = null;
+  void storage.saveReadingStats(snapshot).catch(() => {});
 }
 
 function saveSeconds(log: SecondsLog, immediateDisk = false): void {
   const clean = sanitizeLog(log);
-  cachedLog = { ...clean };
+  cachedOwn = { ...clean };
   try {
     localStorage.setItem(SECONDS_KEY, JSON.stringify(clean));
   } catch {
     /* localStorage 不可用时仍保留内存与磁盘同步 */
   }
+  updateMergedOwnCache(clean);
   if (immediateDisk) {
     if (diskSyncTimer !== undefined) {
       clearTimeout(diskSyncTimer);
       diskSyncTimer = undefined;
     }
-    void saveReadingStats(clean).catch(() => {});
+    pendingDiskSnapshot = null;
+    void storage.saveReadingStats(clean).catch(() => {});
   } else {
     persistDiskSoon(clean);
   }
 }
 
-/** 启动时合并本地 localStorage 与磁盘 stats.json（按天取较大值，避免数据丢失） */
+/** 强制把防抖中的本机统计写入本机桶（flushStorage / 关窗前调用） */
+export async function flushStats(): Promise<void> {
+  if (diskSyncTimer !== undefined) {
+    clearTimeout(diskSyncTimer);
+    diskSyncTimer = undefined;
+  }
+  const snap = pendingDiskSnapshot;
+  pendingDiskSnapshot = null;
+  if (snap) await storage.saveReadingStats(snap).catch(() => {});
+}
+
+if (typeof (storage as any).__registerFlushHook === "function") {
+  (storage as any).__registerFlushHook(() => flushStats());
+}
+
+/** 启动时合并本地 localStorage 与磁盘本机桶（按天取较大值，避免数据丢失），并刷新跨设备合并缓存 */
 export async function initStats(): Promise<void> {
   const local = readLocalSeconds();
-  const disk = sanitizeLog(await loadReadingStats().catch(() => ({})));
-  const merged: SecondsLog = { ...disk };
-  for (const [k, v] of Object.entries(local)) {
-    merged[k] = Math.max(merged[k] ?? 0, v);
-  }
-  cachedLog = { ...merged };
+  const disk = sanitizeLog(await storage.loadReadingStats().catch(() => ({})));
+  const merged = maxLogs(disk, local);
+  cachedOwn = { ...merged };
   let localDiff = false;
   let diskDiff = false;
   for (const [k, v] of Object.entries(merged)) {
@@ -101,20 +185,30 @@ export async function initStats(): Promise<void> {
   if (localDiff) {
     try {
       localStorage.setItem(SECONDS_KEY, JSON.stringify(merged));
+      if (localStorage.getItem(SECONDS_KEY) !== null) {
+        for (const k of Object.keys(local)) if (!(k in merged)) localDiff = true;
+      }
     } catch { /* 忽略 */ }
   }
   if (diskDiff) {
-    void saveReadingStats(merged).catch(() => {});
+    await storage.saveReadingStats(merged).catch(() => {});
+  }
+  if (typeof (storage as any).loadMergedReadingStats === "function") {
+    try {
+      mergedCache = await (storage as any).loadMergedReadingStats() as ReadingStatsMerge;
+    } catch {
+      mergedCache = null;
+    }
   }
 }
 
-/** 累加一次阅读时长（毫秒）；跨午夜按本地日期自动拆分 */
+/** 累加一次阅读时长（毫秒）到本机账本（绝不使用 loadSeconds 的跨设备合计作底账）；跨午夜按本地日期拆分 */
 export function addReadingRange(startMs: number, endMs: number, immediateDisk = false): number {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return 0;
   const totalMs = endMs - startMs;
   if (totalMs < 1000 || totalMs > MAX_DIRECT_MS) return 0;
 
-  const log = loadSeconds();
+  const log = loadOwnSeconds();
   let cursor = startMs;
   let addedSec = 0;
 

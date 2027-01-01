@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("typescript");
+const { createLoader } = require("./helpers/load-ts-module.cjs");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -22,55 +23,127 @@ function functions(file, names) {
   return source.statements.filter((node) => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
     .map((node) => node.getFullText(source).replace(/^export /m, "")).join("\n");
 }
+function nativeMockFs(disk, overrides = {}) {
+  const keysUnder = (dir) => [...disk.keys()].filter((k) => k.startsWith(`${dir}/`)).map((k) => k.slice(dir.length + 1));
+  return {
+    mkdir: async () => {},
+    exists: async (p) => disk.has(p) || [...disk.keys()].some((k) => k.startsWith(`${p}/`)),
+    readTextFile: async (p) => {
+      if (!disk.has(p)) throw new Error(`missing ${p}`);
+      const v = disk.get(p);
+      return typeof v === "string" ? v : Buffer.from(v).toString("utf8");
+    },
+    readFile: async (p) => {
+      const v = disk.get(p);
+      return typeof v === "string" ? new TextEncoder().encode(v) : new Uint8Array(v);
+    },
+    writeTextFile: async (p, data) => { disk.set(p, data); },
+    writeFile: async (p, data) => { disk.set(p, data); },
+    rename: async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); },
+    remove: async (p) => {
+      disk.delete(p);
+      for (const k of [...disk.keys()]) if (k.startsWith(`${p}/`)) disk.delete(k);
+    },
+    readDir: async (dir) => {
+      const names = new Set();
+      for (const rest of keysUnder(dir)) names.add(rest.split("/")[0]);
+      return [...names].map((name) => ({
+        name,
+        isDirectory: keysUnder(`${dir}/${name}`).length > 0 || !disk.has(`${dir}/${name}`),
+        isFile: disk.has(`${dir}/${name}`),
+        isSymlink: false,
+      }));
+    },
+    copyFile: async (from, to) => { disk.set(to, disk.get(from)); },
+    stat: async (p) => {
+      if (!disk.has(p)) {
+        if (keysUnder(p).length) return { size: 0, isFile: false, isDirectory: true };
+        throw new Error(`missing ${p}`);
+      }
+      const v = disk.get(p);
+      const size = typeof v === "string" ? new TextEncoder().encode(v).length : v?.byteLength ?? 0;
+      return { size, isFile: true, isDirectory: false };
+    },
+    ...overrides,
+  };
+}
+
 function storageContext(mockFs) {
-  const context = vm.createContext({ exports: {}, mockFs });
-  const source = read("src/shared/storage.ts")
-    .replace('import { isTauri } from "../platform";', "const isTauri = true;")
-    .replace('await import("@tauri-apps/plugin-fs")', "mockFs")
-    .replace('await import("@tauri-apps/api/path")', '({ appDataDir: async () => "appdata" })');
-  run(source, context);
-  return context.exports;
+  const loader = createLoader({
+    mocks: {
+      "../platform": { isTauri: true, platform: {}, readerHooks: {} },
+      "@tauri-apps/plugin-fs": mockFs,
+      "@tauri-apps/api/path": { appDataDir: async () => "appdata" },
+      "@tauri-apps/api/core": { invoke: async () => { throw new Error("invoke not mocked"); } },
+    },
+  });
+  return loader.load("src/shared/storage.ts");
 }
 
 test("native writes are serialized and publish complete snapshots", async () => {
   const firstWrite = deferred(), entered = deferred();
   const disk = new Map();
-  let calls = 0;
-  const storage = storageContext({
-    mkdir: async () => {}, exists: async () => false,
+  let shardWrites = 0;
+  const fs = nativeMockFs(disk, {
     writeTextFile: async (file, data) => {
-      if (++calls === 1) { entered.resolve(); await firstWrite.promise; }
+      if (file.includes("/books/sync/books/")) {
+        shardWrites++;
+        if (shardWrites === 1) { entered.resolve(); await firstWrite.promise; }
+      }
       disk.set(file, data);
     },
-    rename: async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); },
   });
+  const storage = storageContext(fs);
   await storage.initStorage();
-  const first = storage.setProgress("a", "page-1", 0.1);
+  const bookId = "bk_" + "a".repeat(32);
+  const first = storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.fav = { value: true, hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1 };
+  });
   await entered.promise;
-  const second = storage.setProgress("a", "page-2", 0.2);
+  const second = storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.folder = { value: "Folder", hlc: { wall: 2, counter: 0 }, deviceId: "dev_x", updatedAt: 2 };
+  });
   await tick();
-  assert.equal(calls, 1);
-  assert.equal(disk.has("appdata/books/library.json"), false);
+  assert.equal(shardWrites, 1);
   firstWrite.resolve();
   await Promise.all([first, second]);
-  assert.equal(JSON.parse(disk.get("appdata/books/library.json")).progress.a.loc, "page-2");
+  const shardKey = [...disk.keys()].find((k) => k.includes(`/books/sync/books/${bookId}/`) && k.endsWith(".json"));
+  assert.ok(shardKey);
+  const shard = JSON.parse(disk.get(shardKey));
+  assert.equal(shard.meta.fav.value, true);
+  assert.equal(shard.meta.folder.value, "Folder");
+  assert.equal(shard.meta.deleted, undefined);
+  assert.equal([...disk.keys()].some((k) => k.includes("/library.json")), false);
 });
 
-test("a failed temporary write preserves the library and does not poison the queue", async () => {
-  const disk = new Map([["appdata/books/library.json", "original"]]);
-  let fail = true;
-  const storage = storageContext({
-    mkdir: async () => {},
+test("a failed temporary write preserves the shard and does not poison the queue", async () => {
+  const disk = new Map();
+  let fail = false;
+  const fs = nativeMockFs(disk, {
     writeTextFile: async (file, data) => {
-      if (fail) { fail = false; throw new Error("disk full"); }
+      if (fail && file.includes("/books/sync/books/")) { fail = false; throw new Error("disk full"); }
       disk.set(file, data);
     },
-    rename: async (from, to) => disk.set(to, disk.get(from)),
   });
-  await assert.rejects(storage.setProgress("a", "1", 0.1), /disk full/);
-  assert.equal(disk.get("appdata/books/library.json"), "original");
-  await storage.setProgress("a", "2", 0.2);
-  assert.equal(JSON.parse(disk.get("appdata/books/library.json")).progress.a.loc, "2");
+  const storage = storageContext(fs);
+  await storage.initStorage();
+  const bookId = "bk_" + "b".repeat(32);
+  await storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.folder = { value: "original", hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1 };
+  });
+  const shardKey = [...disk.keys()].find((k) => k.includes(`/books/sync/books/${bookId}/`) && k.endsWith(".json"));
+  const original = disk.get(shardKey);
+  fail = true;
+  await assert.rejects(storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.folder = { value: "broken", hlc: { wall: 2, counter: 0 }, deviceId: "dev_x", updatedAt: 2 };
+  }), /disk full/);
+  assert.equal(disk.get(shardKey), original);
+  await storage.writeOwnBookShard(bookId, (shard) => {
+    shard.meta.fav = { value: true, hlc: { wall: 3, counter: 0 }, deviceId: "dev_x", updatedAt: 3 };
+  });
+  const next = JSON.parse(disk.get(shardKey));
+  assert.equal(next.meta.folder.value, "original");
+  assert.equal(next.meta.fav.value, true);
 });
 
 function element() {
@@ -163,6 +236,8 @@ function mainContext(overrides = {}) {
     setWindowTitle: async () => {}, refreshTocCache() {}, persistTocMap: async () => {},
     renderShelf() {}, renderAnnView: async () => {}, setProgress: async () => {},
     alert(message) { throw new Error(`Unexpected alert: ${message}`); },
+    findComponentByBookId: () => undefined,
+    setRelocationResolver: () => {},
     ...overrides,
   });
   run(functions("src/shared/main.ts", ["openBook", "closeReader", "showLibrary"]), context);
@@ -404,23 +479,37 @@ test("changing only the font invalidates saved page counts", () => {
   assert.equal(signature("system"), signature(""));
 });
 
-test("native close waits for pending library and annotation writes", async () => {
-  const library = deferred(), annotations = deferred();
-  const storage = storageContext({
-    mkdir: async () => {}, exists: async () => false,
-    writeTextFile: file => file.endsWith("/library.json.tmp") ? library.promise : annotations.promise,
-    rename: async () => {},
+test("native close waits for pending shard and link writes", async () => {
+  const shardWrite = deferred(), linkWrite = deferred();
+  const disk = new Map();
+  const fs = nativeMockFs(disk, {
+    writeTextFile: async (file, data) => {
+      if (file.includes("/books/sync/books/")) await shardWrite.promise;
+      else if (file.includes("/books/sync/links/")) await linkWrite.promise;
+      disk.set(file, data);
+    },
   });
+  const storage = storageContext(fs);
   await storage.initStorage();
-  const writes = [storage.setProgress("a", "loc", .5), storage.saveAnnotations("a", [])];
+  const bookId = "bk_" + "c".repeat(32);
+  const writes = [
+    storage.writeOwnBookShard(bookId, (shard) => {
+      shard.meta.fav = { value: true, hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1 };
+    }),
+    storage.appendWorkLink({
+      kind: "confirmed-same-work", id: "wl_" + "1".repeat(32),
+      bookIdA: bookId, bookIdB: "bk_" + "d".repeat(32),
+      hlc: { wall: 1, counter: 0 }, deviceId: "dev_x", updatedAt: 1,
+    }),
+  ];
   let closed = false;
   const close = storage.flushStorage().then(() => { closed = true; });
   await tick();
   assert.equal(closed, false);
-  library.resolve();
+  shardWrite.resolve();
   await tick();
   assert.equal(closed, false);
-  annotations.resolve();
+  linkWrite.resolve();
   await Promise.all([...writes, close]);
   assert.equal(closed, true);
 });
