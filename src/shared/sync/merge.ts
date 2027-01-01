@@ -643,23 +643,66 @@ function collectEntries<T extends AuthoredAnnotationRecord | AuthoredBookmarkRec
   kind: "annotation" | "bookmark",
   diagnostics: string[],
 ): EntryBase[] {
-  const entries: EntryBase[] = [];
+  interface RawEntry {
+    record: T;
+    shardDeviceId: string;
+    shardCanonical: string;
+    dirBookId: BookId;
+  }
+  const byDir = new Map<BookId, RawEntry[]>();
   for (const shard of shards) {
     const records: Array<T> = ((kind === "annotation" ? shard.annotations : shard.bookmarks) ?? []) as Array<T>;
-    const rawRecords = records.filter((r) => r && typeof r.id === "string");
-    const bases = filterPlacementOnly(
-      rawRecords.map((r) => clone(r)),
-      shard.bookId,
-      diagnostics,
-      kind,
-    );
-    for (const record of bases) {
+    for (const raw of records) {
+      if (!raw || typeof raw.id !== "string") {
+        diag(diagnostics, `${kind}-invalid-record`);
+        continue;
+      }
+      const list = byDir.get(shard.bookId) ?? [];
+      list.push({
+        record: clone(raw),
+        shardDeviceId: shard.deviceId,
+        shardCanonical: canonicalJson(shard),
+        dirBookId: shard.bookId,
+      });
+      byDir.set(shard.bookId, list);
+    }
+  }
+  const entries: EntryBase[] = [];
+  for (const [dirBookId, rawList] of [...byDir.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const bases: RawEntry[] = [];
+    const placementOnly: RawEntry[] = [];
+    for (const item of rawList) {
+      const revs = Array.isArray((item.record as any).revisions) ? (item.record as any).revisions : [];
+      if (revs.length === 0) placementOnly.push(item);
+      else bases.push(item);
+    }
+    const sortedBases = bases.slice().sort((a, b) => STRING_COMPARE(canonicalJson(a.record), canonicalJson(b.record)));
+    const findBase = (id: string): RawEntry | undefined =>
+      sortedBases.find((b) => (b.record as any).id === id)
+      ?? sortedBases.find((b) => ((b.record as any).aliases ?? []).includes(id));
+    for (const po of placementOnly.sort((a, b) => STRING_COMPARE(canonicalJson(a.record), canonicalJson(b.record)))) {
+      const base = findBase((po.record as any).id);
+      if (!base) {
+        diag(diagnostics, `${kind}-placement-only-orphan:${dirBookId}:${(po.record as any).id}`);
+        continue;
+      }
+      const baseRecord: any = base.record;
+      const poRecord: any = po.record;
+      if (poRecord.placements) {
+        baseRecord.placements = mergePlacementMap([baseRecord.placements, poRecord.placements], diagnostics);
+      }
+      if (baseRecord.anchor === undefined && poRecord.anchor !== undefined) {
+        baseRecord.anchor = clone(poRecord.anchor);
+      }
+    }
+    for (const item of bases) {
+      const record: any = item.record;
       const revs = Array.isArray(record.revisions) ? record.revisions : [];
       if (!revs.length) continue;
       entries.push({
-        dirBookId: shard.bookId,
-        shardDeviceId: shard.deviceId,
-        shardCanonical: canonicalJson(shard),
+        dirBookId: item.dirBookId,
+        shardDeviceId: item.shardDeviceId,
+        shardCanonical: item.shardCanonical,
         id: record.id,
         anchor: record.anchor ? clone(record.anchor) : undefined,
         revisions: revs,

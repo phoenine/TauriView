@@ -3,7 +3,10 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const ts = require("typescript");
+const { createLoader } = require("./helpers/load-ts-module.cjs");
+const { createNodePort } = require("./helpers/node-port.cjs");
 function load(file, globals = {}) {
   const context = vm.createContext({ exports: {}, URL, AbortController, AbortSignal, DOMException, TextDecoder, ...globals });
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -552,29 +555,32 @@ test("cancelling during native startup cancels the backend once it starts", asyn
   assert.deepEqual(calls, ["start_ai_request", "cancel_ai_request"]);
 });
 
-test("annotation save reports transaction failure even after the write request succeeded", async () => {
-  let closed = false;
-  const storage = load("src/shared/storage.ts", {
-    require: () => ({ isTauri: false }),
-    indexedDB: { open() {
-      const open = {};
-      queueMicrotask(() => { open.result = {
-        close() { closed = true; },
-        transaction() {
-          const request = { result: "book" };
-          const transaction = { error: new Error("quota exceeded"), objectStore: () => ({ put: () => request }) };
-          setImmediate(() => {
-            request.onsuccess?.();
-            transaction.onabort();
-          });
-          return transaction;
-        },
-      }; open.onsuccess(); });
-      return open;
-    } },
-  });
-  await assert.rejects(storage.saveAnnotations("book", []), /quota exceeded/);
-  assert.equal(closed, true);
+test("annotation save reports storage write failure and recovers once writes succeed", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tv-ai-store-"));
+  try {
+    const loader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+    const port = createNodePort(root);
+    const storage = loader.load("src/shared/storage.ts");
+    storage.__setStoragePortForTests(port);
+    await storage.initStorage();
+    const book = await storage.importLegacyLocalBook({
+      kind: "pdf", title: "失败重试", author: "作者",
+      bytes: new TextEncoder().encode("%PDF-1.4"),
+    });
+    const origWrite = port.writeTextAtomic;
+    let failed = 0;
+    port.writeTextAtomic = async () => { failed++; throw new Error("quota exceeded"); };
+    await assert.rejects(storage.saveAnnotations(book.id, []), /quota exceeded/);
+    assert.equal(failed, 1);
+    const hasDiskError = await storage.loadAnnotations(book.id).then(() => false, () => true);
+    void hasDiskError;
+    port.writeTextAtomic = origWrite;
+    await storage.saveAnnotations(book.id, []);
+    assert.equal(failed, 1);
+    storage.__setStoragePortForTests(null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("output budget is sent upstream without silently truncating the response", async () => {

@@ -394,6 +394,37 @@ export interface AnnotationView {
   pending: boolean;
 }
 
+export interface HighlightSyncView {
+  anchor: Anchor;
+  originAnchors?: Anchor[];
+  selectionKey: string;
+  placements?: Record<HashHex, Placement>;
+  pending?: boolean;
+  pendingReason?: RelocationFailureReason;
+  conflict?: AnnotationConflict;
+  noteVersions?: NoteVersionView[];
+  aliases?: string[];
+}
+
+export interface BookmarkSyncView {
+  anchor: Anchor;
+  bookmarkKey: string;
+  placements?: Record<HashHex, Placement>;
+  pending?: boolean;
+  pendingReason?: RelocationFailureReason;
+  aliases?: string[];
+  deleteConflict?: boolean;
+}
+
+export interface PendingAnnotationItem {
+  annotationId: string;
+  quote: string;
+  note?: string;
+  chapterTitle?: string;
+  reason: RelocationFailureReason;
+  triedEditions: HashHex[];
+}
+
 export interface LocalEditionState {
   fileHash: HashHex;
   localPath?: string;
@@ -434,6 +465,15 @@ export interface LocalLibraryState {
   deviceId: DeviceId;
   updatedAt: number;
   books: Record<BookId, LocalBook>;
+}
+
+export interface DeviceFile {
+  schemaVersion: 2;
+  kind: "device";
+  deviceId: DeviceId;
+  createdAt: number;
+  hlc: HybridClock;
+  nextSeq: number;
 }
 
 export function emptyLocalLibrary(deviceId: DeviceId, now = 0): LocalLibraryState {
