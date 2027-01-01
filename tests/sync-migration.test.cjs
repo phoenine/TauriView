@@ -23,6 +23,11 @@ function tempRoot(prefix = "tv-mig-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+/** Canonical storage paths always use '/', including when rooted at a Windows native path. */
+function toPosix(p) {
+  return p.replace(/\\/g, "/");
+}
+
 function rmTree(root) {
   fs.rmSync(root, { recursive: true, force: true });
 }
@@ -74,6 +79,97 @@ function makeFakeInstall(root, spec, modules) {
     return identity;
   };
   return { installEpub: closure, inspectEpub: closure, verifyEdition: async () => ({ ok: true, size: 0, sha256: "" }), port };
+}
+
+/** Real fs adapter matching the @tauri-apps/plugin-fs surface used by NativeStoragePort. */
+function createNativeFs() {
+  return {
+    exists: async (p) => { try { await fsp.access(p); return true; } catch { return false; } },
+    readTextFile: async (p) => await fsp.readFile(p, "utf8"),
+    writeTextFile: async (p, text) => { await fsp.mkdir(path.dirname(p), { recursive: true }); await fsp.writeFile(p, text, "utf8"); },
+    readFile: async (p) => new Uint8Array(await fsp.readFile(p)),
+    writeFile: async (p, bytes) => { await fsp.mkdir(path.dirname(p), { recursive: true }); await fsp.writeFile(p, bytes); },
+    rename: async (from, to) => { await fsp.mkdir(path.dirname(to), { recursive: true }); await fsp.rename(from, to); },
+    remove: async (p, opts = {}) => { await fsp.rm(p, { recursive: Boolean(opts.recursive), force: true }); },
+    readDir: async (p) => (await fsp.readdir(p, { withFileTypes: true })).map((entry) => ({ name: entry.name })),
+    mkdir: async (p, opts = {}) => { await fsp.mkdir(p, { recursive: Boolean(opts.recursive) }); },
+    copyFile: async (src, dest) => { await fsp.mkdir(path.dirname(dest), { recursive: true }); await fsp.copyFile(src, dest); },
+    stat: async (p) => {
+      const st = await fsp.stat(p);
+      return { size: st.size, isFile: st.isFile(), isDirectory: st.isDirectory() };
+    },
+  };
+}
+
+function makeCommandInvoke(root, spec, modules) {
+  const fake = makeFakeInstall(root, spec, modules);
+  return async (cmd, args) => {
+    if (cmd === "sync_hash_file") {
+      const bytes = await fsp.readFile(args.path);
+      return { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+    }
+    if (cmd === "sync_inspect_epub") return makeIdentity(args.path, resolveFakeSpec(args.path, spec), modules);
+    if (cmd === "sync_install_epub") return await fake.installEpub(args.src, args.destBooksRoot);
+    if (cmd === "sync_verify_edition") {
+      const bytes = await fsp.readFile(args.path);
+      const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+      return { ok: sha256 === args.expectedHash, size: bytes.length, sha256 };
+    }
+    throw new Error(`unexpected command: ${cmd}`);
+  };
+}
+
+function resolveFakeSpec(src, spec) {
+  const base = path.basename(src).replace(/\.epub$/i, "");
+  let info = spec[base];
+  if (!info) {
+    const text = fs.readFileSync(src, "utf8");
+    const key = /KEY:([^\n]+)/.exec(text)?.[1];
+    info = key ? spec[key] : undefined;
+  }
+  if (!info || info.fail) throw new Error(info?.fail ?? `无法解析 EPUB: ${base}`);
+  return info;
+}
+
+/**
+ * Port whose EPUB methods live on the prototype and depend on `this.invoke`, mirroring
+ * the production NativeStoragePort failure mode when methods are passed unbound.
+ */
+function createPrototypeInvokePort(root, spec, modules, options = {}) {
+  const base = createNodePort(root);
+  const fake = makeFakeInstall(root, spec, modules);
+  class PrototypeInvokePort {
+    constructor() {
+      this.root = root;
+      for (const name of [
+        "readText", "writeTextAtomic", "readBytes", "writeBytesAtomic", "exists", "stat",
+        "move", "copy", "remove", "list", "mkdir",
+      ]) {
+        this[name] = base[name];
+      }
+    }
+    async invoke(cmd, args) {
+      if (cmd === "sync_install_epub" && options.failInstall) throw new Error(options.failInstall);
+      if (cmd === "sync_inspect_epub" && options.failInspect) throw new Error(options.failInspect);
+      if (cmd === "sync_hash_file") {
+        const bytes = await fsp.readFile(args.path);
+        return { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+      }
+      if (cmd === "sync_inspect_epub") return makeIdentity(args.path, resolveFakeSpec(args.path, spec), modules);
+      if (cmd === "sync_install_epub") return await fake.installEpub(args.src, args.destBooksRoot);
+      if (cmd === "sync_verify_edition") {
+        const bytes = await fsp.readFile(args.path);
+        const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+        return { ok: sha256 === args.expectedHash, size: bytes.length, sha256 };
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    }
+    async hashFile(p) { return await this.invoke("sync_hash_file", { path: p }); }
+    async inspectEpub(p) { return await this.invoke("sync_inspect_epub", { path: p }); }
+    async installEpub(src, destBooksRoot) { return await this.invoke("sync_install_epub", { src, destBooksRoot }); }
+    async verifyEdition(p, expectedHash) { return await this.invoke("sync_verify_edition", { path: p, expectedHash }); }
+  }
+  return new PrototypeInvokePort();
 }
 
 function writeV1Fixture(root, modules) {
@@ -141,6 +237,154 @@ function writeV1Fixture(root, modules) {
 
 function av1PdfAnnotation() {
   return { id: "pdf-hl-1", cfi: "5", text: "PDF highlighted", color: "2", note: "pdf note", chapter: "Page 5", percent: 0.2, createdAt: 80 };
+}
+
+function writeTwoBookV1Fixture(root) {
+  const booksDir = path.join(root, "books");
+  fs.mkdirSync(booksDir, { recursive: true });
+  const u1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const u2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const write = (name, data) => {
+    const p = path.join(booksDir, name);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, data);
+  };
+  write(`${u1}.epub`, "EPUB-TWO-A-KEY:smallA\n");
+  write(`${u2}.epub`, "EPUB-TWO-B-KEY:smallB\n");
+  write(`${u1}.cover`, "cover-a");
+  write(`${u2}.cover`, "cover-b");
+  const ann = (id, text) => ({
+    id, cfi: "epubcfi(/6/2!/4/2/1:0,/6/2!/4/2/1:11)", text, color: "1", note: "note",
+    createdAt: 50, updatedAt: 60, chapter: "Chapter 1", percent: 0.1,
+  });
+  write(`${u1}.annotations.json`, JSON.stringify([ann("hl-a", "Quote A")]));
+  write(`${u2}.annotations.json`, JSON.stringify([ann("hl-b", "Quote B")]));
+  write(`${u1}.bookmarks.json`, JSON.stringify([{ id: "bm-a", cfi: "epubcfi(/6/2!/4/2/1:0)", chapter: "Chapter 1", percent: 0.1, createdAt: 40 }]));
+  write(`${u2}.bookmarks.json`, JSON.stringify([{ id: "bm-b", cfi: "epubcfi(/6/2!/4/2/1:0)", percent: 0.2, createdAt: 45 }]));
+  const library = {
+    version: 1,
+    books: [
+      { id: u1, title: "Book A", author: "Author A", kind: "epub", size: 22, addedAt: 100 },
+      { id: u2, title: "Book B", author: "Author B", kind: "epub", size: 22, addedAt: 200 },
+    ],
+    progress: { [u1]: { loc: "epubcfi(/6/2!/4/2/1:0)", percent: 0.25, at: 150 } },
+  };
+  write("library.json", JSON.stringify(library, null, 2));
+  const spec = {
+    [u1]: { digestKey: "smallA", title: "Book A", author: "Author A" },
+    [u2]: { digestKey: "smallB", title: "Book B", author: "Author B" },
+  };
+  return { u1, u2, library, spec };
+}
+
+/**
+ * Build a directory tree matching the real broken local install after the old
+ * all-skipped migration: done manifest with full v1 source, v2 books/ lacking
+ * files/ and book shards, degenerate marker/library, stale covers, no lock.
+ */
+async function writeDegenerateDoneState(root, modules, fixture, options = {}) {
+  const now = options.now ?? Date.UTC(2027, 0, 1, 13, 0, 11);
+  const backupId = "v1-20270101T130011Z";
+  const deviceId = "dev_c723bd20-5805-4313-b095-b356e5955e8b";
+  const sha = (data) => crypto.createHash("sha256").update(data).digest("hex");
+  const io = createNodePort(root);
+  const booksAbs = path.join(root, "books");
+  const plan = await modules.backup.buildBooksPlan(io, booksAbs);
+  const backupDir = path.join(root, "backups", backupId);
+  const sourceDir = path.join(backupDir, "source");
+  fs.mkdirSync(sourceDir, { recursive: true });
+  for (const entry of plan.entries) {
+    if (entry.type !== "file") continue;
+    const src = path.join(booksAbs, entry.relPath);
+    const dest = path.join(sourceDir, entry.relPath);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.renameSync(src, dest);
+  }
+  fs.rmSync(booksAbs, { recursive: true, force: true });
+  fs.mkdirSync(path.join(booksAbs, "sync/books"), { recursive: true });
+  fs.mkdirSync(path.join(booksAbs, "sync/links"), { recursive: true });
+  fs.mkdirSync(path.join(booksAbs, "sync/stats"), { recursive: true });
+  // Current stats shard differs from the old recorded stage verification hash (as in real life).
+  const statsRel = `sync/stats/${deviceId}.json`;
+  fs.writeFileSync(path.join(booksAbs, statsRel), JSON.stringify({
+    schemaVersion: 2, kind: "device-stats", deviceId, updatedAt: now + 1,
+    hlc: { wall: now + 1, counter: 0 }, days: { "2027-01-01": 42 },
+  }, null, 2));
+
+  const summary = {
+    books: 2, epub: 0, pdfLegacy: 0, missing: 0, skipped: 2, mergedDuplicateBooks: 0,
+  };
+  const manifest = {
+    schemaVersion: 1,
+    kind: "migration-v1-backup",
+    backupId,
+    createdAt: now,
+    deviceId,
+    appDataDir: root,
+    status: "done",
+    plan,
+    movedEntries: plan.entries.filter((entry) => entry.type === "file").map((entry) => entry.relPath),
+    stageDir: `books.stage.${backupId}`,
+    stageVerification: {
+      v2Files: [{
+        relPath: statsRel,
+        size: Buffer.byteLength("old-stats-content"),
+        sha256: sha("old-stats-content"),
+      }],
+      libraryV2Sha256: sha("old-library-content"),
+    },
+  };
+  if (options.manifestSummary !== "missing") manifest.migrationSummary = summary;
+  fs.writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2));
+
+  const stateDir = path.join(root, "state");
+  const coversDir = path.join(stateDir, "covers");
+  fs.mkdirSync(coversDir, { recursive: true });
+  const degradedBooks = {};
+  for (const id of [fixture.u1, fixture.u2]) {
+    const bookId = modules.migrate.localLegacyBookId(id);
+    const epubBytes = fs.readFileSync(path.join(sourceDir, `${id}.epub`));
+    degradedBooks[bookId] = {
+      bookId,
+      legacyIds: [id],
+      editions: {},
+      fingerprintPending: {
+        fileHash: sha(epubBytes),
+        reason: "undefined is not an object (evaluating 'this.invoke')",
+        detectedAt: now,
+      },
+      legacyLocal: {
+        kind: "epub", legacyId: id, title: "", author: "", annotations: [], bookmarks: [],
+        filePath: path.join(sourceDir, `${id}.epub`),
+      },
+    };
+    fs.writeFileSync(path.join(coversDir, `${bookId}.cover`), "stale-cover");
+  }
+  fs.writeFileSync(path.join(stateDir, "library.v2.json"), JSON.stringify({
+    schemaVersion: 2, deviceId, updatedAt: now, books: degradedBooks,
+  }, null, 2));
+  if (options.marker !== "missing") {
+    const counts = options.marker === "normal"
+      ? { books: 2, epub: 2, pdfLegacy: 0, missing: 0, skipped: 0, mergedDuplicateBooks: 0 }
+      : summary;
+    fs.writeFileSync(path.join(stateDir, "migration.json"), JSON.stringify({
+      schemaVersion: 2,
+      migratedAt: now,
+      backupId,
+      counts,
+      diagnostics: options.marker === "normal"
+        ? []
+        : [
+            `epub-skipped:${fixture.u1}:undefined is not an object (evaluating 'this.invoke')`,
+            `epub-skipped:${fixture.u2}:undefined is not an object (evaluating 'this.invoke')`,
+          ],
+    }, null, 2));
+  }
+  fs.writeFileSync(path.join(root, "device.json"), JSON.stringify({
+    schemaVersion: 2, kind: "device", deviceId, createdAt: now,
+    hlc: { wall: now, counter: 0 }, nextSeq: 1,
+  }, null, 2));
+  return { backupId, summary, deviceId };
 }
 
 function snapshotBooks(root) {
@@ -229,9 +473,10 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
       assert.ok(!raw.includes('"sourcePath"'), file);
       assert.ok(!raw.includes("/Users/"), file);
       assert.ok(!raw.includes(root), file);
+      assert.ok(!raw.includes(toPosix(root)), file);
+      assert.ok(!/(^|[^A-Za-z0-9])[A-Za-z]:[\\/]/.test(raw), file);
       const parsed = JSON.parse(raw);
       assert.equal(parsed.schemaVersion, 2);
-      assert.ok(!/C:\\\\/.test(raw));
     }
 
     // find same-digest bookId shard with both editions
@@ -288,6 +533,10 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.ok(mergedLocal.caches.pagination.editionFileHash in mergedLocal.editions);
     assert.equal(mergedLocal.caches.tocMap["ch1.xhtml"], "Chapter 1");
     assert.equal(mergedLocal.editions[mergedLocal.activeEditionHash].availability, "local");
+    const mergedLocalPath = mergedLocal.editions[mergedLocal.activeEditionHash].localPath;
+    assert.equal(mergedLocalPath, toPosix(path.join(root, `books/files/${mergedLocal.activeEditionHash}.epub`)));
+    assert.ok(!mergedLocalPath.includes("\\"), "generated absolute paths must not mix separators");
+    assert.ok(fs.existsSync(mergedLocalPath));
     const localFiles = fs.readdirSync(path.join(root, "books/files"));
     assert.equal(localFiles.filter((f) => f.endsWith(".epub")).length, 2);
 
@@ -298,7 +547,9 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.equal(pdfLocal.legacyLocal.annotations[0].text, "PDF highlighted");
     assert.equal(pdfLocal.legacyLocal.bookmarks.length, 1);
     assert.equal(pdfLocal.legacyLocal.progress.at, 350);
-    const pdfPath = path.join(pdfLocal.legacyLocal.filePath);
+    const pdfPath = pdfLocal.legacyLocal.filePath;
+    assert.equal(pdfPath, toPosix(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.pdf`)));
+    assert.ok(!pdfPath.includes("\\"), "generated absolute paths must not mix separators");
     assert.ok(fs.existsSync(pdfPath));
     assert.ok(fs.existsSync(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.annotations.json`)));
     assert.ok(fs.existsSync(path.join(root, `state/legacy/pdf/${fixture.uuid3}/${fixture.uuid3}.bookmarks.json`)));
@@ -310,7 +561,10 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
     assert.ok(corruptLocal);
     assert.ok(corruptLocal.fingerprintPending);
     assert.equal(corruptLocal.fingerprintPending.fileHash.length, 64);
-    assert.equal(library.books[corruptLocal.bookId].legacyLocal.filePath, path.join(root, `backups/${result.backupId}/source/${fixture.uuid5}.epub`));
+    const corruptLegacyPath = library.books[corruptLocal.bookId].legacyLocal.filePath;
+    assert.equal(corruptLegacyPath, toPosix(path.join(root, `backups/${result.backupId}/source/${fixture.uuid5}.epub`)));
+    assert.ok(!corruptLegacyPath.includes("\\"), "recorded legacy path must use canonical '/' separators");
+    assert.ok(fs.existsSync(corruptLegacyPath));
 
     // progress: max at for merged bookId; no progress for missing/corrupt
     const progressFiles = fs.readdirSync(path.join(bookDirRoot, mergedShard.bookId)).filter((f) => f.startsWith("progress."));
@@ -356,14 +610,397 @@ test("migration happy path converts v1 books, annotations, bookmarks, stats, leg
   }
 });
 
+test("migration binds port EPUB methods from a prototype class relying on this.invoke", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    const port = createPrototypeInvokePort(root, fixture.spec, modules);
+    const now = Date.UTC(2026, 10, 5, 9, 15, 0);
+    // No inspectEpub/installEpub overrides: runMigrationV1ToV2 must bind port methods.
+    const result = await modules.migrate.runMigrationV1ToV2(port, { now });
+    assert.equal(result.state, "migrated");
+    assert.equal(result.counts.epub, 2);
+    assert.equal(result.counts.skipped, 1);
+    assert.equal(fs.existsSync(path.join(root, "state/migration.json")), true);
+    assert.ok(fs.existsSync(path.join(root, "books/files")));
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("NativeStoragePort keeps this.invoke binding for migration, inspectEpub and import paths", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  let storage;
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    fixture.spec.newbook = { digestKey: "newbook", title: "New Book", author: "New Author" };
+    const invoke = makeCommandInvoke(root, fixture.spec, modules);
+    const loader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+    storage = loader.load("src/shared/storage.ts");
+    assert.equal(typeof storage.NativeStoragePort, "function");
+    const port = new storage.NativeStoragePort(root, createNativeFs(), invoke);
+    // Even detached references keep `this`, so `this.invoke` is never undefined.
+    const inspect = port.inspectEpub;
+    const identity = await inspect(path.join(root, "books", `${fixture.uuid1}.epub`));
+    assert.match(identity.fileHash, /^[0-9a-f]{64}$/);
+    const hash = port.hashFile;
+    const digest = await hash(path.join(root, "books", `${fixture.uuid1}.epub`));
+    assert.equal(digest.sha256, identity.fileHash);
+    const install = port.installEpub;
+    const installed = await install(
+      path.join(root, "books", `${fixture.uuid1}.epub`),
+      path.join(root, "manual-install"),
+    );
+    assert.equal(installed.fileHash, identity.fileHash);
+
+    const events = [];
+    storage.__setStoragePortForTests(port);
+    await storage.initStorage({ onProgress: (info) => events.push(info) });
+    assert.ok(storage.listBooks().some((b) => b.title === "Book One"));
+    assert.ok(events.some((e) => e.phase === "upgrade" && e.total > 0 && e.legacyId));
+    assert.ok(events.some((e) => e.phase === "commit"));
+
+    const incoming = path.join(root, "new-book.epub");
+    fs.writeFileSync(incoming, "EPUB-CONTENT-NEW-KEY:newbook\n");
+    const preview = await storage.previewEpubImportFromPath(incoming);
+    const result = await storage.commitEpubImport(preview, { originalPath: incoming });
+    assert.equal(result.createdNew, true);
+    assert.ok(storage.listBooks().some((b) => b.title === "New Book"));
+  } finally {
+    if (storage) {
+      storage.__setStoragePortForTests(null);
+      storage.__setStorageClockForTests(null);
+    }
+    rmTree(root);
+  }
+});
+
+test("NativeStoragePort binds all fs-backed methods for detached invocation on the plugin-fs surface", async () => {
+  const root = tempRoot();
+  let storage;
+  try {
+    const loader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+    storage = loader.load("src/shared/storage.ts");
+    const port = new storage.NativeStoragePort(root, createNativeFs(), async () => {
+      throw new Error("invoke should not be needed for fs-backed methods");
+    });
+    const writeTextAtomic = port.writeTextAtomic;
+    await writeTextAtomic("state/detached.txt", "hello");
+    const exists = port.exists;
+    assert.equal(await exists("state/detached.txt"), true);
+    const readText = port.readText;
+    assert.equal(await readText("state/detached.txt"), "hello");
+    const stat = port.stat;
+    const st = await stat("state/detached.txt");
+    assert.equal(st.isFile, true);
+    assert.equal(st.size, 5);
+    const writeBytesAtomic = port.writeBytesAtomic;
+    await writeBytesAtomic("state/detached.bin", new Uint8Array([1, 2, 3]));
+    const readBytes = port.readBytes;
+    assert.deepEqual([...await readBytes("state/detached.bin")], [1, 2, 3]);
+    const mkdir = port.mkdir;
+    await mkdir("state/nested");
+    const copy = port.copy;
+    await copy("state/detached.txt", "state/nested/copied.txt");
+    const list = port.list;
+    assert.deepEqual(await list("state/nested"), ["copied.txt"]);
+    const move = port.move;
+    await move("state/nested/copied.txt", "state/nested/moved.txt");
+    assert.deepEqual(await list("state/nested"), ["moved.txt"]);
+    const remove = port.remove;
+    await remove("state/nested");
+    assert.equal(await exists("state/nested"), false);
+  } finally {
+    if (storage) {
+      storage.__setStoragePortForTests(null);
+      storage.__setStorageClockForTests(null);
+    }
+    rmTree(root);
+  }
+});
+
+test("v1 migration rolls back when every EPUB fails at runtime instead of committing empty v2", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const booksDir = path.join(root, "books");
+    fs.mkdirSync(booksDir, { recursive: true });
+    const uuids = [
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ];
+    for (const id of uuids) fs.writeFileSync(path.join(booksDir, `${id}.epub`), `EPUB-${id}`);
+    fs.writeFileSync(path.join(booksDir, "library.json"), JSON.stringify({
+      version: 1,
+      books: uuids.map((id, index) => ({
+        id, title: `Book ${index + 1}`, author: "Author", kind: "epub", size: 10, addedAt: index + 1,
+      })),
+      progress: {},
+    }, null, 2));
+    const baseline = snapshotBooks(root);
+    const runtimeMessage = "undefined is not an object (evaluating 'this.invoke')";
+    const port = createPrototypeInvokePort(root, {}, modules, { failInstall: runtimeMessage });
+    const now = Date.UTC(2026, 10, 5, 9, 15, 0);
+    await assert.rejects(
+      modules.migrate.runMigrationV1ToV2(port, { now }),
+      (error) => /迁移中止/.test(error.message)
+        && /系统性运行时\/接口错误/.test(error.message)
+        && /已安全回滚/.test(error.message)
+        && error.message.includes("this.invoke"),
+    );
+    assert.deepEqual(snapshotBooks(root), baseline, "books/ must be restored byte-identically");
+    assert.equal(fs.existsSync(path.join(root, "state/migration.json")), false);
+    assert.equal(fs.existsSync(path.join(root, "state/library.v2.json")), false);
+    assert.equal(fs.existsSync(path.join(root, "books/files")), false);
+    assert.equal(fs.existsSync(path.join(root, "books/sync")), false);
+    assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
+    const backups = fs.readdirSync(path.join(root, "backups"));
+    assert.equal(backups.length, 1);
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, "backups", backups[0], "manifest.json"), "utf8"));
+    assert.equal(manifest.status, "rolled-back");
+    assert.ok(fs.existsSync(path.join(root, "backups", backups[0], "source", `${uuids[0]}.epub`)));
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("migration progress reports backup/upgrade/commit stages and per-book upgrade updates", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    const port = createPrototypeInvokePort(root, fixture.spec, modules);
+    const events = [];
+    const now = Date.UTC(2026, 10, 5, 9, 15, 0);
+    const result = await modules.migrate.runMigrationV1ToV2(port, {
+      now,
+      onProgress: (info) => events.push(info),
+    });
+    assert.equal(result.state, "migrated");
+    assert.ok(events.every((e) => typeof e.phase === "string" && Number.isFinite(e.done) && Number.isFinite(e.total)));
+    const backupEvents = events.filter((e) => e.phase === "backup");
+    assert.ok(backupEvents.some((e) => e.total > 0 && e.done === e.total), "backup reports file progress");
+    const upgradeEvents = events.filter((e) => e.phase === "upgrade");
+    assert.equal(upgradeEvents[0].done, 0);
+    assert.equal(upgradeEvents[0].total, fixture.library.books.length);
+    const perBook = upgradeEvents.filter((e) => e.legacyId);
+    assert.deepEqual(perBook.map((e) => e.legacyId), fixture.library.books.map((b) => b.id));
+    assert.deepEqual(perBook.map((e) => e.done), fixture.library.books.map((_, index) => index + 1));
+    assert.ok(perBook.every((e) => e.total === fixture.library.books.length));
+    const commitEvents = events.filter((e) => e.phase === "commit");
+    assert.ok(commitEvents.some((e) => e.done === 0 && e.total === 1));
+    assert.ok(commitEvents.some((e) => e.done === 1 && e.total === 1));
+    assert.ok(!events.some((e) => e.phase === "rollback"));
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("startup recovers an old all-skipped done migration from its intact v1 backup", async () => {
+  const modules = loadSync();
+  const root = tempRoot();
+  try {
+    const fixture = writeV1Fixture(root, modules);
+    const fake = makeFakeInstall(root, fixture.spec, modules);
+    const now = Date.UTC(2026, 10, 5, 9, 15, 0);
+    const original = await modules.migrate.runMigrationV1ToV2(fake.port, {
+      now, installEpub: fake.installEpub, inspectEpub: fake.inspectEpub,
+    });
+    assert.equal(original.state, "migrated");
+    // Reproduce the old buggy output: all EPUBs skipped yet migration marked done.
+    const manifestPath = path.join(root, `backups/${original.backupId}/manifest.json`);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifest.status = "done";
+    manifest.migrationSummary = { books: 5, epub: 0, pdfLegacy: 1, missing: 1, skipped: 1, mergedDuplicateBooks: 0 };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    const markerPath = path.join(root, "state/migration.json");
+    const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    marker.counts = manifest.migrationSummary;
+    fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2));
+    fs.rmSync(path.join(root, "books/files"), { recursive: true, force: true });
+
+    const events = [];
+    const fake2 = makeFakeInstall(root, fixture.spec, modules);
+    const prep = await modules.migrate.prepareV2Storage(fake2.port, {
+      now: now + 5000,
+      installEpub: fake2.installEpub,
+      inspectEpub: fake2.inspectEpub,
+      onProgress: (info) => events.push(info),
+    });
+    assert.equal(prep.state, "migrated");
+    assert.equal(prep.counts.epub, 2);
+    assert.equal(prep.counts.skipped, 1);
+    assert.ok(events.some((e) => e.phase === "recover"));
+    assert.ok(fs.existsSync(path.join(root, "books/files")));
+    assert.equal(JSON.parse(fs.readFileSync(manifestPath, "utf8")).status, "rolled-back");
+    const markerAfter = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    assert.equal(markerAfter.counts.epub, 2);
+    assert.equal(markerAfter.counts.skipped, 1);
+  } finally {
+    rmTree(root);
+  }
+});
+
+test("initStorage recovers the exact real degenerate done layout and migrates every EPUB with annotations", async () => {
+  const cases = [
+    { name: "exact real state", marker: "degenerate", manifestSummary: "present" },
+    { name: "v2 marker file missing", marker: "missing", manifestSummary: "present" },
+    { name: "manifest summary missing", marker: "degenerate", manifestSummary: "missing" },
+    { name: "marker counts normal but library degenerate", marker: "normal", manifestSummary: "missing" },
+  ];
+  for (const c of cases) {
+    const modules = loadSync();
+    const root = tempRoot();
+    let storage;
+    try {
+      const fixture = writeTwoBookV1Fixture(root);
+      const now = Date.UTC(2027, 0, 1, 13, 0, 11);
+      const degraded = await writeDegenerateDoneState(root, modules, fixture, {
+        now, marker: c.marker, manifestSummary: c.manifestSummary,
+      });
+      // Confirm the fixture matches the real broken layout before startup.
+      assert.equal(fs.existsSync(path.join(root, "books/files")), false, c.name);
+      assert.deepEqual(
+        fs.readdirSync(path.join(root, "books")).sort(),
+        ["sync"],
+        c.name,
+      );
+      assert.deepEqual(
+        fs.readdirSync(path.join(root, "books/sync")).sort(),
+        ["books", "links", "stats"],
+        c.name,
+      );
+      if (c.marker === "missing") {
+        assert.equal(fs.existsSync(path.join(root, "state/migration.json")), false, c.name);
+      } else {
+        const markerBefore = JSON.parse(fs.readFileSync(path.join(root, "state/migration.json"), "utf8"));
+        assert.equal(markerBefore.backupId, degraded.backupId, c.name);
+      }
+      const libBefore = JSON.parse(fs.readFileSync(path.join(root, "state/library.v2.json"), "utf8"));
+      assert.ok(Object.values(libBefore.books).every((b) => Object.keys(b.editions).length === 0 && b.fingerprintPending), c.name);
+
+      const port = createPrototypeInvokePort(root, fixture.spec, modules);
+      const loader = createLoader({ mocks: { "../platform": { isTauri: false, platform: {}, readerHooks: {} } } });
+      storage = loader.load("src/shared/storage.ts");
+      storage.__setStoragePortForTests(port);
+      storage.__setStorageClockForTests(() => now + 60000);
+      const events = [];
+      await storage.initStorage({ onProgress: (info) => events.push(info) });
+
+      const books = storage.listBooks();
+      assert.equal(books.length, 2, c.name);
+      assert.ok(books.every((b) => b.syncable && b.editions?.length === 1 && b.editions[0].availability === "local"), c.name);
+      const annotationTexts = new Set();
+      for (const book of books) {
+        const anns = await storage.loadAnnotations(book.id);
+        assert.equal(anns.length, 1, c.name);
+        annotationTexts.add(anns[0].text);
+        assert.equal(anns[0].sync.pending, false, c.name);
+        assert.equal((await storage.loadBookmarks(book.id)).length, 1, c.name);
+      }
+      assert.deepEqual([...annotationTexts].sort(), ["Quote A", "Quote B"], c.name);
+      assert.equal(fs.readdirSync(path.join(root, "books/files")).filter((f) => f.endsWith(".epub")).length, 2, c.name);
+      assert.equal(fs.readdirSync(path.join(root, "state/covers")).length, 2, c.name);
+      const markerAfter = JSON.parse(fs.readFileSync(path.join(root, "state/migration.json"), "utf8"));
+      assert.equal(markerAfter.counts.books, 2, c.name);
+      assert.equal(markerAfter.counts.epub, 2, c.name);
+      assert.equal(markerAfter.counts.skipped, 0, c.name);
+      const libAfter = JSON.parse(fs.readFileSync(path.join(root, "state/library.v2.json"), "utf8"));
+      const booksAfter = Object.values(libAfter.books);
+      assert.equal(booksAfter.length, 2, c.name);
+      assert.ok(booksAfter.every((b) => Object.keys(b.editions).length === 1 && !b.fingerprintPending), c.name);
+      const oldManifest = JSON.parse(fs.readFileSync(path.join(root, "backups/v1-20270101T130011Z/manifest.json"), "utf8"));
+      assert.equal(oldManifest.status, "rolled-back", c.name);
+      const newBackups = fs.readdirSync(path.join(root, "backups")).filter((n) => n.startsWith("v1-") && n !== "v1-20270101T130011Z");
+      assert.equal(newBackups.length, 1, c.name);
+      const newManifest = JSON.parse(fs.readFileSync(path.join(root, "backups", newBackups[0], "manifest.json"), "utf8"));
+      assert.equal(newManifest.status, "done", c.name);
+      const phases = new Set(events.map((e) => e.phase));
+      for (const phase of ["recover", "backup", "upgrade", "commit"]) assert.ok(phases.has(phase), `${c.name}: missing ${phase}`);
+      const perBook = events.filter((e) => e.phase === "upgrade" && e.legacyId);
+      assert.equal(perBook.length, 2, c.name);
+      assert.equal(perBook[perBook.length - 1].done, 2, c.name);
+      assert.equal(perBook[perBook.length - 1].total, 2, c.name);
+    } finally {
+      if (storage) {
+        storage.__setStoragePortForTests(null);
+        storage.__setStorageClockForTests(null);
+      }
+      rmTree(root);
+    }
+  }
+});
+
+test("Windows native appDataDir roots produce canonical '/'-separated storage paths", () => {
+  const modules = loadSync();
+  const layout = createLoader().load("src/shared/sync/layout.ts");
+  const winRoot = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tv-mig-XQ5zCc";
+  const winRootPosix = "C:/Users/RUNNER~1/AppData/Local/Temp/tv-mig-XQ5zCc";
+  const backupId = "v1-20261105T091500Z";
+  const uuidEpub = "55555555-5555-4555-8555-555555555555";
+  const uuidPdf = "33333333-3333-4333-8333-333333333333";
+  const deviceId = "dev_22222222-2222-4222-8222-222222222222";
+
+  // Helpers normalize native Windows roots + backslash relative paths to '/'.
+  assert.equal(layout.joinLogical(winRoot, "books\\files\\a.json"), `${winRootPosix}/books/files/a.json`);
+  assert.equal(layout.joinLogical(`${winRoot}\\`, "books/files/a.json"), `${winRootPosix}/books/files/a.json`);
+  assert.equal(layout.resolveNativeStoragePath(winRoot, "books\\file.json"), `${winRootPosix}/books/file.json`);
+  assert.deepEqual(
+    modules.backup.joinAbs(winRoot, "backups\\v1\\source"),
+    `${winRootPosix}/backups/v1/source`,
+  );
+  assert.throws(() => layout.resolveNativeStoragePath(winRoot, "C:\\Users\\RUNNER~1\\outside.json"), /越出/);
+
+  const corruptSourceAbs = modules.backup.joinAbs(
+    modules.backup.joinAbs(`${winRoot}\\backups\\${backupId}`, "source"),
+    `${uuidEpub}.epub`,
+  );
+  assert.equal(corruptSourceAbs, `${winRootPosix}/backups/${backupId}/source/${uuidEpub}.epub`);
+  assert.ok(!corruptSourceAbs.includes("\\"), "joinAbs must not mix separators");
+  // Same path semantics as the original Windows CI failure (path.win32.join expectation),
+  // compared after normalizing separators so the assertion is cross-platform.
+  assert.equal(
+    toPosix(path.win32.join(winRoot, `backups/${backupId}/source/${uuidEpub}.epub`)),
+    corruptSourceAbs,
+  );
+
+  const converted = modules.migrate.convertV1ToV2({
+    root: winRoot,
+    library: { version: 1, books: [], progress: {} },
+    books: [
+      {
+        meta: { id: uuidEpub, title: "Corrupt", author: "A", kind: "epub" },
+        filePresent: true, fingerprintError: "corrupt EPUB", computedFileHash: "a".repeat(64),
+        sourceAbsPath: corruptSourceAbs, annotations: [], bookmarks: [],
+      },
+      {
+        meta: { id: uuidPdf, title: "PDF", author: "A", kind: "pdf" },
+        filePresent: true, annotations: [], bookmarks: [],
+      },
+    ],
+    statsLog: {},
+    device: { schemaVersion: 2, kind: "device", deviceId, createdAt: 0, hlc: { wall: 0, counter: 0 }, nextSeq: 1 },
+    now: 1000,
+  });
+  const corruptLocal = converted.localLibrary.books[modules.migrate.localLegacyBookId(uuidEpub)];
+  assert.equal(corruptLocal.legacyLocal.filePath, `${winRootPosix}/backups/${backupId}/source/${uuidEpub}.epub`);
+  assert.ok(!corruptLocal.legacyLocal.filePath.includes("\\"));
+  assert.equal(corruptLocal.fingerprintPending.fileHash, "a".repeat(64));
+  const pdfLocal = converted.localLibrary.books[modules.migrate.localLegacyBookId(uuidPdf)];
+  assert.equal(pdfLocal.legacyLocal.filePath, `${winRootPosix}/state/legacy/pdf/${uuidPdf}/${uuidPdf}.pdf`);
+  assert.ok(!pdfLocal.legacyLocal.filePath.includes("\\"));
+});
+
 test("migration failures roll back to byte-identical v1 at plan/move/stage/commit phases", async () => {
   const modules = loadSync();
   const now = Date.UTC(2026, 10, 5, 10, 0, 0);
   const cases = [
-    { name: "manifest-write", fail: (port, root) => wrapWrite(port, (p) => p.endsWith("/manifest.json"), root) },
+    { name: "manifest-write", fail: (port, root) => wrapWrite(port, (p) => toPosix(p).endsWith("/manifest.json"), root) },
     { name: "move-second-file", fail: (port) => wrapMove(port, 2) },
-    { name: "stage-json-write", fail: (port) => wrapWrite(port, (p) => p.includes("books.stage.") && p.endsWith(".json")) },
-    { name: "commit-marker-write", fail: (port) => wrapWrite(port, (p) => p.endsWith("/state/migration.json")) },
+    { name: "stage-json-write", fail: (port) => wrapWrite(port, (p) => toPosix(p).includes("books.stage.") && p.endsWith(".json")) },
+    { name: "commit-marker-write", fail: (port) => wrapWrite(port, (p) => toPosix(p).endsWith("/state/migration.json")) },
   ];
   for (const c of cases) {
     const root = tempRoot();
@@ -428,7 +1065,7 @@ function wrapMove(port, failOnNth) {
     },
     async copy(src, dest) {
       // fail the backup fallback copy for the injected move once; rollback copies must succeed
-      if (!copyFailed && dest.includes("/source/")) {
+      if (!copyFailed && toPosix(dest).includes("/source/")) {
         copyFailed = true;
         throw new Error("injected copy failure");
       }
@@ -465,8 +1102,15 @@ test("crash recovery: mid-move planned/backup-moving restores v1 from plan + rea
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.renameSync(src, dest);
     }
-    const recovered = await modules.migrate.recoverMigration(port, { now: now + 100 });
+    const recoverEvents = [];
+    const recovered = await modules.migrate.recoverMigration(port, {
+      now: now + 100,
+      onProgress: (info) => recoverEvents.push(info),
+    });
     assert.equal(recovered.state, "v1");
+    assert.deepEqual(recoverEvents.map((e) => e.phase), ["recover", "recover"]);
+    assert.equal(recoverEvents[0].done, 0);
+    assert.equal(recoverEvents[1].done, 1);
     assert.deepEqual(snapshotBooks(root), baseline);
     assert.equal(fs.existsSync(path.join(root, "state/migrate.lock")), false);
     const m = JSON.parse(fs.readFileSync(path.join(backupDir, "manifest.json"), "utf8"));

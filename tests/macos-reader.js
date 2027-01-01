@@ -102,6 +102,49 @@ window.addEventListener("load", async () => {
       throw new Error(`expected ${target}, got ${events.join(",")}`);
     }
     reopened.destroy();
+    host.remove();
+    // Exercise real selection, follow-up actions, retry and annotation saving in the built UI.
+    await window.__tauriview.importBytes("sherlock.epub", bytes.slice(0));
+    const readerFrame = () => [...document.querySelectorAll("#viewer iframe")].find(
+      frame => frame.contentDocument?.body?.textContent.trim().length > 10);
+    await until(readerFrame, "no text in imported EPUB");
+    const page = readerFrame().contentDocument;
+    const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
+    let selected;
+    while ((selected = walker.nextNode()) && selected.textContent.trim().length < 10) {}
+    const passage = page.createRange();
+    passage.selectNodeContents(selected);
+    page.getSelection().removeAllRanges();
+    page.getSelection().addRange(passage);
+    page.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await until(() => !document.getElementById("hlBar").hidden, "missing selection toolbar");
+    const btn = id => document.getElementById("ai" + id);
+    const requests = [];
+    try {
+      window.fetch = async (url, options) => {
+        if (url !== "http://127.0.0.1:1234/v1/chat/completions") return originalFetch(url, options);
+        requests.push(JSON.parse(options.body).messages);
+        if (requests.length === 3) return new Response("", { status: 503 });
+        return Response.json({ choices: [{ message: { content: "回答" + requests.length } }] });
+      };
+      document.getElementById("hlAi").click();
+      await until(() => btn("Body").textContent.includes("回答1"), "no AI explanation");
+      if (requests.length !== 1 || !requests[0].at(-1).content.includes("不要举例")) throw Error("default action");
+      btn("Example").click();
+      await until(() => btn("Body").textContent.includes("回答2"), "no AI example");
+      if (!requests[1].at(-1).content.includes("举一个")) throw Error("wrong example request");
+      btn("Deeper").click();
+      if (!btn("Deeper").disabled || !btn("ToNote").disabled) throw Error("busy buttons");
+      await until(() => !btn("Retry").hidden, "no retry for deeper explanation");
+      btn("Retry").click();
+      await until(() => btn("Body").textContent.includes("回答4"), "no deeper explanation");
+      if (!requests[3].at(-1).content.includes("深入解释") || JSON.stringify(requests[2]) !== JSON.stringify(requests[3])
+        || requests[3][1].content !== requests[0][1].content) throw Error("wrong retry or anchor");
+      if (requests[3].some(message => message.content === "回答2")) throw Error("example leaked into deeper explanation");
+      btn("ToNote").click();
+      await until(() => btn("ToNote").textContent === "已补充", "deeper answer not saved");
+      btn("Close").click();
+    } finally { window.fetch = originalFetch; }
     await until(() => window.speechSynthesis?.getVoices().some(v => v.localService), "no local voice");
     if (typeof crypto.randomUUID !== "function") throw Error("missing UUID support");
     report("PASS");

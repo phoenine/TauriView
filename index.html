@@ -787,6 +787,7 @@
       <div class="ai-body" id="aiBody" aria-live="polite"></div>
       <footer class="ai-foot">
         <button id="aiExample" class="ai-btn" type="button" disabled>举个栗子</button>
+        <button id="aiDeeper" class="ai-btn" type="button" disabled>深入解释</button>
         <button id="aiToNote" class="ai-btn primary" type="button" disabled>补充到批注</button>
         <button id="aiRetry" class="ai-btn" type="button" hidden>重试</button>
         <button id="aiConfigure" class="ai-btn primary" type="button" hidden>前往设置</button>
@@ -834,6 +835,27 @@
     <!-- 导入/后台操作的轻提示 -->
     <div id="toast" class="toast" hidden>
       <span class="toast-spin"></span><span id="toastText"></span>
+    </div>
+
+    <!-- 启动迁移 / 崩溃恢复等待遮罩：阻塞误操作并安抚用户 -->
+    <div
+      id="migrationOverlay"
+      class="migration-overlay"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="migrationTitle"
+      aria-describedby="migrationHint"
+      hidden
+    >
+      <div class="migration-card">
+        <div class="migration-spinner" aria-hidden="true"></div>
+        <h2 id="migrationTitle" class="migration-title">正在升级书库…</h2>
+        <p id="migrationPhase" class="migration-phase" aria-live="polite">正在检查并备份旧书库…</p>
+        <div id="migrationBar" class="migration-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <i id="migrationBarFill"></i>
+        </div>
+        <p id="migrationHint" class="migration-hint">正在升级书库格式，原数据已完整备份，请耐心等待，勿关闭应用。</p>
+      </div>
     </div>
   </body>
 </html>

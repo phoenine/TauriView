@@ -77,7 +77,12 @@ export async function requestReadingAi(config: AiConfig, messages: ChatMessage[]
   const options = cfg.provider === "openai" || new URL(cfg.base).hostname === "api.openai.com"
     ? { max_completion_tokens: budget }
     : { temperature: 0.3, max_tokens: budget };
-  const body = { model: cfg.model, messages, ...options, ...(onUpdate ? { stream: true } : {}) };
+  // LM Studio 的推理模型可能在输出正文前用完预算。解释深度由阅读任务决定。
+  const body = {
+    model: cfg.model, messages, ...options,
+    ...(cfg.provider === "lmstudio" ? { reasoning_effort: "none" } : {}),
+    ...(onUpdate ? { stream: true } : {}),
+  };
   let content: unknown;
   if (isTauri) {
     const { invoke, Channel } = await import("@tauri-apps/api/core");

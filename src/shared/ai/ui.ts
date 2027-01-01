@@ -1,27 +1,27 @@
-import { buildReadingMessages, type ChatMessage, type ReadingAnchor, type ReadingContext } from "./context";
+import { buildReadingMessages, readingQuestions, type ChatMessage, type ReadingAnchor, type ReadingContext, type ReadingTask } from "./context";
 import { loadAiConfig, validateAiConfig, requestReadingAi } from "./client";
 import { renderNoteMarkdown } from "../note-markdown";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const box = $("aiBox"), body = $("aiBody");
-const example = $<HTMLButtonElement>("aiExample"), toNote = $<HTMLButtonElement>("aiToNote");
+const example = $<HTMLButtonElement>("aiExample"), deeper = $<HTMLButtonElement>("aiDeeper");
+const toNote = $<HTMLButtonElement>("aiToNote");
+const loading: Record<ReadingTask, string> = { explain: "正在理解…", example: "正在举例…", deeper: "正在深入解释…" };
 let anchor: ReadingAnchor | null = null;
 let history: ChatMessage[] = [];
 let answer = "";
 /** 流式过程中的临时文本，出错时保留，不要整段吞掉 */
 let streamed = "";
-let lastQuestion = "";
+let lastTask: ReadingTask = "explain";
 let request: AbortController | null = null;
 let version = 0;
 let saving = false;
 const savedAnswers = new Set<string>();
 let saveNote: ((anchor: ReadingAnchor, answer: string) => Promise<void>) | null = null;
-const EXPLAIN = "请解释这处划线，帮我接着读。";
-const EXAMPLE = "请举个例子。";
 
 function busy(): void {
   box.setAttribute("aria-busy", String(!!request));
-  example.disabled = !!request || !answer || saving;
+  example.disabled = deeper.disabled = !!request || !answer || saving;
   toNote.disabled = !!request || !answer || saving || savedAnswers.has(answer);
   toNote.textContent = saving ? "补充中…" : savedAnswers.has(answer) ? "已补充" : "补充到批注";
 }
@@ -41,7 +41,7 @@ function cancel(): void {
 }
 export function closeReadingAi(): void {
   cancel(); box.hidden = true; anchor = null;
-  history = []; answer = ""; lastQuestion = ""; savedAnswers.clear();
+  history = []; answer = ""; lastTask = "explain"; savedAnswers.clear();
 }
 export function openReadingAi(selection: ReadingAnchor): void {
   closeReadingAi();
@@ -50,26 +50,27 @@ export function openReadingAi(selection: ReadingAnchor): void {
   $("aiTerm").textContent = selection.text;
   $("aiTerm").title = selection.text;
   $("aiRetry").hidden = true; $("aiConfigure").hidden = true;
-  example.hidden = false; toNote.hidden = false; busy();
+  example.hidden = deeper.hidden = toNote.hidden = false; busy();
   try {
     validateAiConfig(loadAiConfig());
   } catch (error) {
     body.className = "ai-body";
     body.textContent = `请先在设置中配置 AI 接口。${(error as Error).message}`;
-    example.hidden = true; toNote.hidden = true; $("aiConfigure").hidden = false;
+    example.hidden = deeper.hidden = toNote.hidden = true; $("aiConfigure").hidden = false;
     return;
   }
-  void ask(EXPLAIN);
+  void ask("explain");
 }
-async function ask(text: string): Promise<void> {
+async function ask(task: ReadingTask): Promise<void> {
   if (!anchor) return;
+  const text = readingQuestions[task];
   cancel();
   const current = anchor, token = version, config = loadAiConfig();
   const controller = new AbortController();
-  request = controller; lastQuestion = text; answer = ""; streamed = "";
+  request = controller; lastTask = task; answer = ""; streamed = "";
   $("aiRetry").hidden = true;
   body.className = "ai-body loading";
-  body.textContent = text === EXPLAIN ? "正在理解…" : "正在举例…";
+  body.textContent = loading[task];
   body.scrollTop = 0;
   busy();
   try {
@@ -89,7 +90,7 @@ async function ask(text: string): Promise<void> {
         catch (error) { console.warn("选区原文加载失败", error); }
       }
     }
-    const messages = buildReadingMessages({ ...current, passage }, current.loadContext ? "reading" : "nearby", history, text, text === EXPLAIN ? "explain" : "example");
+    const messages = buildReadingMessages({ ...current, passage }, current.loadContext ? "reading" : "nearby", history, text, task);
     // 简洁程度由提示词控制，预算留出完整收尾的空间，不在客户端按字数截断。
     const limits = { maxTokens: 1600 };
     const output = await requestReadingAi(config, messages, controller.signal, (partial) => {
@@ -123,8 +124,9 @@ export function initReadingAi(save: (selection: ReadingAnchor, output: string) =
   saveNote = save;
   $("aiClose").addEventListener("click", closeReadingAi);
   $("aiConfigure").addEventListener("click", () => { closeReadingAi(); openSettings(); });
-  example.addEventListener("click", () => void ask(EXAMPLE));
-  $("aiRetry").addEventListener("click", () => void ask(lastQuestion || EXPLAIN));
+  example.addEventListener("click", () => void ask("example"));
+  deeper.addEventListener("click", () => void ask("deeper"));
+  $("aiRetry").addEventListener("click", () => void ask(lastTask));
   toNote.addEventListener("click", async () => {
     if (!anchor || !answer || saving || savedAnswers.has(answer) || !saveNote) return;
     const current = anchor, output = answer;

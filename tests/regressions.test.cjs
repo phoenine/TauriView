@@ -514,6 +514,49 @@ test("native close waits for pending shard and link writes", async () => {
   assert.equal(closed, true);
 });
 
+test("migration overlay appears immediately for recovery progress and hides smoothly", () => {
+  const classes = new Set();
+  const attrs = new Map();
+  const makeNode = (hidden) => ({
+    hidden, textContent: "", style: {},
+    classList: {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
+      contains: (name) => classes.has(name),
+    },
+    setAttribute: (key, value) => attrs.set(key, value),
+    removeAttribute: (key) => attrs.delete(key),
+  });
+  let timerFn = null;
+  const context = vm.createContext({
+    migrationOverlayTimer: undefined,
+    migrationOverlay: makeNode(true),
+    migrationTitle: makeNode(false),
+    migrationPhase: makeNode(false),
+    migrationBar: makeNode(false),
+    migrationBarFill: makeNode(false),
+    clearTimeout() {},
+    window: { setTimeout(fn) { timerFn = fn; return 1; } },
+  });
+  run(functions("src/shared/main.ts", ["migrationPhaseLabel", "updateMigrationProgress", "hideMigrationOverlay"]), context);
+  context.updateMigrationProgress({ phase: "recover", done: 0, total: 1 });
+  assert.equal(context.migrationOverlay.hidden, false);
+  assert.equal(context.migrationTitle.textContent, "正在恢复书库…");
+  assert.equal(context.migrationPhase.textContent, "正在从中断中恢复书库…");
+  assert.equal(classes.has("is-indeterminate"), true);
+  context.updateMigrationProgress({ phase: "upgrade", done: 1, total: 105, legacyId: "u1" });
+  assert.equal(context.migrationPhase.textContent, "正在升级书库与计算书籍指纹（1 / 105）");
+  assert.equal(classes.has("is-indeterminate"), false);
+  assert.equal(context.migrationBarFill.style.width, "1%");
+  assert.equal(attrs.get("aria-valuenow"), "1");
+  context.hideMigrationOverlay();
+  assert.equal(classes.has("is-leaving"), true);
+  timerFn();
+  assert.equal(context.migrationOverlay.hidden, true);
+  assert.equal(classes.has("is-leaving"), false);
+});
+
 test("Windows installer keeps all voice assets and Mac package only shares dictionaries", () => {
   const base = JSON.parse(read("src-tauri/tauri.conf.json"));
   const win = JSON.parse(read("src-tauri/tauri.windows.conf.json"));

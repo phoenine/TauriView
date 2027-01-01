@@ -106,8 +106,7 @@ export interface StoragePort {
 }
 
 export function joinAbs(dir: string, name: string): string {
-  const safe = assertSafeLogicalRel(name);
-  return `${dir.replace(/[\\/]+$/, "")}/${safe}`;
+  return joinLogical(dir, name);
 }
 
 export type BackupKind = "migration-v1" | "pre-sync";
