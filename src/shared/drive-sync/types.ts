@@ -406,20 +406,74 @@ export interface DriveOutboxFile {
   items: DriveOutboxItem[];
 }
 
+export interface DriveSyncErrorMeta {
+  status?: number;
+  reason?: string;
+  retryAfterSec?: number;
+}
+
 export class DriveSyncError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  status?: number;
+  reason?: string;
+  retryAfterSec?: number;
+  constructor(code: string, message: string, meta?: DriveSyncErrorMeta) {
     super(message);
     this.name = "DriveSyncError";
     this.code = code;
+    if (meta?.status !== undefined) this.status = meta.status;
+    if (meta?.reason !== undefined) this.reason = meta.reason;
+    if (meta?.retryAfterSec !== undefined) this.retryAfterSec = meta.retryAfterSec;
   }
 }
 
-/** Parse structured Rust IPC error `<code:message>` into a typed DriveSyncError. */
+function fromStructuredPayload(obj: unknown, fallbackRaw: string): DriveSyncError | null {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const rec = obj as Record<string, unknown>;
+  if (typeof rec.code !== "string" || !/^[a-z0-9_]+$/.test(rec.code)) return null;
+  const message =
+    typeof rec.message === "string" && rec.message.trim().length > 0
+      ? rec.message
+      : fallbackRaw;
+  const meta: DriveSyncErrorMeta = {};
+  if (typeof rec.status === "number" && Number.isFinite(rec.status)) meta.status = rec.status;
+  if (typeof rec.reason === "string" && rec.reason.length > 0) meta.reason = rec.reason;
+  if (typeof rec.retryAfterSec === "number" && Number.isFinite(rec.retryAfterSec)) {
+    meta.retryAfterSec = rec.retryAfterSec;
+  }
+  return new DriveSyncError(rec.code, message, meta);
+}
+
+/**
+ * Parse structured Rust Tauri IPC errors into a typed DriveSyncError.
+ * Supports:
+ * 1. Rust `DriveApiError::to_ipc_string()` / OAuth JSON strings (`{"code":...,"message":...,"status":...,"reason":...}`)
+ *    including plain JSON strings, `Error(json)`, `"Error: {...}"`, or already-parsed structured objects
+ * 2. Legacy `<code:message>` prefix strings
+ */
 export function parseDriveIpcError(err: unknown): DriveSyncError {
   if (err instanceof DriveSyncError) return err;
-  const raw = err instanceof Error ? err.message : String(err ?? "未知同步错误");
-  const m = /^([a-z0-9_]+):([\s\S]*)$/.exec(raw);
+
+  if (err && typeof err === "object" && !(err instanceof Error)) {
+    const direct = fromStructuredPayload(err, JSON.stringify(err));
+    if (direct) return direct;
+  }
+
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : String(err ?? "未知同步错误");
+  const trimmed = raw.trim();
+  const unwrapped = trimmed.replace(/^Error:\s*/i, "").trim();
+
+  if (unwrapped.startsWith("{") && unwrapped.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(unwrapped) as unknown;
+      const structured = fromStructuredPayload(parsed, raw);
+      if (structured) return structured;
+    } catch {
+      // Fall through to legacy prefix / unknown_error handling.
+    }
+  }
+
+  const m = /^([a-z0-9_]+):([\s\S]*)$/.exec(unwrapped);
   if (m) {
     return new DriveSyncError(m[1], m[2].trim() || raw);
   }

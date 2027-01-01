@@ -16,7 +16,7 @@ const loader = createLoader({
 
 const { DriveSyncEngine, classifyRemoteEntry, formatRemoteEpubFileName } = loader.load("src/shared/drive-sync/engine.ts");
 const { createPortFoundationAdapter } = loader.load("src/shared/drive-sync/foundation-adapter.ts");
-const { DriveSyncError } = loader.load("src/shared/drive-sync/types.ts");
+const { DriveSyncError, parseDriveIpcError } = loader.load("src/shared/drive-sync/types.ts");
 const { ensureDevice } = loader.load("src/shared/sync/device.ts");
 
 const DAY = 86_400_000;
@@ -142,6 +142,10 @@ class MockDriveServer {
       if (server.faultNext) {
         const f = server.faultNext;
         server.faultNext = null;
+        if (f.rawIpcError !== undefined) {
+          // Simulates real Tauri `invoke()` rejection routed through `parseDriveIpcError`
+          throw parseDriveIpcError(f.rawIpcError);
+        }
         throw new DriveSyncError(f.code, f.message);
       }
     };
@@ -715,10 +719,13 @@ test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_ne
   assert.equal(devA.engine.getSnapshot().state, "error");
   assert.ok(devA.engine.getSnapshot().notices.some((n) => n.kind === "schema_too_new"));
 
-  // 4. auth_expired transitions cleanly without touching local files
-  server.faultNext = { code: "auth_expired", message: "token revoked" };
+  // 4. auth_expired via real Rust IPC JSON string transitions cleanly without touching local files
+  server.faultNext = {
+    rawIpcError: JSON.stringify({ code: "auth_expired", message: "Invalid Credentials", status: 401, reason: null }),
+  };
   await devA.engine.syncNow({ reason: "auth_expired_fault" });
   assert.equal(devA.engine.getSnapshot().state, "auth_expired");
+  assert.equal(devA.engine.getSnapshot().lastError?.code, "auth_expired");
   assert.equal(fs.existsSync(path.join(devA.root, "books", "files", `${fileHash}.epub`)), true);
 
   // 5. Rollback to pre-sync backup switches sync to paused_manual
@@ -729,7 +736,72 @@ test("E2E: external Drive delete protection, __drv_ conflict copy, schema_too_ne
   assert.equal(devA.engine.getConfig().pausedManual, true);
 });
 
-test("P0-1 contract + P2-5 cursor rebuild + P3-4 duplicate EPUB trash + P3-5 unchanged shard skip", async () => {
+test("IPC error contract: parseDriveIpcError decodes Rust to_ipc_string() JSON & drives P2-5/auth/quota/disk states", async () => {
+  // 1. Direct contract assertions on exact Rust `DriveApiError::to_ipc_string()` JSON payloads
+  const cursorParsed = parseDriveIpcError(
+    '{"code":"invalid_page_token","message":"Invalid Value","status":400,"reason":"invalid"}',
+  );
+  assert.equal(cursorParsed.code, "invalid_page_token");
+  assert.equal(cursorParsed.message, "Invalid Value");
+  assert.equal(cursorParsed.status, 400);
+  assert.equal(cursorParsed.reason, "invalid");
+
+  const wrappedError = parseDriveIpcError(
+    new Error('Error: {"code":"quota_exceeded","message":"Storage quota exceeded","status":403,"reason":"storageQuotaExceeded"}'),
+  );
+  assert.equal(wrappedError.code, "quota_exceeded");
+  assert.equal(wrappedError.message, "Storage quota exceeded");
+  assert.equal(wrappedError.status, 403);
+  assert.equal(wrappedError.reason, "storageQuotaExceeded");
+
+  const rateLimited = parseDriveIpcError({
+    code: "rate_limited",
+    message: "Too many requests",
+    status: 429,
+    retryAfterSec: 45,
+  });
+  assert.equal(rateLimited.code, "rate_limited");
+  assert.equal(rateLimited.retryAfterSec, 45);
+
+  const legacyPrefix = parseDriveIpcError("disk_full:本机空间不足");
+  assert.equal(legacyPrefix.code, "disk_full");
+  assert.equal(legacyPrefix.message, "本机空间不足");
+
+  const unknownErr = parseDriveIpcError("plain unstructured failure");
+  assert.equal(unknownErr.code, "unknown_error");
+
+  // 2. End-to-end state transitions driven by raw Rust JSON strings via parseDriveIpcError
+  const clock = { t: T0, now() { return this.t; } };
+  const server = new MockDriveServer(clock);
+  const devA = await createMockDevice(server, clock, "ipcA");
+  await devA.engine.connectGoogleDrive();
+
+  // quota_exceeded via Rust JSON
+  server.faultNext = {
+    rawIpcError: '{"code":"quota_exceeded","message":"Storage quota exceeded","status":403,"reason":"storageQuotaExceeded"}',
+  };
+  await devA.engine.syncNow({ reason: "ipc_quota_exceeded" });
+  assert.equal(devA.engine.getSnapshot().state, "quota_exceeded");
+  assert.equal(devA.engine.getSnapshot().lastError?.code, "quota_exceeded");
+
+  // disk_full via Rust JSON
+  server.faultNext = {
+    rawIpcError: '{"code":"disk_full","message":"本机磁盘剩余空间不足","status":null,"reason":null}',
+  };
+  await devA.engine.syncNow({ reason: "ipc_disk_full" });
+  assert.equal(devA.engine.getSnapshot().state, "disk_full");
+  assert.equal(devA.engine.getSnapshot().lastError?.code, "disk_full");
+
+  // auth_expired via Rust JSON
+  server.faultNext = {
+    rawIpcError: '{"code":"auth_expired","message":"Invalid Credentials","status":401,"reason":null}',
+  };
+  await devA.engine.syncNow({ reason: "ipc_auth_expired" });
+  assert.equal(devA.engine.getSnapshot().state, "auth_expired");
+  assert.equal(devA.engine.getSnapshot().lastError?.code, "auth_expired");
+});
+
+test("P0-1 contract + P2-5 real JSON IPC cursor rebuild + P3-4 duplicate EPUB trash + P3-5 unchanged shard skip", async () => {
   const clock = { t: T0, now() { return this.t; } };
   const server = new MockDriveServer(clock);
   const layout = server.ensureLayout();
@@ -772,15 +844,29 @@ test("P0-1 contract + P2-5 cursor rebuild + P3-4 duplicate EPUB trash + P3-5 unc
   await devA.writeOwnStats({ "2027-03-01": 450 }, 15);
   await devA.engine.syncNow({ reason: "a_pushes_stats_before_b_cursor_corrupt" });
 
-  // Inject invalid_page_token on B's next listChanges call
+  // Inject exact Rust `to_ipc_string()` JSON for invalid_page_token with "Invalid Value" (NO "pageToken" substring!)
+  // and verify `fullIndexValid` drops to false during rebuild before returning to true.
   const tokenCallsBefore = server.stats.getStartPageTokenCalls;
   const listFilesBefore = server.stats.listFilesCalls;
-  server.faultNext = { code: "invalid_page_token", message: "Invalid pageToken" };
+  let observedFullIndexFalseDuringRebuild = false;
+  const origGetStartTokenB = devB.engine.transport.getStartPageToken.bind(devB.engine.transport);
+  devB.engine.transport.getStartPageToken = async () => {
+    const persisted = JSON.parse(fs.readFileSync(path.join(devB.root, "state", "drive-sync", "state.json"), "utf8"));
+    if (persisted.fullIndexValid === false) observedFullIndexFalseDuringRebuild = true;
+    return origGetStartTokenB();
+  };
+  server.faultNext = {
+    rawIpcError: '{"code":"invalid_page_token","message":"Invalid Value","status":400,"reason":"invalid"}',
+  };
   await devB.engine.syncNow({ reason: "b_recovers_corrupt_cursor" });
+  devB.engine.transport.getStartPageToken = origGetStartTokenB;
 
   assert.equal(devB.engine.getSnapshot().state, "idle");
+  assert.equal(observedFullIndexFalseDuringRebuild, true, "P2-5: fullIndexValid must be persisted false before rebuilding");
   assert.ok(server.stats.getStartPageTokenCalls > tokenCallsBefore, "P2-5: must fetch fresh startPageToken");
   assert.ok(server.stats.listFilesCalls > listFilesBefore, "P2-5: must rebuild index via full files.list");
+  const finalStateB = JSON.parse(fs.readFileSync(path.join(devB.root, "state", "drive-sync", "state.json"), "utf8"));
+  assert.equal(finalStateB.fullIndexValid, true, "P2-5: fullIndexValid returns to true after rebuild");
   // Verify B recovered A's stats during full rebuild
   const matB = await devB.adapter.rematerializeLocalLibrary();
   assert.equal(matB.mergedStats.totalByDate["2027-03-01"], 450);

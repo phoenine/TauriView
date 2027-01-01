@@ -1492,4 +1492,53 @@ mod tests {
             let _ = std::fs::remove_dir_all(&tmp_dir);
         });
     }
+
+    #[test]
+    fn ipc_error_json_contract_matches_ts_parser_for_structured_codes() {
+        use super::drive::{classify_drive_error, DriveApiError};
+
+        // 1. invalid_page_token with Google's typical "Invalid Value" message (does NOT contain "pageToken")
+        let mut cursor_err = classify_drive_error(
+            400,
+            Some("invalid".to_string()),
+            r#"{"error":{"message":"Invalid Value","errors":[{"reason":"invalid"}]}}"#,
+        );
+        cursor_err.code = "invalid_page_token".to_string();
+        let cursor_json: serde_json::Value =
+            serde_json::from_str(&cursor_err.to_ipc_string()).unwrap();
+        assert_eq!(cursor_json["code"], "invalid_page_token");
+        assert_eq!(cursor_json["message"], "Invalid Value");
+        assert_eq!(cursor_json["status"], 400);
+        assert_eq!(cursor_json["reason"], "invalid");
+
+        // 2. auth_expired
+        let auth_err = classify_drive_error(401, None, r#"{"error":{"message":"Invalid Credentials"}}"#);
+        let auth_json: serde_json::Value = serde_json::from_str(&auth_err.to_ipc_string()).unwrap();
+        assert_eq!(auth_json["code"], "auth_expired");
+        assert_eq!(auth_json["message"], "Invalid Credentials");
+        assert_eq!(auth_json["status"], 401);
+
+        // 3. quota_exceeded
+        let quota_err = classify_drive_error(
+            403,
+            Some("storageQuotaExceeded".to_string()),
+            r#"{"error":{"message":"Storage quota exceeded","errors":[{"reason":"storageQuotaExceeded"}]}}"#,
+        );
+        let quota_json: serde_json::Value =
+            serde_json::from_str(&quota_err.to_ipc_string()).unwrap();
+        assert_eq!(quota_json["code"], "quota_exceeded");
+        assert_eq!(quota_json["status"], 403);
+        assert_eq!(quota_json["reason"], "storageQuotaExceeded");
+
+        // 4. disk_full & network_error
+        let disk_err = DriveApiError::new("disk_full", "本机磁盘剩余空间不足");
+        let disk_json: serde_json::Value = serde_json::from_str(&disk_err.to_ipc_string()).unwrap();
+        assert_eq!(disk_json["code"], "disk_full");
+        assert_eq!(disk_json["message"], "本机磁盘剩余空间不足");
+
+        let net_err = DriveApiError::new("network_error", "连接超时");
+        let net_json: serde_json::Value = serde_json::from_str(&net_err.to_ipc_string()).unwrap();
+        assert_eq!(net_json["code"], "network_error");
+        assert_eq!(net_json["message"], "连接超时");
+    }
 }
