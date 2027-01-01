@@ -711,6 +711,42 @@ function isDegenerateMigrationSummary(counts: MigrationSummary | undefined): boo
   return Boolean(counts && counts.epub === 0 && counts.skipped > 0);
 }
 
+/** Local v2 library left by an all-skipped migration: every book still has zero editions and only pending fingerprints. */
+function isDegenerateLocalLibraryJson(text: string | undefined): boolean {
+  if (!text) return false;
+  try {
+    const raw = JSON.parse(text) as { schemaVersion?: unknown; books?: unknown };
+    if (!raw || raw.schemaVersion !== 2 || !raw.books || typeof raw.books !== "object" || Array.isArray(raw.books)) return false;
+    const books = Object.values(raw.books as Record<string, unknown>);
+    if (!books.length) return false;
+    let fingerprintPending = 0;
+    let withEditions = 0;
+    for (const entry of books) {
+      if (!entry || typeof entry !== "object") continue;
+      const lb = entry as { editions?: Record<string, unknown>; fingerprintPending?: unknown };
+      if (lb.fingerprintPending) fingerprintPending++;
+      if (lb.editions && typeof lb.editions === "object" && Object.keys(lb.editions).length > 0) withEditions++;
+    }
+    return fingerprintPending > 0 && withEditions === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Identify a degenerate done migration from any of its real-world artifacts:
+ * manifest summary, state/migration.json counts, or the all-empty/fingerprintPending local library.
+ * This must run before v2 verification so a damaged/partial v2 cannot turn it into a fatal error.
+ */
+async function isDegenerateDoneMigration(port: StoragePort, manifest: V1BackupManifest): Promise<boolean> {
+  if (isDegenerateMigrationSummary(manifest.migrationSummary)) return true;
+  const marker = await readMigrationMarker(port);
+  if (marker?.backupId && marker.backupId !== manifest.backupId) return false;
+  if (isDegenerateMigrationSummary(marker?.counts)) return true;
+  const libraryText = await port.readText(abs(port.root, LOCAL_LIBRARY_FILE)).catch(() => undefined);
+  return isDegenerateLocalLibraryJson(libraryText);
+}
+
 async function ensureEmptyV2Dirs(port: StoragePort): Promise<void> {
   for (const rel of [
     "books/files", "books/sync/books", "books/sync/links", "books/sync/stats", "state", "backups",
@@ -725,6 +761,7 @@ export async function isV2Ready(port: StoragePort): Promise<boolean> {
   if (isDegenerateMigrationSummary(marker.counts)) return false;
   const libraryText = await port.readText(abs(port.root, LOCAL_LIBRARY_FILE));
   if (!libraryText) return false;
+  if (isDegenerateLocalLibraryJson(libraryText)) return false;
   try {
     const parsed = JSON.parse(libraryText) as Partial<LocalLibraryState>;
     if (parsed.schemaVersion !== 2 || typeof parsed.deviceId !== "string" || !parsed.books || typeof parsed.books !== "object") {
@@ -993,7 +1030,7 @@ async function recoverMigrationInternal(
     // done manifest but v2 marker missing
     const doneManifest = manifests.filter((m) => m.status === "done").pop();
     if (doneManifest) {
-      if (isDegenerateMigrationSummary(doneManifest.migrationSummary)) {
+      if (await isDegenerateDoneMigration(port, doneManifest)) {
         await rollbackMigration(port, doneManifest);
         return { state: "v1", backupId: doneManifest.backupId, action: "rolled-back-degenerate-done" };
       }
@@ -1022,7 +1059,7 @@ async function recoverMigrationInternal(
   }
 
   if (target.status === "done") {
-    if (isDegenerateMigrationSummary(target.migrationSummary)) {
+    if (await isDegenerateDoneMigration(port, target)) {
       await rollbackMigration(port, target);
       return { state: "v1", backupId: target.backupId, action: "rolled-back-degenerate-done" };
     }
