@@ -59,6 +59,7 @@ import {
   deleteAnnotation as deleteAnnotationById,
   getDeviceId,
   type EpubImportPreview,
+  type MigrationProgress,
   type StrongHintCandidate,
 } from "./storage";
 import { HIGHLIGHT_COLORS, type EpubHandle } from "./reader/theme";
@@ -125,6 +126,11 @@ const readerLoading = $<HTMLElement>("#readerLoading");
 const readerLoadingText = $<HTMLElement>("#readerLoadingText");
 const toast = $<HTMLElement>("#toast");
 const toastText = $<HTMLElement>("#toastText");
+const migrationOverlay = $<HTMLElement>("#migrationOverlay");
+const migrationTitle = $<HTMLElement>("#migrationTitle");
+const migrationPhase = $<HTMLElement>("#migrationPhase");
+const migrationBar = $<HTMLElement>("#migrationBar");
+const migrationBarFill = $<HTMLElement>("#migrationBarFill");
 const viewer = $<HTMLElement>("#viewer");
 const footLeft = $<HTMLElement>("#footLeft");
 const footCenter = $<HTMLElement>("#footCenter");
@@ -2225,7 +2231,84 @@ async function refreshAvailability(): Promise<void> {
   }
 }
 
+let migrationOverlayTimer: number | undefined;
+
+function migrationPhaseLabel(info: MigrationProgress): string {
+  switch (info.phase) {
+    case "recover":
+      return info.done >= info.total && info.total > 0 ? "已完成恢复，正在载入书库…" : "正在从中断中恢复书库…";
+    case "backup":
+      return info.total > 0
+        ? `正在检查并备份旧书库（${Math.min(info.done, info.total)} / ${info.total}）`
+        : "正在检查并备份旧书库…";
+    case "upgrade":
+      return info.total > 0
+        ? `正在升级书库与计算书籍指纹（${Math.min(info.done, info.total)} / ${info.total}）`
+        : "正在升级书库与计算书籍指纹…";
+    case "commit":
+      return "正在写入新格式书库…";
+    case "rollback":
+      return info.done >= info.total && info.total > 0
+        ? "已安全回滚到原书库，正在报告问题…"
+        : "迁移遇到问题，正在安全回滚到原书库…";
+    default:
+      return "正在准备书库…";
+  }
+}
+
+function updateMigrationProgress(info: MigrationProgress): void {
+  if (!migrationOverlay) return;
+  if (migrationOverlayTimer !== undefined) {
+    clearTimeout(migrationOverlayTimer);
+    migrationOverlayTimer = undefined;
+  }
+  migrationOverlay.classList.remove("is-leaving");
+  migrationOverlay.hidden = false;
+  if (migrationTitle) {
+    migrationTitle.textContent = info.phase === "recover"
+      ? "正在恢复书库…"
+      : info.phase === "rollback"
+        ? "正在安全回滚书库…"
+        : "正在升级书库…";
+  }
+  if (migrationPhase) migrationPhase.textContent = migrationPhaseLabel(info);
+  const determinate = info.total > 0
+    && (info.phase === "upgrade" || info.phase === "backup" || info.phase === "commit");
+  if (migrationBar) {
+    migrationBar.classList.toggle("is-indeterminate", !determinate);
+    if (determinate) {
+      const percent = Math.max(0, Math.min(100, Math.round((info.done / info.total) * 100)));
+      migrationBar.setAttribute("aria-valuenow", String(percent));
+      if (migrationBarFill) migrationBarFill.style.width = `${percent}%`;
+    } else {
+      migrationBar.removeAttribute("aria-valuenow");
+      if (migrationBarFill) migrationBarFill.style.width = "";
+    }
+  }
+}
+
+function hideMigrationOverlay(immediate = false): void {
+  if (!migrationOverlay || migrationOverlay.hidden) return;
+  if (migrationOverlayTimer !== undefined) {
+    clearTimeout(migrationOverlayTimer);
+    migrationOverlayTimer = undefined;
+  }
+  if (immediate) {
+    migrationOverlay.hidden = true;
+    migrationOverlay.classList.remove("is-leaving");
+    return;
+  }
+  migrationOverlay.classList.add("is-leaving");
+  migrationOverlayTimer = window.setTimeout(() => {
+    migrationOverlayTimer = undefined;
+    migrationOverlay.hidden = true;
+    migrationOverlay.classList.remove("is-leaving");
+  }, 260);
+}
+
 async function boot(): Promise<void> {
+  // 提前同步纸色浮层变量，迁移遮罩在首帧就使用当前主题配色
+  applyChrome();
   initWindowChrome({ onBeforeClose: () => {
     flushActiveSession();
     return flushStorage();
@@ -2245,12 +2328,27 @@ async function boot(): Promise<void> {
     onGoalChange: () => renderGoal(),
   });
 
-  await initStorage();
+  let migrationProgressShown = false;
+  try {
+    await initStorage({
+      onProgress: (info) => {
+        migrationProgressShown = true;
+        updateMigrationProgress(info);
+      },
+    });
+  } catch (error) {
+    hideMigrationOverlay(true);
+    throw error;
+  }
   await initStats();
   await refreshAvailability();
   applyPrefsToChrome();
   renderShelf();
   if (prefs.startView === "books") showShelfView("books");
+  if (migrationProgressShown) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    hideMigrationOverlay();
+  }
   void backfillCovers();
   syncSettings();
   applyChrome();
@@ -2353,6 +2451,7 @@ async function boot(): Promise<void> {
 }
 
 void boot().catch(error => {
+  hideMigrationOverlay(true);
   console.error(error);
-  alert(`启动失败：${error}`);
+  alert(`启动失败：${error instanceof Error ? error.message : String(error)}`);
 });

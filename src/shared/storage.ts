@@ -34,7 +34,9 @@ import {
 import type { MigrationMarker, StoragePort } from "./sync/backup";
 import { pruneBackups, joinAbs } from "./sync/backup";
 import { ensureDevice, newDeviceId } from "./sync/device";
-import { prepareV2Storage } from "./sync/migrate";
+import { prepareV2Storage, type MigrationProgress } from "./sync/migrate";
+
+export type { MigrationProgress, MigrationProgressPhase } from "./sync/migrate";
 
 export type BookKind = "epub" | "pdf";
 export type { LocalBook, LocalEditionState, LocalLibraryState } from "./sync/schema";
@@ -178,7 +180,7 @@ function nativeTempName(path: string): string {
   return `${path}.tmp.${rand}`;
 }
 
-class NativePort implements StoragePort {
+export class NativeStoragePort implements StoragePort {
   root: string;
   fs: any;
   invoke: any;
@@ -186,6 +188,23 @@ class NativePort implements StoragePort {
     this.root = root;
     this.fs = fs;
     this.invoke = invoke;
+    // Every port method may be passed as a detached callback (migration, verification,
+    // import pipeline). Bind the prototype methods so `this.invoke` etc. stay available.
+    this.readText = this.readText.bind(this);
+    this.writeTextAtomic = this.writeTextAtomic.bind(this);
+    this.readBytes = this.readBytes.bind(this);
+    this.writeBytesAtomic = this.writeBytesAtomic.bind(this);
+    this.exists = this.exists.bind(this);
+    this.stat = this.stat.bind(this);
+    this.move = this.move.bind(this);
+    this.copy = this.copy.bind(this);
+    this.remove = this.remove.bind(this);
+    this.list = this.list.bind(this);
+    this.mkdir = this.mkdir.bind(this);
+    this.hashFile = this.hashFile.bind(this);
+    this.inspectEpub = this.inspectEpub.bind(this);
+    this.installEpub = this.installEpub.bind(this);
+    this.verifyEdition = this.verifyEdition.bind(this);
   }
   private resolvePath(path: string, options: { allowOutside?: boolean } = {}): string {
     return resolveNativeStoragePath(this.root, path, options);
@@ -547,8 +566,10 @@ async function createTauriPort(): Promise<StoragePort> {
   const base: string = await path.appDataDir();
   const root = base.replace(/[\\/]+$/, "");
   await fs.mkdir(root, { recursive: true });
-  return new NativePort(root, fs, core.invoke);
+  return new NativeStoragePort(root, fs, (cmd: string, args?: any) => core.invoke(cmd, args));
 }
+
+export { NativeStoragePort as NativePort };
 
 async function resolvePort(): Promise<StoragePort> {
   if (injectedPort) return injectedPort;
@@ -1260,7 +1281,11 @@ async function loadLocalLibraryForStartup(
   return withStartupDeviceLibrary(library, deviceId, now);
 }
 
-export async function initStorage(): Promise<void> {
+export interface InitStorageOptions {
+  onProgress?: (info: MigrationProgress) => void;
+}
+
+export async function initStorage(options: InitStorageOptions = {}): Promise<void> {
   const port = await resolvePort();
   const now = nowMs();
   // Preflight the local library before prepareV2Storage so a corrupt/newer local library can be
@@ -1276,7 +1301,7 @@ export async function initStorage(): Promise<void> {
       await loadLocalLibraryForStartup(port, deviceProbe.deviceId, now);
     }
   }
-  const result = await prepareV2Storage(port, { now });
+  const result = await prepareV2Storage(port, { now, onProgress: options.onProgress });
   const device = await ensureDevice(port, now);
   const localLibrary = await loadLocalLibraryForStartup(port, device.deviceId, now);
   state = {
