@@ -91,8 +91,8 @@
             <button class="lib-seg-btn on" data-filter="all" type="button">全部</button>
             <button class="lib-seg-btn" data-filter="reading" type="button">正在阅读</button>
             <button class="lib-seg-btn" data-filter="fav" type="button">收藏</button>
-            <button class="lib-seg-btn" data-filter="downloaded" type="button">已下载</button>
-            <button class="lib-seg-btn" data-filter="cloud" type="button">云端</button>
+            <button class="lib-seg-btn" data-filter="downloaded" type="button">本机已下载</button>
+            <button class="lib-seg-btn" data-filter="cloud" type="button">仅云端</button>
           </div>
           <div class="topbar-actions">
             <div id="annExportAction" class="ann-export-action">
@@ -190,6 +190,35 @@
             </div>
           </section>
 
+          <!-- 首次连接云同步成功后的一次性轻量引导卡片 -->
+          <div class="cloud-guide-card" id="autoOffloadGuide" hidden>
+            <div class="cloud-guide-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/></svg>
+            </div>
+            <div class="cloud-guide-text">
+              <div class="cloud-guide-title">开启本地空间自动优化？</div>
+              <div class="cloud-guide-desc">已确认书籍可通过 Google Drive 云端校验。开启后，非在读的旧书正文会自动释放腾出空间；封面、进度、批注与书签仍保留在书架，点击即可按需重新下载。</div>
+            </div>
+            <div class="cloud-guide-actions">
+              <button class="tb-btn" id="autoOffloadGuideDismiss" type="button">暂不开启</button>
+              <button class="tb-btn primary" id="autoOffloadGuideEnable" type="button">开启自动优化</button>
+            </div>
+          </div>
+
+          <!-- 空间优化提示条（全部图书 / 已下载视图） -->
+          <div class="storage-strip" id="storageStrip" hidden>
+            <div class="storage-strip-left">
+              <div class="storage-strip-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+              </div>
+              <div class="storage-strip-text" id="storageStripText"></div>
+            </div>
+            <div class="storage-strip-actions">
+              <button class="tb-btn primary" id="storageStripClean" type="button">一键释放</button>
+              <button class="tb-btn" id="storageStripSettings" type="button">策略设置</button>
+            </div>
+          </div>
+
           <div class="section-head">
             <h2 id="shelfHeading">我的书架</h2>
             <span class="count-pill" id="bookCount">0 本</span>
@@ -208,6 +237,8 @@
       <!-- 多选操作条 -->
       <div id="multiBar" class="multi-bar" hidden>
         <span class="mb-count" id="multiCount">已选 0 本</span>
+        <button class="mb-btn" id="multiDownload" type="button">下载到本地</button>
+        <button class="mb-btn" id="multiEvict" type="button">释放本地文件</button>
         <button class="mb-btn" id="multiAll" type="button">全选</button>
         <button class="mb-btn" id="multiFav" type="button">收藏</button>
         <button class="mb-btn" id="multiFavOff" type="button">取消收藏</button>
@@ -467,17 +498,106 @@
 
           <div class="sp-row">
             <div class="sp-text">
-              <div class="sp-label">新书自动下载阈值</div>
-              <div class="sp-desc">小于此大小的云端新书将自动下载，更大的书籍按需下载</div>
+              <div class="sp-label">云端新书下载策略</div>
+              <div class="sp-desc">控制从其他设备同步来的新书是否自动下载正文；已释放的书始终需要点击按需下载</div>
             </div>
-            <select id="driveSyncThresholdSelect" class="sp-select">
-              <option value="0">仅按需下载</option>
-              <option value="25">25 MB</option>
-              <option value="50" selected>50 MB（默认）</option>
-              <option value="100">100 MB</option>
-              <option value="200">200 MB</option>
+            <select id="driveSyncAutoDownloadSelect" class="sp-select">
+              <option value="on_demand">仅按需下载（推荐）</option>
+              <option value="reading_only">仅自动下载在读书</option>
+              <option value="up_to_50mb" selected>≤ 50 MB 自动下载</option>
+              <option value="all">全部自动下载</option>
             </select>
           </div>
+          </div>
+
+          <div class="drive-sync-section" id="driveSyncSpaceSection">
+            <div class="sp-label">本地空间优化</div>
+            <div class="sp-desc" id="driveSyncSpaceDisabledNote" hidden>连接 Google Drive 并启用云同步后，可在此自动或手动释放已校验上云的非在读书籍正文。</div>
+            <div class="drive-sync-card" id="driveSyncSpaceStatsCard">
+              <div class="drive-sync-head">
+                <div>
+                  <div class="sp-label">本机已下载书籍正文</div>
+                  <div class="sp-desc" id="driveSyncSpaceBreakdown">统计中…</div>
+                </div>
+                <div class="space-total" id="driveSyncSpaceTotal">0 B</div>
+              </div>
+              <div class="space-bar-track" aria-hidden="true">
+                <div class="sb-seg sb-reading" id="driveSyncSpaceBarReading"></div>
+                <div class="sb-seg sb-evictable" id="driveSyncSpaceBarEvictable"></div>
+                <div class="sb-seg sb-local-only" id="driveSyncSpaceBarLocalOnly"></div>
+              </div>
+              <div class="storage-legend" id="driveSyncSpaceLegend"></div>
+              <div class="drive-sync-actions">
+                <button class="sp-btn export-save" id="driveSyncCleanNowBtn" type="button">暂无可清理书籍</button>
+              </div>
+            </div>
+            <div class="sp-group">
+              <div class="sp-row">
+                <div class="sp-text">
+                  <div class="sp-label">同步完成后自动释放非在读本地文件</div>
+                  <div class="sp-desc">仅在确认 Google Drive 云端副本 SHA-256 与大小一致后释放；书架卡片照常显示并带云朵图标。默认关闭。</div>
+                </div>
+                <button class="sp-switch" id="driveSyncAutoOffloadSwitch" type="button" aria-pressed="false"><i></i></button>
+              </div>
+              <div class="sp-row">
+                <div class="sp-text">
+                  <div class="sp-label">保留活跃在读书籍</div>
+                  <div class="sp-desc">在此天数内阅读过的「正在阅读」书籍始终保留在本地</div>
+                </div>
+                <select id="driveSyncKeepDaysSelect" class="sp-select">
+                  <option value="7">最近 7 天</option>
+                  <option value="14" selected>最近 14 天（推荐）</option>
+                  <option value="30">最近 30 天</option>
+                  <option value="60">最近 60 天</option>
+                </select>
+              </div>
+              <div class="sp-row">
+                <div class="sp-text">
+                  <div class="sp-label">保底保留最近阅读本数</div>
+                  <div class="sp-desc">即使超过保留天数，最近读过的这几本在读书也不会被自动释放</div>
+                </div>
+                <select id="driveSyncKeepCountSelect" class="sp-select">
+                  <option value="0">不限（仅按天数）</option>
+                  <option value="3" selected>最近 3 本（推荐）</option>
+                  <option value="5">最近 5 本</option>
+                  <option value="10">最近 10 本</option>
+                </select>
+              </div>
+              <div class="sp-row">
+                <div class="sp-text">
+                  <div class="sp-label">已读完的书籍</div>
+                  <div class="sp-desc">读完且云同步校验完成后如何处理本地正文</div>
+                </div>
+                <select id="driveSyncDonePolicySelect" class="sp-select">
+                  <option value="after_sync" selected>同步后自动释放（推荐）</option>
+                  <option value="after_7d">保留 7 天后释放</option>
+                  <option value="keep_local">始终保留在本地</option>
+                </select>
+              </div>
+              <div class="sp-row">
+                <div class="sp-text">
+                  <div class="sp-label">未开始阅读的书籍</div>
+                  <div class="sp-desc">保留 24 小时冷却期，防止刚导入的新书立刻被释放</div>
+                </div>
+                <select id="driveSyncUnstartedPolicySelect" class="sp-select">
+                  <option value="after_24h" selected>上传 24 小时后释放（推荐）</option>
+                  <option value="after_7d">7 天后释放</option>
+                  <option value="keep_local">始终保留在本地</option>
+                </select>
+              </div>
+            </div>
+            <div class="sp-group">
+              <div class="sp-row">
+                <div class="sp-text">
+                  <div class="sp-label">仅在非计量网络（Wi-Fi / 有线）自动下载</div>
+                  <div class="sp-desc">连接个人热点或计量网络时暂停后台自动下载；主动点击书本阅读仍可下载</div>
+                </div>
+                <button class="sp-switch" id="driveSyncWifiOnlySwitch" type="button" aria-pressed="true"><i></i></button>
+              </div>
+            </div>
+            <div class="safety-card">
+              <strong>四重数据安全红线：</strong>① 仅在确认 Google Drive 存在非回收站副本且远端 <code>SHA-256</code> 与文件大小一致后才允许释放；② 待上传、未同步或本机唯一副本（含当前仅本机存储的 PDF）<strong>绝不释放</strong>；③ 释放仅删电子书大文件，<strong>永不删除封面、进度、批注、书签与统计</strong>；④ 本机留存状态仅存于当前设备，不影响你的 Windows / 其他 Mac 设备。
+            </div>
           </div>
 
           <div class="drive-sync-section" id="driveSyncNoticesSection" hidden>
@@ -831,7 +951,12 @@
           <div id="readerLoading" class="reader-loading" hidden>
             <div class="reader-loading-box">
               <div class="reader-loading-text" id="readerLoadingText">正在打开…</div>
-              <div class="reader-loading-bar"><i></i></div>
+              <div class="reader-loading-bar"><i id="readerLoadingBarFill"></i></div>
+              <div class="reader-loading-sub" id="readerLoadingSub" hidden></div>
+              <div class="reader-loading-actions" id="readerLoadingActions" hidden>
+                <button class="tb-btn" id="readerLoadingBg" type="button">转为后台下载</button>
+                <button class="tb-btn" id="readerLoadingCancel" type="button">取消</button>
+              </div>
             </div>
           </div>
 
@@ -1069,6 +1194,11 @@
 
     <input id="filePicker" type="file" accept=".epub,.pdf" hidden />
     <script type="module" src="/src/shared/main.ts"></script>
+
+    <!-- 云端按需下载 / 本地释放确认 / 批量清理 Sheet -->
+    <div id="cloudSheetScrim" class="cloud-sheet-scrim" hidden>
+      <div id="cloudSheetBox" class="cloud-sheet" role="dialog" aria-modal="true" aria-labelledby="cloudSheetTitle"></div>
+    </div>
 
     <!-- 导入/后台操作的轻提示 -->
     <div id="toast" class="toast" hidden>

@@ -540,3 +540,28 @@ html[data-platform="macos"] #settingsBody .about-btn-star:hover {
   background: var(--mac-ctrl-hover);
   border-color: var(--mac-ctrl-border);
 }
+
+/* 本地空间优化设置（Settings → 云同步） */
+html[data-platform="macos"] #settingsBody .space-total {
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .space-bar-track {
+  background: var(--mac-card-subtle);
+  border: 0.5px solid var(--mac-card-border);
+}
+html[data-platform="macos"] #settingsBody .sb-reading { background: var(--mac-accent); }
+html[data-platform="macos"] #settingsBody .sb-evictable { background: var(--mac-amber); }
+html[data-platform="macos"] #settingsBody .sb-local-only { background: var(--mac-muted); }
+html[data-platform="macos"] #settingsBody .storage-legend { color: var(--mac-muted); }
+html[data-platform="macos"] #settingsBody .safety-card {
+  background: var(--mac-card-bg);
+  border: 0.5px solid var(--mac-card-border);
+  color: var(--mac-text-2);
+  border-radius: 10px;
+  box-shadow: var(--mac-card-shadow);
+}
+html[data-platform="macos"] #settingsBody .safety-card strong { color: var(--mac-text); }
+html[data-platform="macos"] #settingsBody .safety-card code {
+  background: var(--mac-code-bg);
+  color: var(--mac-text-2);
+}

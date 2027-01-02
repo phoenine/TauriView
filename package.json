@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/ai.test.cjs tests/dictionary.test.cjs tests/obsidian-export.test.cjs tests/stats.test.cjs tests/regressions.test.cjs tests/platform.test.cjs tests/about-updater.test.cjs tests/sync-merge.test.cjs tests/sync-migration.test.cjs tests/sync-relocate.test.cjs tests/sync-storage.test.cjs tests/sync-stats.test.cjs tests/sync-anchor.test.cjs tests/drive-sync-gc.test.cjs tests/drive-sync-engine.test.cjs tests/drive-sync-ui.test.cjs",
+    "test": "node --test tests/ai.test.cjs tests/dictionary.test.cjs tests/obsidian-export.test.cjs tests/stats.test.cjs tests/regressions.test.cjs tests/platform.test.cjs tests/about-updater.test.cjs tests/sync-merge.test.cjs tests/sync-migration.test.cjs tests/sync-relocate.test.cjs tests/sync-storage.test.cjs tests/sync-stats.test.cjs tests/sync-anchor.test.cjs tests/drive-sync-gc.test.cjs tests/drive-sync-engine.test.cjs tests/drive-sync-ui.test.cjs tests/cloud-ondemand.test.cjs tests/cloud-ondemand-ui.test.cjs",
     "tauri": "tauri",
     "test:mac": "TAURI_ENV_PLATFORM=macos npm run build && swift tests/macos-reader.swift",
     "build:mac": "tauri build --bundles app,dmg",

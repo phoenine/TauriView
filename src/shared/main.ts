@@ -1,20 +1,25 @@
 import "./styles.css";
 import { exportToObsidian } from "./obsidian-export";
+import { makeCoverThumbnailWebp } from "./cover-thumb";
 import { renderNoteMarkdown } from "./note-markdown";
 import { platform, isTauri } from "../platform";
 import {
   flushDriveSyncBeforeClose,
+  formatBytesCompact,
   getDriveSyncEngine,
   initDriveSync,
+  shouldShowAutoOffloadGuide,
+  type EvictionEvaluation,
+  type SpaceOptimizationSummary,
 } from "./drive-sync";
 import {
   scheduleStartupUpdateCheck,
   triggerManualUpdateCheck,
 } from "./about/ui";
-import type { BookSyncStatus, SyncStatusSnapshot } from "./drive-sync/types";
+import type { BookSyncStatus, DriveSyncConfig, SyncStatusSnapshot } from "./drive-sync/types";
 import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive, stopListening } from "./listening/ui";
 import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
-import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
+import { openLibMenu, closeLibMenu, isLibMenuOpen, type LibMenuEntry } from "./lib-menu";
 import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
 import {
   ANN_BATCH_SIZE,
@@ -66,6 +71,12 @@ import {
   discardEpubImport,
   importLegacyLocalBook,
   refreshAvailability as refreshStorageAvailability,
+  registerCoverExtractor,
+  putCoverThumb,
+  hasCoverThumbForStorage,
+  readLocalCoverBytes,
+  markEditionOpened,
+  setEditionPinnedLocal,
   findComponentByBookId,
   getBookComponents,
   listWorkLinks,
@@ -117,6 +128,9 @@ const openPdf: typeof import("./reader/pdf").openPdf = async (...args) =>
 const extractPdfCover: typeof import("./reader/pdf").extractPdfCover = async (...args) =>
   (await import("./reader/pdf")).extractPdfCover(...args);
 
+// Storage release path can extract and persist a cover before deleting the last local EPUB.
+registerCoverExtractor((bytes) => extractEpubCover(bytes));
+
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
 const grid = $<HTMLElement>("#grid");
@@ -142,6 +156,9 @@ const footnotePop = $<HTMLElement>("#footnotePop");
 const footnoteText = $<HTMLElement>("#footnoteText");
 const readerLoading = $<HTMLElement>("#readerLoading");
 const readerLoadingText = $<HTMLElement>("#readerLoadingText");
+const readerLoadingBarFill = document.getElementById("readerLoadingBarFill") as HTMLElement | null;
+const readerLoadingSub = document.getElementById("readerLoadingSub") as HTMLElement | null;
+const readerLoadingActions = document.getElementById("readerLoadingActions") as HTMLElement | null;
 const toast = $<HTMLElement>("#toast");
 const toastText = $<HTMLElement>("#toastText");
 const migrationOverlay = $<HTMLElement>("#migrationOverlay");
@@ -285,6 +302,71 @@ function revokeCover(id: string): void {
 
 /* ---------------- 书架 ---------------- */
 
+function renderStorageStrip(): void {
+  const strip = document.getElementById("storageStrip");
+  const textEl = document.getElementById("storageStripText");
+  if (!strip || !textEl) return;
+  const inBooks = shelfView === "books" && (shelfFilter === "all" || shelfFilter === "downloaded");
+  const snap = latestSyncSnap;
+  const engine = getDriveSyncEngine();
+  const connected = Boolean(snap?.auth.connected && engine?.getConfig?.().enabled);
+  const summary = latestSpaceSummary;
+  if (!inBooks || !connected || !summary || summary.evictable.length === 0) {
+    strip.hidden = true;
+    textEl.textContent = "";
+    return;
+  }
+  strip.hidden = false;
+  textEl.textContent = `本机书库占用 ${formatBytesCompact(summary.localBytes)} · 有 ${summary.evictable.length} 本已同步的非在读书籍可释放 ${formatBytesCompact(summary.evictableBytes)}（封面与批注完整保留）`;
+}
+
+function renderAutoOffloadGuide(): void {
+  const guide = document.getElementById("autoOffloadGuide");
+  if (!guide) return;
+  const engine = getDriveSyncEngine();
+  const snap = latestSyncSnap ?? engine?.getSnapshot?.() ?? null;
+  const cfg = engine?.getConfig?.();
+  const show = typeof shouldShowAutoOffloadGuide === "function" && shouldShowAutoOffloadGuide(snap, cfg);
+  const inLibrary = !libraryView.hidden;
+  guide.hidden = !(show && inLibrary);
+}
+
+function wireAutoOffloadGuide(): void {
+  if (autoOffloadGuideWired) return;
+  autoOffloadGuideWired = true;
+  document.getElementById("autoOffloadGuideEnable")?.addEventListener("click", () => {
+    const engine = getDriveSyncEngine();
+    if (!engine) return;
+    const cfg = engine.getConfig();
+    const patch: Partial<DriveSyncConfig> = {
+      autoOffloadEnabled: true,
+      autoOffloadGuideDismissed: true,
+    };
+    if (cfg.autoDownloadPolicy === "up_to_50mb" || cfg.autoDownloadPolicy === "all") {
+      patch.autoDownloadPolicy = "on_demand";
+    }
+    void engine.updateConfig(patch).then(() => {
+      renderAutoOffloadGuide();
+      latestSpaceSummary = null;
+      void refreshSpaceSummary();
+      showToast("已开启自动空间优化：仅保留在读与受保护书籍，其余在云端校验后自动释放");
+    });
+  });
+  document.getElementById("autoOffloadGuideDismiss")?.addEventListener("click", () => {
+    const engine = getDriveSyncEngine();
+    if (!engine) return;
+    void engine.updateConfig({ autoOffloadGuideDismissed: true }).then(() => {
+      renderAutoOffloadGuide();
+    });
+  });
+  document.getElementById("storageStripClean")?.addEventListener("click", () => {
+    void openBatchCleanupSheet({ source: "strip" });
+  });
+  document.getElementById("storageStripSettings")?.addEventListener("click", () => {
+    showSettings("sync");
+  });
+}
+
 function renderHero(): void {
   const recent = lastRead();
   const book = recent ? listBooks().find((b) => b.id === recent.id) : undefined;
@@ -303,7 +385,20 @@ function renderHero(): void {
     ? `已读完 · ${dateText}`
     : `上次读到 ${(recent.percent * 100).toFixed(1)}% · ${dateText}`;
   const heroCta = continueHero.querySelector?.<HTMLElement>(".hero-cta");
-  if (heroCta) heroCta.textContent = done ? "再次阅读 →" : "继续阅读 →";
+  const cloudHero = (typeof isCloudBook === "function" && isCloudBook(book)) || book.localAvailability === "cloud-only";
+  if (cloudHero) {
+    const sizeText = typeof formatBytesCompact === "function" ? formatBytesCompact(book.size) : "";
+    heroSub.textContent = `仅云端 · 上次读到 ${(recent.percent * 100).toFixed(1)}% · ${dateText}`;
+    if (heroCta) {
+      heroCta.textContent = `下载并继续阅读${sizeText && sizeText !== "0 B" ? ` (${sizeText})` : ""}`;
+      heroCta.classList?.add("is-cloud");
+    }
+  } else {
+    if (heroCta) {
+      heroCta.textContent = done ? "再次阅读 →" : "继续阅读 →";
+      heroCta.classList?.remove("is-cloud");
+    }
+  }
 
   heroCover.innerHTML = "";
   mountCoverImage(heroCover, book.id);
@@ -341,29 +436,46 @@ function mountCoverImage(container: HTMLElement, id: string): void {
  * 导致卡片只有书名占位。这里在启动后逐个补：读字节 → 重新抽封面 → 落盘 → 重绘。
  */
 let coverBackfillStarted = false;
+let coverBackfillRunning = false;
 
-async function backfillCovers(): Promise<void> {
-  if (coverBackfillStarted) return;
+async function backfillCovers(force = false): Promise<void> {
+  if (coverBackfillStarted && !force) return;
+  if (coverBackfillRunning) return;
   coverBackfillStarted = true;
-  for (const b of listBooks()) {
-    if (b.kind !== "epub") continue;
-    try {
-      const url = await getCoverUrl(b.id);
-      if (url) {
-        URL.revokeObjectURL(url);
-        continue;
+  coverBackfillRunning = true;
+  try {
+    for (const b of listBooks()) {
+      if (b.kind !== "epub") continue;
+      try {
+        const url = await getCoverUrl(b.id);
+        if (url) {
+          URL.revokeObjectURL(url);
+          // Ensure the lightweight WebP thumbnail exists for cross-device cover sync.
+          if (!(await hasCoverThumbForStorage(b.id))) {
+            const coverBytes = await readLocalCoverBytes(b.id);
+            if (coverBytes) {
+              const thumb = await makeCoverThumbnailWebp(coverBytes);
+              if (thumb) await putCoverThumb(b.id, thumb);
+            }
+          }
+          continue;
+        }
+        const buf = await getBytes(b);
+        if (!buf) continue;
+        const cover = await extractEpubCover(buf);
+        if (!cover) continue;
+        await putCover(b.id, cover);
+        const thumb = await makeCoverThumbnailWebp(cover);
+        if (thumb) await putCoverThumb(b.id, thumb);
+        revokeCover(b.id);
+        renderShelf();
+      } catch {
+        /* 单本失败不影响其他 */
       }
-      const buf = await getBytes(b);
-      if (!buf) continue;
-      const cover = await extractEpubCover(buf);
-      if (!cover) continue;
-      await putCover(b.id, cover);
-      revokeCover(b.id);
-      renderShelf();
-    } catch {
-      /* 单本失败不影响其他 */
+      await new Promise((r) => setTimeout(r, 120));
     }
-    await new Promise((r) => setTimeout(r, 120));
+  } finally {
+    coverBackfillRunning = false;
   }
 }
 
@@ -377,8 +489,8 @@ type SortMode = "recent" | "added" | "title" | "author" | "size";
 const FILTER_LABEL: Record<ShelfFilter, string> = {
   all: "所有图书",
   fav: "收藏",
-  downloaded: "下载",
-  cloud: "云端书库",
+  downloaded: "本机已下载",
+  cloud: "仅云端",
   reading: "正在阅读",
   unstarted: "未开始",
   done: "完成",
@@ -418,11 +530,16 @@ const shelfHeading = $<HTMLElement>("#shelfHeading");
 const moreBooks = $<HTMLButtonElement>("#moreBooks");
 
 let latestSyncSnap: SyncStatusSnapshot | null = null;
+let latestSpaceSummary: (SpaceOptimizationSummary & { heroBookId?: string; topRecentReadingIds: string[] }) | null = null;
+let spaceSummaryPending: Promise<void> | null = null;
+let lastAutoEvictDigest = "";
+let autoOffloadGuideWired = false;
 
 function bookSyncStatusOf(b: BookMeta): BookSyncStatus | "pending_fingerprint" | null {
   const fromEngine = latestSyncSnap?.bookStatuses[b.id];
   if (fromEngine) return fromEngine;
   if (b.syncable) {
+    if (b.localAvailability === "cloud-only" || b.localAvailability === "missing") return "cloud_only";
     if (!b.content && (b.editions?.length ?? 0) > 0) return "pending_fingerprint";
     if (fileOk.get(b.id) === false) return "cloud_only";
   }
@@ -430,8 +547,60 @@ function bookSyncStatusOf(b: BookMeta): BookSyncStatus | "pending_fingerprint" |
 }
 
 function isCloudBook(b: BookMeta): boolean {
+  if (b.localAvailability === "cloud-only" || b.localAvailability === "missing") return true;
   const st = bookSyncStatusOf(b);
   return st === "cloud_only" || st === "downloading" || fileOk.get(b.id) === false;
+}
+
+function isPdfHardLocked(b: BookMeta): boolean {
+  return b.kind === "pdf" || b.syncable === false;
+}
+
+function downloadErrorForBook(b: BookMeta): { code: string; message: string; at: number; fileHash: string } | null {
+  const errors = latestSyncSnap?.downloadErrors;
+  if (!errors) return null;
+  const hashes = new Set<string>();
+  if (b.activeEditionHash) hashes.add(b.activeEditionHash);
+  for (const e of b.editions ?? []) hashes.add(e.fileHash);
+  for (const h of hashes) {
+    const err = errors[h];
+    if (err) return { ...err, fileHash: h };
+  }
+  return null;
+}
+
+async function refreshSpaceSummary(): Promise<void> {
+  const engine = getDriveSyncEngine();
+  if (!engine || typeof engine.getSpaceOptimizationSnapshot !== "function") {
+    latestSpaceSummary = null;
+    renderStorageStrip();
+    syncMultiBar();
+    return;
+  }
+  const snap = latestSyncSnap ?? engine.getSnapshot();
+  const cfg = engine.getConfig();
+  if (!snap?.auth.connected || !cfg?.enabled) {
+    latestSpaceSummary = null;
+    renderStorageStrip();
+    syncMultiBar();
+    return;
+  }
+  if (spaceSummaryPending) return;
+  spaceSummaryPending = (async () => {
+    try {
+      latestSpaceSummary = await engine.getSpaceOptimizationSnapshot({
+        openReaderBookId: currentId ?? undefined,
+        heroBookId: lastRead()?.id,
+      });
+    } catch {
+      latestSpaceSummary = null;
+    } finally {
+      spaceSummaryPending = null;
+      renderStorageStrip();
+      syncMultiBar();
+    }
+  })();
+  await spaceSummaryPending;
 }
 
 function syncRailCounts(): void {
@@ -490,7 +659,9 @@ function updateSidebarSyncPill(snap: SyncStatusSnapshot): void {
   title.textContent = labels[snap.state] ?? "Google Drive";
   if (snap.lastSyncedAt) {
     const mins = Math.max(0, Math.floor((Date.now() - snap.lastSyncedAt) / 60000));
-    sub.textContent = mins < 1 ? "刚刚更新" : mins < 60 ? `${mins} 分钟前` : new Date(snap.lastSyncedAt).toLocaleTimeString();
+    const timeText = mins < 1 ? "刚刚更新" : mins < 60 ? `${mins} 分钟前` : new Date(snap.lastSyncedAt).toLocaleTimeString();
+    const cfg = typeof getDriveSyncEngine === "function" ? getDriveSyncEngine()?.getConfig?.() : undefined;
+    sub.textContent = `${timeText}${cfg ? (cfg.autoOffloadEnabled ? " · 自动优化已开" : " · 手动管理空间") : ""}`;
   } else {
     sub.textContent = snap.auth.email ?? "已连接";
   }
@@ -533,7 +704,7 @@ function filterBooks(): BookMeta[] {
   let list = listBooks();
   if (shelfView === "books") {
     if (shelfFilter === "fav") list = list.filter((b) => b.fav);
-    else if (shelfFilter === "downloaded") list = list.filter((b) => fileOk.get(b.id) !== false);
+    else if (shelfFilter === "downloaded") list = list.filter((b) => !isCloudBook(b) && fileOk.get(b.id) !== false);
     else if (shelfFilter === "cloud") list = list.filter((b) => isCloudBook(b));
     else if (shelfFilter !== "all") list = list.filter((b) => statusOf(percentOf(b.id)) === shelfFilter);
 
@@ -556,10 +727,16 @@ async function setFavorite(id: string, fav: boolean): Promise<void> {
   await upsertBook({ ...meta, fav });
 }
 
+const CARD_CLOUD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/></svg>';
+const CARD_CLOUD_ERR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/><path d="M12 10v3.5"/><circle cx="12" cy="15.8" r="0.7" fill="currentColor" stroke="none"/></svg>';
+const CARD_PIN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 2v2H7v-2l3-2-1-6zm3 10v6"/></svg>';
+const CARD_MORE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+
 function buildCard(b: BookMeta): HTMLElement {
-  const card = document.createElement("button");
+  const card = document.createElement("article");
   card.className = "book-card";
-  card.type = "button";
+  card.tabIndex = 0;
+  card.setAttribute("role", "button");
   if (multiMode) card.classList.add("multi");
   if (selectedIds.has(b.id)) card.classList.add("selected");
 
@@ -573,7 +750,7 @@ function buildCard(b: BookMeta): HTMLElement {
 
   mountCoverImage(frame, b.id);
 
-  // 收藏星标（对应 Aquile 的 FavoriteBookList）
+  // 收藏星标
   const fav = document.createElement("button");
   fav.className = `cover-fav${b.fav ? " on" : ""}`;
   fav.type = "button";
@@ -586,20 +763,55 @@ function buildCard(b: BookMeta): HTMLElement {
   });
   frame.appendChild(fav);
 
-  const badge = document.createElement("span");
-  badge.className = "cover-badge";
-  badge.textContent = b.kind.toUpperCase();
-  frame.appendChild(badge);
-
+  const cloud = isCloudBook(b);
   const syncSt = bookSyncStatusOf(b);
   const transfer = latestSyncSnap?.activeTransfer;
-  if (transfer && transfer.bookId === b.id) {
+  const isDownloading = Boolean(
+    transfer &&
+      transfer.direction === "download" &&
+      (transfer.bookId === b.id || (b.editions ?? []).some((e) => e.fileHash === transfer.fileHash)),
+  );
+  const isUploading = Boolean(
+    transfer &&
+      transfer.direction === "upload" &&
+      (transfer.bookId === b.id || (b.editions ?? []).some((e) => e.fileHash === transfer.fileHash)),
+  );
+  const dlError = isCloudBook(b) ? downloadErrorForBook(b) : null;
+
+  if (isDownloading && transfer) {
+    const pct = transfer.totalBytes > 0
+      ? Math.min(100, Math.round((transfer.loadedBytes / transfer.totalBytes) * 100))
+      : 0;
+    const ov = document.createElement("div");
+    ov.className = "cover-dl-overlay";
+    const top = document.createElement("div");
+    top.className = "cover-dl-top";
+    const label = document.createElement("span");
+    label.textContent = `下载中 ${pct}%`;
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "cover-dl-cancel";
+    cancel.title = "取消下载";
+    cancel.textContent = "×";
+    cancel.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void cancelBackgroundDownload(b);
+    });
+    top.append(label, cancel);
+    const track = document.createElement("div");
+    track.className = "cover-dl-track";
+    const fill = document.createElement("i");
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+    ov.append(top, track);
+    frame.appendChild(ov);
+  } else if (isUploading && transfer) {
     const pct = transfer.totalBytes > 0
       ? Math.min(100, Math.round((transfer.loadedBytes / transfer.totalBytes) * 100))
       : 0;
     const prog = document.createElement("div");
     prog.className = "cover-sync-progress";
-    prog.textContent = `${transfer.direction === "upload" ? "上传中" : "下载中"} ${pct}%`;
+    prog.textContent = `上传中 ${pct}%`;
     const track = document.createElement("div");
     track.className = "cover-sync-progress-track";
     const barEl = document.createElement("i");
@@ -607,20 +819,28 @@ function buildCard(b: BookMeta): HTMLElement {
     track.appendChild(barEl);
     prog.appendChild(track);
     frame.appendChild(prog);
-  } else if (syncSt === "cloud_only") {
-    const syncBadge = document.createElement("span");
-    syncBadge.className = "cover-sync-badge is-cloud";
-    syncBadge.title = "云端仅元数据 · 点击按需下载";
-    const mb = b.size > 0 ? `${(b.size / (1024 * 1024)).toFixed(b.size >= 10 * 1024 * 1024 ? 0 : 1)}M` : "云端";
-    syncBadge.textContent = `☁ ${mb}`;
-    frame.appendChild(syncBadge);
+  } else if (dlError) {
+    const ev = document.createElement("div");
+    ev.className = "cover-err-overlay";
+    const span = document.createElement("span");
+    span.textContent = "下载失败";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "cover-err-retry";
+    retry.textContent = "重试";
+    retry.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void startBackgroundDownload(b);
+    });
+    ev.append(span, retry);
+    frame.appendChild(ev);
   } else if (syncSt === "pending_fingerprint") {
     const syncBadge = document.createElement("span");
     syncBadge.className = "cover-sync-badge is-warn";
     syncBadge.title = "待重试指纹";
     syncBadge.textContent = "待补指纹";
     frame.appendChild(syncBadge);
-  } else if (syncSt === "error") {
+  } else if (syncSt === "error" && !cloud) {
     const syncBadge = document.createElement("span");
     syncBadge.className = "cover-sync-badge is-err";
     syncBadge.title = "同步异常，请在设置中查看";
@@ -634,39 +854,123 @@ function buildCard(b: BookMeta): HTMLElement {
     frame.appendChild(check);
   }
 
-  const del = document.createElement("button");
-  del.className = "cover-del";
-  del.title = "从书架移除";
-  del.textContent = "×";
-  del.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    if (prefs.confirmRemove && !window.confirm(`从书架移除《${b.title}》？本机副本会被删除。`)) return;
-    if (currentId === b.id) closeReader();
-    await removeBook(b.id);
-    revokeCover(b.id);
-    selectedIds.delete(b.id);
-    renderShelf();
-  });
-  frame.appendChild(del);
-
   const meta = document.createElement("div");
   meta.className = "card-meta";
-  const t = document.createElement("span");
+  const t = document.createElement("div");
   t.className = "card-title";
   t.textContent = b.title;
-  const sub = document.createElement("span");
+  const sub = document.createElement("div");
   sub.className = "card-sub";
+  if (b.author) sub.textContent = b.author;
+  else sub.textContent = b.folder ? b.folder : "未知作者";
+
+  const footer = document.createElement("div");
+  footer.className = "card-footer";
+  const left = document.createElement("div");
+  left.className = "card-status-left";
   const pct = percentOf(b.id);
   const done = statusOf(pct) === "done";
-  const bits: string[] = [];
-  if (b.author) bits.push(b.author);
-  if (b.folder) bits.push(`· ${b.folder}`);
-  if (!b.author && !b.folder) bits.push(done ? "已读完" : pct > 0 ? `读到 ${Math.round(pct * 100)}%` : "未知作者");
-  sub.textContent = bits.join(" ");
-  meta.append(t, sub);
+  if (isPdfHardLocked(b)) {
+    const pill = document.createElement("span");
+    pill.className = "pill-local-only";
+    pill.title = "当前版本 PDF 仅保存在本机，安全跳过云端清理";
+    pill.textContent = "PDF · 仅本机";
+    left.appendChild(pill);
+  } else if (syncSt === "pending_fingerprint") {
+    const pill = document.createElement("span");
+    pill.className = "pill-uploading";
+    pill.textContent = "待同步…";
+    left.appendChild(pill);
+  } else if (syncSt === "error") {
+    const pill = document.createElement("span");
+    pill.className = "status-pct";
+    pill.textContent = "同步异常";
+    left.appendChild(pill);
+  } else if (statusOf(pct) === "unstarted") {
+    const pill = document.createElement("span");
+    pill.className = "pill-new";
+    pill.textContent = "新增";
+    left.appendChild(pill);
+  } else if (done) {
+    const pill = document.createElement("span");
+    pill.className = "status-done";
+    pill.textContent = "已读完";
+    left.appendChild(pill);
+  } else {
+    const pill = document.createElement("span");
+    pill.className = "status-pct";
+    pill.textContent = `已读 ${Math.round(pct * 100)}%`;
+    left.appendChild(pill);
+  }
 
-  // 进度条始终占位：未读的书也留出同样的高度，一排卡片底边才能对齐
-  const bar = document.createElement("span");
+  const right = document.createElement("div");
+  right.className = "card-footer-right";
+  if (isDownloading && transfer) {
+    const pctDl = transfer.totalBytes > 0
+      ? Math.min(100, Math.round((transfer.loadedBytes / transfer.totalBytes) * 100))
+      : 0;
+    const ringBtn = document.createElement("button");
+    ringBtn.type = "button";
+    ringBtn.className = "card-cloud-btn is-downloading";
+    ringBtn.title = `正在下载 ${pctDl}% · 点击取消`;
+    ringBtn.setAttribute("aria-label", "取消下载");
+    const r = 6;
+    const c = 2 * Math.PI * r;
+    const off = c * (1 - pctDl / 100);
+    ringBtn.innerHTML = `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="${r}" class="ring-track"/><circle cx="8" cy="8" r="${r}" class="ring-fill" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 8 8)"/></svg>`;
+    ringBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void cancelBackgroundDownload(b);
+    });
+    right.appendChild(ringBtn);
+  } else if (dlError) {
+    const errBtn = document.createElement("button");
+    errBtn.type = "button";
+    errBtn.className = "card-cloud-btn is-err";
+    errBtn.title = `下载失败：${dlError.message} · 点击重试`;
+    errBtn.setAttribute("aria-label", "重试下载");
+    errBtn.innerHTML = CARD_CLOUD_ERR_SVG;
+    errBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void startBackgroundDownload(b);
+    });
+    right.appendChild(errBtn);
+  } else if (cloud) {
+    const cloudBtn = document.createElement("button");
+    cloudBtn.type = "button";
+    cloudBtn.className = "card-cloud-btn";
+    const sizeLabel = formatBytesCompact(b.size);
+    cloudBtn.title = `仅在云端${sizeLabel !== "0 B" ? ` · ${sizeLabel}` : ""} · 点击直接下载到本地`;
+    cloudBtn.setAttribute("aria-label", `下载《${b.title}》到本地`);
+    cloudBtn.innerHTML = CARD_CLOUD_SVG;
+    cloudBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void startBackgroundDownload(b);
+    });
+    right.appendChild(cloudBtn);
+  } else if (b.pinnedLocal) {
+    const pinBtn = document.createElement("span");
+    pinBtn.className = "card-cloud-btn is-pin";
+    pinBtn.title = "已固定始终保留在本地，免受自动清理";
+    pinBtn.innerHTML = CARD_PIN_SVG;
+    right.appendChild(pinBtn);
+  }
+
+  const moreBtn = document.createElement("button");
+  moreBtn.type = "button";
+  moreBtn.className = "card-more-btn";
+  moreBtn.title = "更多操作";
+  moreBtn.setAttribute("aria-label", "更多操作");
+  moreBtn.innerHTML = CARD_MORE_SVG;
+  moreBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const rect = moreBtn.getBoundingClientRect();
+    openCardContextMenu(b, moreBtn, { x: rect.right - 6, y: rect.bottom + 4 });
+  });
+  right.appendChild(moreBtn);
+  footer.append(left, right);
+
+  const bar = document.createElement("div");
   bar.className = "card-progress";
   if (pct > 0) {
     const fill = document.createElement("span");
@@ -675,10 +979,11 @@ function buildCard(b: BookMeta): HTMLElement {
   } else {
     bar.style.visibility = "hidden";
   }
-  meta.appendChild(bar);
 
+  meta.append(t, sub, footer, bar);
   card.append(frame, meta);
-  card.addEventListener("click", () => {
+
+  const activate = (): void => {
     if (multiMode) {
       if (selectedIds.has(b.id)) selectedIds.delete(b.id);
       else selectedIds.add(b.id);
@@ -687,6 +992,13 @@ function buildCard(b: BookMeta): HTMLElement {
       return;
     }
     void openBook(b.id);
+  };
+  card.addEventListener("click", activate);
+  card.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      activate();
+    }
   });
   card.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -694,7 +1006,6 @@ function buildCard(b: BookMeta): HTMLElement {
   });
   return card;
 }
-
 /**
  * 首页书架按视口高度自适应展示 1～2 排：
  * 宽屏/全屏时保留 2 排填满首屏空间，矮窗口保留 1 排，并按行尾对齐避免残缺行。
@@ -736,6 +1047,27 @@ function syncMultiBar(): void {
   multiBar.hidden = !multiMode;
   multiCount.textContent = `已选 ${selectedIds.size} 本`;
   $<HTMLElement>("#libMultiBtn").classList.toggle("on", multiMode);
+  if (!multiMode) return;
+  const selectedBooks = listBooks().filter((b) => selectedIds.has(b.id));
+  const cloudSel = selectedBooks.filter((b) => isCloudBook(b));
+  const dlBtn = document.getElementById("multiDownload") as HTMLButtonElement | null;
+  if (dlBtn) {
+    dlBtn.disabled = cloudSel.length === 0;
+    dlBtn.textContent = cloudSel.length > 0 ? `下载到本地 (${cloudSel.length})` : "下载到本地";
+  }
+  const evBtn = document.getElementById("multiEvict") as HTMLButtonElement | null;
+  const evalMap = new Map((latestSpaceSummary?.all ?? []).map((x) => [x.book.bookId, x]));
+  const evictSel = selectedBooks.filter((b) => {
+    if (isCloudBook(b) || isPdfHardLocked(b)) return false;
+    const cached = evalMap.get(b.id);
+    if (cached) return cached.book.isLocal && cached.evaluation.manualEligible;
+    return b.localAvailability === "local";
+  });
+  if (evBtn) {
+    const freed = evictSel.reduce((sum, b) => sum + (Number(b.size) || 0), 0);
+    evBtn.disabled = evictSel.length === 0;
+    evBtn.textContent = evictSel.length > 0 ? `释放本地文件 (${formatBytesCompact(freed)})` : "释放本地文件";
+  }
 }
 
 /* ---------- 首页：今日阅读 + 每日目标 ---------- */
@@ -907,6 +1239,9 @@ function renderShelf(): void {
   syncMultiBar();
   syncRailCounts();
   syncFilterSegments();
+  renderAutoOffloadGuide();
+  renderStorageStrip();
+  if (!latestSyncSnap?.activeTransfer) void refreshSpaceSummary();
 }
 
 /* ---------------- 批注视图（仿 Aquile 的批注列表） ---------------- */
@@ -1247,6 +1582,13 @@ async function renderAnnView(): Promise<void> {
     title.className = "ab-title";
     title.textContent = book.title;
     titleRow.appendChild(title);
+    if (isCloudBook(book)) {
+      const cloudTag = document.createElement("span");
+      cloudTag.className = "ann-cloud-tag";
+      cloudTag.title = "正文仅在云端，封面、进度与批注已保存在本地";
+      cloudTag.textContent = "仅云端 · 批注离线可用";
+      titleRow.appendChild(cloudTag);
+    }
     if (book.author) {
       const au = document.createElement("span");
       au.className = "ab-author";
@@ -1503,6 +1845,7 @@ function showLibrary(): void {
   viewer.replaceChildren();
   refreshTocCache();
   currentId = null;
+  if (typeof getDriveSyncEngine === "function") getDriveSyncEngine()?.setOpenReaderBookId?.(null);
   annClear();
   tocPanel.hidden = true;
   settingsPop.hidden = true;
@@ -1527,6 +1870,7 @@ function closeReader(): void {
   viewer.replaceChildren();
   refreshTocCache();
   currentId = null;
+  if (typeof getDriveSyncEngine === "function") getDriveSyncEngine()?.setOpenReaderBookId?.(null);
   annClear();
   tocPanel.hidden = true;
   settingsPop.hidden = true;
@@ -1535,6 +1879,7 @@ function closeReader(): void {
   backToText.hidden = true;
   footnotePop.hidden = true;
   readerView.hidden = true;
+  if (typeof resetReaderLoadingProgress === "function") resetReaderLoadingProgress();
   document.body.classList.remove("reading");
   if (lastListView === "ann") {
     topline.hidden = false;
@@ -1551,6 +1896,41 @@ function closeReader(): void {
 }
 
 /* ---------------- 打开书 ---------------- */
+
+function resetReaderLoadingProgress(): void {
+  if (readerLoadingSub) readerLoadingSub.hidden = true;
+  if (readerLoadingActions) readerLoadingActions.hidden = true;
+  if (readerLoadingBarFill) readerLoadingBarFill.style.width = "0%";
+}
+
+function showReaderBackgroundLoading(): void {
+  if (readerLoadingSub) {
+    readerLoadingSub.hidden = false;
+    readerLoadingSub.textContent = "正在连接 Google Drive…";
+  }
+  if (readerLoadingActions) readerLoadingActions.hidden = false;
+  if (readerLoadingBarFill) readerLoadingBarFill.style.width = "0%";
+}
+
+function updateReaderLoadingProgress(snap: SyncStatusSnapshot): void {
+  if (readerView.hidden || readerLoading.hidden) return;
+  const transfer = snap.activeTransfer;
+  if (!transfer || transfer.direction !== "download" || !currentId) return;
+  const currentMeta = listBooks().find((b) => b.id === currentId);
+  const matchesBook = transfer.bookId === currentId ||
+    Boolean(currentMeta?.editions?.some((e) => e.fileHash === transfer.fileHash));
+  if (!matchesBook) return;
+  const pct = transfer.totalBytes > 0
+    ? Math.min(100, Math.round((transfer.loadedBytes / transfer.totalBytes) * 100))
+    : 0;
+  if (readerLoadingBarFill) readerLoadingBarFill.style.width = `${pct}%`;
+  if (readerLoadingSub) {
+    readerLoadingSub.hidden = false;
+    readerLoadingSub.textContent = `${formatBytesCompact(transfer.loadedBytes)} / ${formatBytesCompact(transfer.totalBytes)} · ${pct}% · SHA-256 流式校验`;
+  }
+  if (readerLoadingActions) readerLoadingActions.hidden = false;
+}
+
 
 async function runBackgroundRelocation(bookId: string, editionHash: string | undefined, active: () => boolean): Promise<void> {
   if (!editionHash) return;
@@ -1611,6 +1991,28 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
     || component?.reasons.includes("confirmed-link")
   ));
 
+  // Cloud-only book: degrade gracefully BEFORE entering an empty reader on offline/auth errors.
+  const cloudEngine = typeof getDriveSyncEngine === "function" ? getDriveSyncEngine() : null;
+  const cloudSnap = cloudEngine?.getSnapshot?.();
+  const cloudMeta = Boolean(prefetchedBytes === undefined && meta.syncable && (
+    meta.localAvailability === "cloud-only" ||
+    meta.localAvailability === "missing" ||
+    cloudSnap?.bookStatuses?.[id] === "cloud_only"
+  ));
+  if (cloudMeta) {
+    const offline = (typeof navigator !== "undefined" && navigator.onLine === false) || cloudSnap?.state === "paused_offline";
+    if (offline && typeof openOfflineCloudSheet === "function") {
+      void openOfflineCloudSheet(meta);
+      return;
+    }
+    if (typeof openCloudAuthSheet === "function" && (
+      !cloudEngine || !cloudSnap?.auth.connected || cloudSnap.state === "auth_expired" || !cloudEngine.getConfig().enabled
+    )) {
+      openCloudAuthSheet(meta);
+      return;
+    }
+  }
+
   const session = ++readerSession;
   const active = () => session === readerSession;
   handle?.destroy();
@@ -1618,6 +2020,7 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
   annClear();
   refreshTocCache();
   currentId = id;
+  if (typeof getDriveSyncEngine === "function") getDriveSyncEngine()?.setOpenReaderBookId?.(id);
   beginSession();
 
   libraryView.hidden = true;
@@ -1628,6 +2031,7 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
   readerView.hidden = false;
   readerLoading.hidden = false;
   readerLoadingText.textContent = `正在打开《${meta.title}》…`;
+  if (typeof resetReaderLoadingProgress === "function") resetReaderLoadingProgress();
   document.body.classList.add("reading");
   void setWindowTitle(meta.title);
   docTitle.textContent = meta.title;
@@ -1653,14 +2057,31 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
       const driveSnap = driveEngine?.getSnapshot();
       if (driveEngine && driveSnap?.auth.connected && driveEngine.getConfig().enabled) {
         readerLoadingText.textContent = `正在从 Google Drive 下载《${meta.title}》…`;
-        await driveEngine.requestPriorityDownload(id);
+        if (typeof showReaderBackgroundLoading === "function") showReaderBackgroundLoading();
+        try {
+          await driveEngine.requestPriorityDownload(id);
+        } catch (downloadErr) {
+          if (!active()) return;
+          readerLoading.hidden = true;
+          if (typeof resetReaderLoadingProgress === "function") resetReaderLoadingProgress();
+          closeReader();
+          if (typeof showCloudDownloadErrorSheet === "function") showCloudDownloadErrorSheet(meta, downloadErr, true);
+          return;
+        }
         if (!active()) return;
+        if (typeof resetReaderLoadingProgress === "function") resetReaderLoadingProgress();
         const refreshedMeta = listBooks().find((b) => b.id === id) ?? meta;
         bytes = await getBytes(refreshedMeta);
         if (!active()) return;
+      } else if (typeof openCloudAuthSheet === "function") {
+        readerLoading.hidden = true;
+        closeReader();
+        openCloudAuthSheet(meta);
+        return;
       }
     }
     if (!bytes) throw new Error("读不到文件；如果它尚未从云端下载或已被移动，请检查云同步连接或重新导入。");
+    if (typeof markEditionOpened === "function") void markEditionOpened(id);
     let opened: EpubHandle | PdfHandle;
     if (meta.kind === "epub") {
       let persistTimer: number | undefined;
@@ -1807,11 +2228,33 @@ function setProgressBar(ratio: number): void {
 }
 
 /* 导入/后台操作的轻提示 */
-function showToast(text: string): void {
+let toastActionBtn: HTMLButtonElement | null = null;
+function clearToastAction(): void {
+  if (toastActionBtn) {
+    toastActionBtn.remove();
+    toastActionBtn = null;
+  }
+}
+function showToast(text: string, actionLabel?: string, actionFn?: () => void): void {
+  clearToastAction();
   toastText.textContent = text;
+  if (actionLabel && actionFn) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-action-btn";
+    btn.textContent = actionLabel;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      hideToast();
+      actionFn();
+    });
+    toast.appendChild(btn);
+    toastActionBtn = btn;
+  }
   toast.hidden = false;
 }
 function hideToast(): void {
+  clearToastAction();
   toast.hidden = true;
 }
 
@@ -1835,7 +2278,13 @@ async function finalizeImportedBook(bookId: string, kind: "epub" | "pdf", fallba
   if (bytes) {
     try {
       const cover = kind === "epub" ? await extractEpubCover(bytes) : await extractPdfCover(bytes);
-      if (cover) await putCover(bookId, cover);
+      if (cover) {
+        await putCover(bookId, cover);
+        if (kind === "epub") {
+          const thumb = await makeCoverThumbnailWebp(cover);
+          if (thumb) await putCoverThumb(bookId, thumb);
+        }
+      }
     } catch { /* 没封面就退回占位卡片 */ }
   }
   renderShelf();
@@ -2140,58 +2589,563 @@ async function unlinkComponentLinks(bookId: string): Promise<void> {
   renderShelf();
 }
 
-function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?: { x: number; y: number }): void {
-  const items = [
-    {
-      label: "从所有设备删除（保留批注）",
-      on: false,
+function closeCloudSheet(): void {
+  const scrim = document.getElementById("cloudSheetScrim");
+  if (scrim) scrim.hidden = true;
+}
+
+function sheetActionButton(label: string, opts: { primary?: boolean; danger?: boolean; disabled?: boolean; run: () => void }): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `tb-btn${opts.primary ? " primary" : ""}${opts.danger ? " danger" : ""}`;
+  btn.textContent = label;
+  if (opts.disabled) btn.disabled = true;
+  btn.addEventListener("click", () => opts.run());
+  return btn;
+}
+
+function openCloudSheet(content: HTMLElement[], buttons: HTMLElement[], wide = false): void {
+  const scrim = document.getElementById("cloudSheetScrim");
+  const box = document.getElementById("cloudSheetBox");
+  if (!scrim || !box) return;
+  box.className = `cloud-sheet${wide ? " wide" : ""}`;
+  box.replaceChildren();
+  for (const node of content) box.appendChild(node);
+  const foot = document.createElement("div");
+  foot.className = "cloud-sheet-foot";
+  for (const btn of buttons) foot.appendChild(btn);
+  box.appendChild(foot);
+  scrim.hidden = false;
+}
+
+function sheetHeading(title: string, desc?: string): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "cloud-sheet-head";
+  const h = document.createElement("h3");
+  h.id = "cloudSheetTitle";
+  h.className = "cloud-sheet-title";
+  h.textContent = title;
+  wrap.appendChild(h);
+  if (desc) {
+    const p = document.createElement("p");
+    p.className = "cloud-sheet-desc";
+    p.textContent = desc;
+    wrap.appendChild(p);
+  }
+  return wrap;
+}
+
+function showCloudMessageSheet(opts: {
+  title: string;
+  desc?: string;
+  verifyText?: string;
+  actions: Array<{ label: string; primary?: boolean; danger?: boolean; run: () => void }>;
+}): void {
+  const content: HTMLElement[] = [sheetHeading(opts.title, opts.desc)];
+  if (opts.verifyText) {
+    const pill = document.createElement("div");
+    pill.className = "verify-pill";
+    pill.textContent = opts.verifyText;
+    content.push(pill);
+  }
+  const buttons = opts.actions.map((a) =>
+    sheetActionButton(a.label, {
+      primary: a.primary,
+      danger: a.danger,
       run: () => {
-        if (!window.confirm(`从所有设备删除《${book.title}》？\n所有设备都会隐藏这本书，批注与进度默认保留。`)) return;
-        void (async () => {
-          try {
-            const resolved = findComponentByBookId(book.id);
-            const comp = resolved && "memberBookIds" in resolved ? resolved : undefined;
-            if (comp && currentId && comp.memberBookIds.includes(currentId)) closeReader();
-            await deleteBookEverywhere(book.id);
-            for (const id of comp?.memberBookIds ?? [book.id]) revokeCover(id);
-            selectedIds.delete(book.id);
-            renderShelf();
-          } catch (error) {
-            alert(`删除失败：${error instanceof Error ? error.message : String(error)}`);
-          }
-        })();
+        closeCloudSheet();
+        a.run();
+      },
+    }),
+  );
+  openCloudSheet(content, buttons);
+}
+
+async function openOfflineCloudSheet(book: BookMeta): Promise<void> {
+  const anns = await loadAnnotations(book.id).catch(() => [] as Highlight[]);
+  const actions: Array<{ label: string; primary?: boolean; run: () => void }> = [
+    {
+      label: "查看本书批注与进度",
+      run: () => {
+        annFilterBook = book.id;
+        showAnnView();
       },
     },
-    {
-      label: "添加为本书另一版本…",
-      on: false,
-      run: () => { void addAsAnotherVersion(book.id); },
-    },
-    {
-      label: "与其他书视为同一本…",
-      on: false,
-      run: () => { void pickAndConfirmSameWork(book.id); },
-    },
-    {
-      label: "取消视为同一本",
-      on: false,
-      run: () => { void unlinkComponentLinks(book.id); },
-    },
-    {
-      label: "移除本机副本",
-      on: false,
+    { label: "知道了", primary: true, run: () => {} },
+  ];
+  showCloudMessageSheet({
+    title: `《${book.title}》仅保存在云端`,
+    desc: `当前网络不可用，无法从 Google Drive 下载本书正文。联网后点击即可自动下载并继续阅读。`,
+    verifyText: `本书的封面、阅读进度与 ${anns.length} 条批注保存在本地，离线也可浏览。`,
+    actions,
+  });
+}
+
+function openCloudAuthSheet(book: BookMeta): void {
+  showCloudMessageSheet({
+    title: `无法下载《${book.title}》`,
+    desc: "Google Drive 授权已失效或云同步未开启，请重新登录/连接后再下载本书正文；本地书目、封面、进度与批注不受影响。",
+    actions: [
+      { label: "前往重新登录", primary: true, run: () => showSettings("sync") },
+      { label: "知道了", run: () => {} },
+    ],
+  });
+}
+
+function showCloudDownloadErrorSheet(book: BookMeta, err: unknown, openOnRetry = true): void {
+  const message = err instanceof Error ? err.message : String(err ?? "下载失败");
+  showCloudMessageSheet({
+    title: `无法下载《${book.title}》`,
+    desc: message,
+    actions: [
+      {
+        label: openOnRetry ? "重试下载" : "重试",
+        primary: true,
+        run: () => {
+          if (openOnRetry) void openBook(book.id);
+          else void startBackgroundDownload(book);
+        },
+      },
+      { label: "返回书架", run: () => {} },
+    ],
+  });
+}
+
+async function startBackgroundDownload(book: BookMeta): Promise<void> {
+  const engine = getDriveSyncEngine();
+  if (!engine) {
+    showCloudMessageSheet({
+      title: `无法下载《${book.title}》`,
+      desc: "云同步尚未就绪，请稍后重试。",
+      actions: [{ label: "知道了", primary: true, run: () => {} }],
+    });
+    return;
+  }
+  const snap = latestSyncSnap ?? engine.getSnapshot();
+  const offline = (typeof navigator !== "undefined" && navigator.onLine === false) || snap.state === "paused_offline";
+  if (offline) {
+    void openOfflineCloudSheet(book);
+    return;
+  }
+  if (!snap.auth.connected || snap.state === "auth_expired" || !engine.getConfig().enabled) {
+    openCloudAuthSheet(book);
+    return;
+  }
+  try {
+    await engine.requestPriorityDownload(book.id);
+    const snapAfter = engine.getSnapshot();
+    const err = snapAfter.downloadErrors?.[book.activeEditionHash ?? ""];
+    if (err) {
+      showCloudDownloadErrorSheet(book, new Error(err.message), false);
+      return;
+    }
+    showToast(`《${book.title}》已下载到本地`);
+    void refreshSpaceSummary();
+  } catch (err) {
+    showCloudDownloadErrorSheet(book, err, false);
+    void refreshSpaceSummary();
+  }
+}
+
+async function cancelBackgroundDownload(book: BookMeta): Promise<void> {
+  const engine = getDriveSyncEngine();
+  try {
+    await engine?.cancelDownload(book.id);
+  } catch { /* ignore */ }
+  showToast("已取消下载，书籍保持仅云端状态");
+  void refreshSpaceSummary();
+}
+
+async function executeManualEvict(book: BookMeta): Promise<void> {
+  const engine = getDriveSyncEngine();
+  if (!engine || typeof engine.evictLocalEdition !== "function") {
+    showCloudMessageSheet({
+      title: "无法释放本地文件",
+      desc: "云同步引擎尚未就绪，请稍后重试。",
+      actions: [{ label: "知道了", primary: true, run: () => {} }],
+    });
+    return;
+  }
+  showToast(`正在实时复检云端副本并释放《${book.title}》…`);
+  try {
+    const res = await engine.evictLocalEdition(book.id, {
+      openReaderBookId: currentId ?? undefined,
+      heroBookId: lastRead()?.id,
+    });
+    if (!res.ok) {
+      hideToast();
+      showCloudMessageSheet({
+        title: `无法释放《${book.title}》的本地文件`,
+        desc: res.reason ?? "安全校验未通过，本地文件已完整保留。",
+        actions: [{ label: "知道了", primary: true, run: () => {} }],
+      });
+      void refreshSpaceSummary();
+      return;
+    }
+    showToast(`已释放《${book.title}》的本地文件，节省 ${formatBytesCompact(res.freedBytes ?? book.size)}（封面与批注已保留）`);
+    latestSpaceSummary = null;
+    void refreshSpaceSummary();
+    renderShelf();
+    if (!annView.hidden) void renderAnnView();
+  } catch (err) {
+    hideToast();
+    showCloudMessageSheet({
+      title: `无法释放《${book.title}》的本地文件`,
+      desc: err instanceof Error ? err.message : String(err),
+      actions: [{ label: "知道了", primary: true, run: () => {} }],
+    });
+  }
+}
+
+async function requestSingleEvict(book: BookMeta, evaluation?: EvictionEvaluation): Promise<void> {
+  const engine = getDriveSyncEngine();
+  const cfg = engine?.getConfig?.();
+  if (cfg?.skipSingleEvictConfirm) {
+    void executeManualEvict(book);
+    return;
+  }
+  const anns = await loadAnnotations(book.id).catch(() => [] as Highlight[]);
+  const content: HTMLElement[] = [];
+  const head = document.createElement("div");
+  head.className = "cloud-sheet-head";
+  const h = document.createElement("h3");
+  h.id = "cloudSheetTitle";
+  h.className = "cloud-sheet-title";
+  h.textContent = `释放《${book.title}》的本地文件？`;
+  const p = document.createElement("p");
+  p.className = "cloud-sheet-desc";
+  const unpin = book.pinnedLocal ? "（同时将解除「始终保留在本地」固定）" : "";
+  p.textContent = `将删除本机电子书副本以释放 ${formatBytesCompact(book.size)} 空间${unpin}。书架卡片、封面、阅读进度与 ${anns.length} 条批注仍完整保留，点击即可随时从 Google Drive 重新下载。`;
+  head.append(h, p);
+  content.push(head);
+  const verify = document.createElement("div");
+  verify.className = "verify-pill";
+  verify.textContent = evaluation && !evaluation.manualEligible && !evaluation.canAttemptLiveManual
+    ? (evaluation.reasonLabel || "当前不满足释放条件")
+    : "将实时核验 Google Drive 云端副本（SHA-256 校验通过）后释放";
+  content.push(verify);
+  const checkRow = document.createElement("label");
+  checkRow.className = "sheet-check-row";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.id = "evictSkipConfirm";
+  const checkText = document.createElement("span");
+  checkText.textContent = "下次不再询问（仅单本释放）";
+  checkRow.append(checkbox, checkText);
+  content.push(checkRow);
+
+  const buttons = [
+    sheetActionButton("取消", { run: () => closeCloudSheet() }),
+    sheetActionButton("释放本地文件", {
+      primary: true,
       run: () => {
-        if (prefs.confirmRemove && !window.confirm(`从本机移除《${book.title}》？本机副本会被删除。`)) return;
-        void (async () => {
-          if (currentId === book.id) closeReader();
-          await removeLocalBook(book.id);
-          revokeCover(book.id);
+        const skip = checkbox.checked;
+        closeCloudSheet();
+        if (skip && engine && typeof engine.updateConfig === "function") {
+          void engine.updateConfig({ skipSingleEvictConfirm: true });
+        }
+        void executeManualEvict(book);
+      },
+    }),
+  ];
+  openCloudSheet(content, buttons);
+}
+
+async function openBatchCleanupSheet(opts: {
+  source: "settings" | "strip" | "multi";
+  includeManualProtected?: boolean;
+  preselectedIds?: string[];
+}): Promise<void> {
+  const engine = getDriveSyncEngine();
+  if (!engine || typeof engine.getSpaceOptimizationSnapshot !== "function") {
+    showToast("云同步尚未就绪，暂无法清理本地文件");
+    return;
+  }
+  const snap = latestSyncSnap ?? engine.getSnapshot();
+  const offline = (typeof navigator !== "undefined" && navigator.onLine === false) || snap.state === "paused_offline";
+  if (offline) {
+    showToast("当前离线，无法实时校验云端完整性，暂不可释放本地文件");
+    return;
+  }
+  if (!snap.auth.connected || !engine.getConfig().enabled) {
+    showToast("请先连接并启用 Google Drive 云同步");
+    return;
+  }
+  const summary = await engine.getSpaceOptimizationSnapshot({
+    openReaderBookId: currentId ?? undefined,
+    heroBookId: lastRead()?.id,
+  });
+  latestSpaceSummary = summary;
+  const includeManual = Boolean(opts.includeManualProtected);
+  const eligibleAll = includeManual
+    ? summary.all.filter((x) => x.book.isLocal && x.evaluation.manualEligible)
+    : summary.evictable.slice();
+  const eligibleSet = new Set(eligibleAll.map((x) => x.book.bookId));
+  const preselected = opts.preselectedIds ? new Set(opts.preselectedIds) : null;
+  const checkedIds = new Set(
+    eligibleAll
+      .filter((x) => !preselected || preselected.has(x.book.bookId) || preselected.has(x.book.canonicalBookId))
+      .map((x) => x.book.bookId),
+  );
+  const skipped = summary.all.filter((x) => x.book.isLocal && !eligibleSet.has(x.book.bookId));
+  const itemById = new Map(summary.all.map((x) => [x.book.bookId, x]));
+
+  const render = (): void => {
+    const content: HTMLElement[] = [];
+    content.push(
+      sheetHeading(
+        "清理本机非在读书籍",
+        "仅删除已通过 Google Drive 完整性实时校验的非在读书正文，封面、批注、进度与统计全部完整保留。",
+      ),
+    );
+    const selectedBytes = [...checkedIds].reduce((sum, id) => sum + (itemById.get(id)?.book.size ?? 0), 0);
+    if (!eligibleAll.length) {
+      const pill = document.createElement("div");
+      pill.className = "verify-pill";
+      pill.textContent = "当前本机仅保留在读书籍与受保护文件，无需清理。";
+      content.push(pill);
+    } else {
+      const head = document.createElement("div");
+      head.className = "cleanup-section-title";
+      head.textContent = `可安全释放（${eligibleAll.length} 本 · 已选 ${checkedIds.size} 本 · ${formatBytesCompact(selectedBytes)}）`;
+      content.push(head);
+      const list = document.createElement("div");
+      list.className = "cleanup-list";
+      for (const item of eligibleAll) {
+        const row = document.createElement("label");
+        row.className = "cleanup-row";
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = checkedIds.has(item.book.bookId);
+        chk.addEventListener("change", () => {
+          if (chk.checked) checkedIds.add(item.book.bookId);
+          else checkedIds.delete(item.book.bookId);
+          render();
+        });
+        const info = document.createElement("div");
+        info.className = "cleanup-row-info";
+        const title = document.createElement("div");
+        title.className = "cleanup-row-title";
+        title.textContent = item.book.title;
+        const reason = document.createElement("div");
+        reason.className = "cleanup-row-reason";
+        reason.textContent = item.evaluation.reasonLabel;
+        info.append(title, reason);
+        const size = document.createElement("span");
+        size.className = "cleanup-row-size";
+        size.textContent = formatBytesCompact(item.book.size);
+        row.append(chk, info, size);
+        list.appendChild(row);
+      }
+      content.push(list);
+    }
+    if (skipped.length) {
+      const skipHead = document.createElement("div");
+      skipHead.className = "cleanup-section-title";
+      skipHead.textContent = `自动跳过保护（${skipped.length} 本）`;
+      content.push(skipHead);
+      const skipList = document.createElement("div");
+      skipList.className = "cleanup-list";
+      for (const item of skipped) {
+        const row = document.createElement("div");
+        row.className = "cleanup-row skipped";
+        const info = document.createElement("div");
+        info.className = "cleanup-row-info";
+        const title = document.createElement("div");
+        title.className = "cleanup-row-title";
+        title.textContent = item.book.title;
+        const reason = document.createElement("div");
+        reason.className = "cleanup-row-reason";
+        reason.textContent = item.evaluation.reasonLabel;
+        info.append(title, reason);
+        const size = document.createElement("span");
+        size.className = "cleanup-row-size";
+        size.textContent = formatBytesCompact(item.book.size);
+        row.append(info, size);
+        skipList.appendChild(row);
+      }
+      content.push(skipList);
+    }
+    const buttons = [
+      sheetActionButton("取消", { run: () => closeCloudSheet() }),
+      sheetActionButton(`释放 ${checkedIds.size} 本（${formatBytesCompact(selectedBytes)}）`, {
+        primary: true,
+        disabled: checkedIds.size === 0,
+        run: () => {
+          void (async () => {
+            closeCloudSheet();
+            const ids = [...checkedIds];
+            let freed = 0;
+            let count = 0;
+            const failures: string[] = [];
+            for (const id of ids) {
+              let res: { ok: boolean; reason?: string; freedBytes?: number };
+              try {
+                res = await engine.evictLocalEdition(id, {
+                  openReaderBookId: currentId ?? undefined,
+                  heroBookId: lastRead()?.id,
+                });
+              } catch (err) {
+                res = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+              }
+              if (res.ok) {
+                count += 1;
+                freed += res.freedBytes ?? 0;
+              } else if (res.reason) {
+                failures.push(res.reason);
+              }
+            }
+            if (count > 0) {
+              showToast(`已释放 ${count} 本书的本地文件，节省 ${formatBytesCompact(freed)}（封面与批注已保留）`);
+            }
+            if (failures.length) {
+              showCloudMessageSheet({
+                title: "部分书籍未能释放",
+                desc: failures.slice(0, 3).join("；"),
+                actions: [{ label: "知道了", primary: true, run: () => {} }],
+              });
+            }
+            latestSpaceSummary = null;
+            void refreshSpaceSummary();
+            renderShelf();
+            if (!annView.hidden) void renderAnnView();
+          })();
+        },
+      }),
+    ];
+    openCloudSheet(content, buttons, true);
+  };
+  render();
+}
+
+async function togglePinnedLocal(book: BookMeta): Promise<void> {
+  try {
+    await setEditionPinnedLocal(book.id, !book.pinnedLocal);
+    showToast(
+      book.pinnedLocal
+        ? `已取消《${book.title}》的本地固定`
+        : `《${book.title}》已固定保留在本地，免受自动清理`,
+    );
+    latestSpaceSummary = null;
+    void refreshSpaceSummary();
+    renderShelf();
+  } catch (err) {
+    alert(`设置本地固定失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function resolveEvictionEvaluation(book: BookMeta): Promise<EvictionEvaluation | undefined> {
+  const cached = latestSpaceSummary?.all.find(
+    (x) => x.book.bookId === book.id || x.book.canonicalBookId === book.id,
+  );
+  if (cached) return cached.evaluation;
+  const engine = getDriveSyncEngine();
+  if (!engine || typeof engine.evaluateLocalEviction !== "function") return undefined;
+  try {
+    const { evaluation } = await engine.evaluateLocalEviction(book.id, {
+      openReaderBookId: currentId ?? undefined,
+      heroBookId: lastRead()?.id,
+    });
+    return evaluation;
+  } catch {
+    return undefined;
+  }
+}
+
+async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?: { x: number; y: number }): Promise<void> {
+  const items: LibMenuEntry[] = [];
+  const cloud = isCloudBook(book);
+  if (cloud) {
+    items.push({
+      label: "下载到本地",
+      on: false,
+      sub: formatBytesCompact(book.size),
+      run: () => { void startBackgroundDownload(book); },
+    });
+  } else if (isPdfHardLocked(book)) {
+    items.push({
+      label: "释放本地文件（保留云端）",
+      on: false,
+      disabled: true,
+      sub: "PDF 仅本机保存，永不释放",
+      run: () => {},
+    });
+  } else {
+    const evaluation = await resolveEvictionEvaluation(book);
+    const eligible = Boolean(evaluation?.manualEligible || evaluation?.canAttemptLiveManual);
+    items.push({
+      label: "释放本地文件（保留云端）",
+      on: false,
+      disabled: !eligible,
+      sub: eligible
+        ? `省 ${formatBytesCompact(book.size)}`
+        : (evaluation?.reasonLabel ?? "暂不可释放"),
+      run: () => { void requestSingleEvict(book, evaluation); },
+    });
+    items.push({
+      label: book.pinnedLocal ? "取消固定本地保留" : "始终保留在本地",
+      on: Boolean(book.pinnedLocal),
+      run: () => { void togglePinnedLocal(book); },
+    });
+  }
+  items.push({
+    label: "查看批注与进度",
+    on: false,
+    run: () => {
+      annFilterBook = book.id;
+      showAnnView();
+    },
+  });
+  items.push({ label: "", on: false, separator: true, run: () => {} });
+  items.push({
+    label: "从所有设备删除（保留批注）",
+    on: false,
+    run: () => {
+      if (!window.confirm(`从所有设备删除《${book.title}》？\n所有设备都会隐藏这本书，批注与进度默认保留。`)) return;
+      void (async () => {
+        try {
+          const resolved = findComponentByBookId(book.id);
+          const comp = resolved && "memberBookIds" in resolved ? resolved : undefined;
+          if (comp && currentId && comp.memberBookIds.includes(currentId)) closeReader();
+          await deleteBookEverywhere(book.id);
+          for (const id of comp?.memberBookIds ?? [book.id]) revokeCover(id);
           selectedIds.delete(book.id);
           renderShelf();
-        })();
-      },
+        } catch (error) {
+          alert(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+      })();
     },
-  ];
+  });
+  items.push({
+    label: "添加为本书另一版本…",
+    on: false,
+    run: () => { void addAsAnotherVersion(book.id); },
+  });
+  items.push({
+    label: "与其他书视为同一本…",
+    on: false,
+    run: () => { void pickAndConfirmSameWork(book.id); },
+  });
+  items.push({
+    label: "取消视为同一本",
+    on: false,
+    run: () => { void unlinkComponentLinks(book.id); },
+  });
+  items.push({
+    label: "从本机书架移除",
+    on: false,
+    run: () => {
+      if (prefs.confirmRemove && !window.confirm(`从本机书架移除《${book.title}》？本机副本会被删除。`)) return;
+      void (async () => {
+        if (currentId === book.id) closeReader();
+        await removeLocalBook(book.id);
+        revokeCover(book.id);
+        selectedIds.delete(book.id);
+        renderShelf();
+      })();
+    },
+  });
   openLibMenu(anchorEl, items, point ? { point } : undefined);
 }
 
@@ -2326,6 +3280,21 @@ $<HTMLElement>("#multiAll").addEventListener("click", () => {
     else selectedIds.add(id);
   }
   renderShelf();
+});
+
+document.getElementById("multiDownload")?.addEventListener("click", () => {
+  if (!multiMode) return;
+  const targets = listBooks().filter((b) => selectedIds.has(b.id) && isCloudBook(b));
+  multiMode = false;
+  selectedIds.clear();
+  renderShelf();
+  for (const b of targets) void startBackgroundDownload(b);
+});
+
+document.getElementById("multiEvict")?.addEventListener("click", () => {
+  if (!multiMode) return;
+  const preselected = [...selectedIds];
+  void openBatchCleanupSheet({ source: "multi", includeManualProtected: true, preselectedIds: preselected });
 });
 
 $<HTMLElement>("#multiFav").addEventListener("click", () => void batchFavorite(true));
@@ -2688,6 +3657,19 @@ function hideMigrationOverlay(immediate = false): void {
   }, 260);
 }
 
+function handleAutoEvictionNotification(snap: SyncStatusSnapshot): void {
+  const ev = snap.lastEviction;
+  if (!ev || ev.source !== "auto" || ev.count <= 0) return;
+  const digest = `${ev.at}:${ev.count}:${ev.freedBytes}`;
+  if (digest === lastAutoEvictDigest) return;
+  lastAutoEvictDigest = digest;
+  showToast(
+    `已自动释放 ${ev.count} 本非在读书籍的本地文件，节省 ${formatBytesCompact(ev.freedBytes)}`,
+    "查看详情",
+    () => showSettings("sync"),
+  );
+}
+
 async function boot(): Promise<void> {
   // 提前同步纸色浮层变量，迁移遮罩在首帧就使用当前主题配色
   applyChrome();
@@ -2713,6 +3695,32 @@ async function boot(): Promise<void> {
     onPopoverOpen: () => closeReaderSheets(settingsPop),
     onGoalChange: () => renderGoal(),
     prepareBeforeRestart: prepareBeforeCloseOrRestart,
+  });
+  wireAutoOffloadGuide();
+  document.getElementById("cloudSheetScrim")?.addEventListener("mousedown", (e) => {
+    if (e.target === e.currentTarget) closeCloudSheet();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeCloudSheet();
+  });
+  window.addEventListener("tauri:cloud-toast", (e) => {
+    const msg = (e as CustomEvent).detail;
+    if (typeof msg === "string" && msg) showToast(msg);
+  });
+  window.addEventListener("tauri:open-batch-cleanup", (e) => {
+    const source = (e as CustomEvent).detail?.source === "settings" ? "settings" : "strip";
+    void openBatchCleanupSheet({ source });
+  });
+  document.getElementById("readerLoadingBg")?.addEventListener("click", () => {
+    const title = readerLoadingText?.textContent?.match(/《(.+?)》/)?.[1];
+    closeReader();
+    showToast(title ? `《${title}》已转为后台下载，完成后可直接打开` : "已转为后台下载");
+  });
+  document.getElementById("readerLoadingCancel")?.addEventListener("click", () => {
+    const id = currentId;
+    if (id) void getDriveSyncEngine()?.cancelDownload(id);
+    closeReader();
+    showToast("已取消下载，书籍保持仅云端状态");
   });
 
   let migrationProgressShown = false;
@@ -2802,6 +3810,8 @@ async function boot(): Promise<void> {
     loadBookSyncView, removeLocalBook, restoreLocalBook, deleteBookEverywhere,
     restoreBookEverywhere, confirmSameWork, unlinkSameWork, resetDeviceId, getDeviceId,
     addAsAnotherVersion, flushStorage, getDriveSyncEngine,
+    evictLocalEdition: (id: string) => getDriveSyncEngine()?.evictLocalEdition(id),
+    getSpaceOptimizationSnapshot: () => getDriveSyncEngine()?.getSpaceOptimizationSnapshot(),
   };
 
   // 首屏渲染后延迟 1.5s 初始化 Google Drive 同步，避免阻塞冷启动
@@ -2813,20 +3823,32 @@ async function boot(): Promise<void> {
         renderShelf();
         renderGoal();
         refreshInsightIfVisible();
-        void backfillCovers();
+        void backfillCovers(true);
+        void refreshSpaceSummary();
+        if (!annView.hidden) void renderAnnView();
         if (currentId) void annLoadFor(currentId).catch(() => {});
       },
     }).then((engine) => {
       if (!engine) return;
+      engine.setOpenReaderBookId?.(currentId);
       let shelfRefreshTimer: number | undefined;
       engine.subscribeStatus((snap) => {
         latestSyncSnap = snap;
         updateSidebarSyncPill(snap);
+        updateReaderLoadingProgress(snap);
+        renderAutoOffloadGuide();
+        handleAutoEvictionNotification(snap);
+        if (!snap.activeTransfer) void refreshSpaceSummary();
         if (!libraryView.hidden) {
           window.clearTimeout(shelfRefreshTimer);
           shelfRefreshTimer = window.setTimeout(() => {
             if (!libraryView.hidden) renderShelf();
           }, snap.activeTransfer ? 180 : 30);
+        } else if (!annView.hidden) {
+          window.clearTimeout(shelfRefreshTimer);
+          shelfRefreshTimer = window.setTimeout(() => {
+            if (!annView.hidden) void renderAnnView();
+          }, 60);
         }
       });
     }).catch((err) => {

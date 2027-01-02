@@ -2366,3 +2366,120 @@ html[data-desktop-chrome="macos"] .toast {
     --card-border: rgba(255, 255, 255, 0.28);
   }
 }
+
+/* ==========================================================================
+   Cloud On-Demand Books (macOS native Apple styling, light/dark aware)
+   ========================================================================== */
+html[data-desktop-chrome="macos"] .card-footer {
+  margin-top: 6px;
+}
+html[data-desktop-chrome="macos"] .pill-new {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .pill-local-only {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+html[data-desktop-chrome="macos"] .status-done,
+html[data-desktop-chrome="macos"] .status-pct {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn,
+html[data-desktop-chrome="macos"] .card-more-btn {
+  color: #8e8e93;
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn:hover,
+html[data-desktop-chrome="macos"] .card-more-btn:hover {
+  color: var(--accent);
+  background: var(--rail-hover);
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn.is-err { color: var(--mac-red, #ff3b30); }
+html[data-desktop-chrome="macos"] .cover-dl-overlay {
+  background: linear-gradient(180deg, rgba(28, 28, 32, 0) 0%, rgba(28, 28, 32, .72) 45%, rgba(28, 28, 32, .88) 100%);
+}
+html[data-desktop-chrome="macos"] .cover-err-overlay {
+  background: rgba(40, 24, 24, .86);
+  color: #ffb4ae;
+}
+html[data-desktop-chrome="macos"] .cloud-guide-card,
+html[data-desktop-chrome="macos"] .storage-strip {
+  background: var(--card-bg);
+  border: 0.5px solid var(--card-border);
+  box-shadow: var(--mac-card-shadow);
+}
+html[data-desktop-chrome="macos"] .cloud-guide-card {
+  background: linear-gradient(135deg, rgba(10, 132, 255, .08), transparent 72%), var(--card-bg);
+  border-color: rgba(10, 132, 255, .22);
+}
+html[data-desktop-chrome="macos"] .cloud-guide-icon,
+html[data-desktop-chrome="macos"] .storage-strip-icon {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .cloud-guide-title,
+html[data-desktop-chrome="macos"] .storage-strip-text strong { color: var(--text); }
+html[data-desktop-chrome="macos"] .cloud-guide-desc,
+html[data-desktop-chrome="macos"] .storage-strip-text { color: var(--muted); }
+html[data-desktop-chrome="macos"] .lib-menu-sep {
+  height: 0.5px;
+  background: var(--mac-sep);
+  margin: 4px 6px;
+}
+html[data-desktop-chrome="macos"] .lib-menu-item .lib-menu-sub {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .lib-menu-item:hover .lib-menu-sub {
+  color: rgba(255, 255, 255, .86);
+}
+html[data-desktop-chrome="macos"] .lib-menu-item.danger {
+  color: var(--mac-red, #ff3b30);
+}
+html[data-desktop-chrome="macos"] .lib-menu-item.danger:hover:not(:disabled) {
+  background: var(--mac-red, #ff3b30);
+  color: #ffffff;
+}
+html[data-desktop-chrome="macos"] .lib-menu-item:disabled,
+html[data-desktop-chrome="macos"] .lib-menu-item.disabled {
+  opacity: .42;
+}
+html[data-desktop-chrome="macos"] .cloud-sheet-scrim {
+  background: var(--mac-scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+html[data-desktop-chrome="macos"] .cloud-sheet {
+  background: var(--mac-popover-bg);
+  color: var(--text);
+  border: 0.5px solid var(--card-border);
+  box-shadow: var(--mac-popover-shadow);
+  border-radius: 16px;
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+html[data-desktop-chrome="macos"] .cloud-sheet-title { color: var(--text); }
+html[data-desktop-chrome="macos"] .cloud-sheet-desc { color: var(--muted); }
+html[data-desktop-chrome="macos"] .verify-pill {
+  color: var(--mac-green, #34c759);
+  background: var(--mac-green-soft, rgba(52, 199, 89, .14));
+  border-color: color-mix(in srgb, var(--mac-green, #34c759) 28%, transparent);
+}
+html[data-desktop-chrome="macos"] .cleanup-list {
+  background: var(--card-bg);
+  border-color: var(--card-border);
+}
+html[data-desktop-chrome="macos"] .cleanup-row { border-top-color: var(--mac-sep); }
+html[data-desktop-chrome="macos"] .cleanup-row-title { color: var(--text); }
+html[data-desktop-chrome="macos"] .cleanup-row-reason,
+html[data-desktop-chrome="macos"] .cleanup-row-size,
+html[data-desktop-chrome="macos"] .cleanup-section-title { color: var(--muted); }
+html[data-desktop-chrome="macos"] .sheet-check-row { color: var(--text-2); }
+html[data-desktop-chrome="macos"] .ann-cloud-tag {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .toast-action-btn {
+  border-color: var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text);
+}

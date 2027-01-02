@@ -4,6 +4,11 @@ export interface LibMenuEntry {
   label: string;
   on: boolean;
   run: () => void;
+  disabled?: boolean;
+  /** Secondary right-side hint, e.g. size or disabled reason. */
+  sub?: string;
+  danger?: boolean;
+  separator?: boolean;
 }
 
 export interface LibMenuPoint {
@@ -114,22 +119,41 @@ export function openLibMenu(
   closeLibMenu();
   libMenu.innerHTML = "";
   for (const entry of entries) {
+    if (entry.separator) {
+      const sep = document.createElement("div");
+      sep.className = "lib-menu-sep";
+      libMenu.appendChild(sep);
+      continue;
+    }
     const item = document.createElement("button");
-    item.className = `lib-menu-item${entry.on ? " on" : ""}`;
+    item.className = `lib-menu-item${entry.on ? " on" : ""}${entry.danger ? " danger" : ""}${entry.disabled ? " disabled" : ""}`;
     item.type = "button";
+    if (entry.disabled) {
+      item.disabled = true;
+      if (entry.sub) item.title = entry.sub;
+    }
     const label = document.createElement("span");
+    label.className = "lib-menu-label";
     label.textContent = entry.label;
     item.appendChild(label);
+    if (entry.sub) {
+      const sub = document.createElement("span");
+      sub.className = "lib-menu-sub";
+      sub.textContent = entry.sub;
+      item.appendChild(sub);
+    }
     if (entry.on) {
       const tick = document.createElement("span");
       tick.className = "tick";
       tick.textContent = "✓";
       item.appendChild(tick);
     }
-    item.addEventListener("click", () => {
-      closeLibMenu();
-      entry.run();
-    });
+    if (!entry.disabled) {
+      item.addEventListener("click", () => {
+        closeLibMenu();
+        entry.run();
+      });
+    }
     libMenu.appendChild(item);
   }
   const r = anchor.getBoundingClientRect();

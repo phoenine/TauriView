@@ -1,0 +1,3974 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TauriView — 云端按需书籍与本地空间优化交互原型</title>
+<style>
+/* ==========================================================================
+   TauriView Cloud On-Demand Books & Storage Optimization Prototype
+   Aligned with Apple HIG / macOS Sequoia Neutral Palette & TauriView native.css
+   ========================================================================== */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "STSong", serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --sidebar-w: 228px;
+  --titlebar-h: 52px;
+  --traffic-safe: 86px;
+
+  /* Light Appearance Tokens */
+  --desktop-bg:
+    radial-gradient(ellipse 90% 70% at 15% 12%, rgba(255, 198, 152, 0.56), transparent 58%),
+    radial-gradient(ellipse 80% 75% at 88% 18%, rgba(145, 196, 255, 0.58), transparent 60%),
+    radial-gradient(ellipse 75% 65% at 55% 92%, rgba(214, 178, 255, 0.44), transparent 55%),
+    linear-gradient(155deg, #e7eef8 0%, #f3eae6 48%, #dde6f5 100%);
+  --menubar-bg: rgba(255, 255, 255, 0.66);
+  --menubar-text: #1d1d1f;
+  --menubar-border: rgba(0, 0, 0, 0.08);
+
+  --win-bg: #ffffff;
+  --win-canvas: #f5f5f7;
+  --win-inner-ring: rgba(255, 255, 255, 0.72);
+  --win-shadow: 0 28px 80px rgba(15, 23, 42, 0.22), 0 8px 24px rgba(15, 23, 42, 0.09), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+
+  --sidebar-bg: rgba(244, 244, 248, 0.76);
+  --sidebar-hover: rgba(0, 0, 0, 0.045);
+  --sidebar-active-bg: rgba(0, 122, 255, 0.12);
+  --sidebar-active-fg: #0066dc;
+
+  --toolbar-bg: rgba(255, 255, 255, 0.80);
+  --card-bg: #ffffff;
+  --card-subtle: rgba(0, 0, 0, 0.028);
+  --card-hover: rgba(0, 0, 0, 0.048);
+  --popover-bg: rgba(252, 252, 254, 0.92);
+  --menu-bg: rgba(248, 248, 251, 0.94);
+  --input-bg: rgba(0, 0, 0, 0.055);
+  --input-bg-focus: #ffffff;
+  --seg-bg: rgba(0, 0, 0, 0.06);
+  --seg-thumb: #ffffff;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+
+  --sep: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-control: rgba(0, 0, 0, 0.13);
+
+  --fg-primary: #1d1d1f;
+  --fg-secondary: #6e6e73;
+  --fg-tertiary: #8e8e93;
+
+  --accent: #007aff;
+  --accent-hover: #0066dc;
+  --accent-soft: rgba(0, 122, 255, 0.11);
+  --accent-pill-bg: rgba(0, 122, 255, 0.12);
+  --accent-pill-fg: #0062cc;
+
+  --green: #28a745;
+  --green-soft: rgba(52, 199, 89, 0.14);
+  --amber: #c97a06;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --red: #ff3b30;
+  --red-soft: rgba(255, 59, 48, 0.12);
+  --purple: #8b5cf6;
+
+  --popover-shadow: 0 18px 46px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.07), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.065);
+  --book-shadow: 0 2px 5px rgba(0, 0, 0, 0.10), 0 10px 22px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --book-shadow-hover: 0 5px 10px rgba(0, 0, 0, 0.13), 0 16px 32px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --hero-bg: linear-gradient(135deg, #fbfbfd 0%, #f3f5fa 100%);
+  --scrim: rgba(15, 18, 26, 0.30);
+  --paper-bg: #fcfbf8;
+  --paper-fg: #202022;
+  --paper-sub: #6e6e73;
+  color-scheme: light;
+}
+
+html[data-appearance="dark"] {
+  --desktop-bg:
+    radial-gradient(ellipse 85% 68% at 18% 14%, rgba(56, 86, 148, 0.54), transparent 58%),
+    radial-gradient(ellipse 80% 72% at 86% 20%, rgba(112, 54, 120, 0.42), transparent 58%),
+    radial-gradient(ellipse 75% 65% at 50% 90%, rgba(28, 72, 92, 0.48), transparent 55%),
+    linear-gradient(155deg, #0f1320 0%, #15141f 52%, #0d1622 100%);
+  --menubar-bg: rgba(24, 24, 28, 0.68);
+  --menubar-text: #f5f5f7;
+  --menubar-border: rgba(255, 255, 255, 0.09);
+
+  --win-bg: #1c1c1e;
+  --win-canvas: #161618;
+  --win-inner-ring: rgba(255, 255, 255, 0.08);
+  --win-shadow: 0 32px 92px rgba(0, 0, 0, 0.62), 0 8px 26px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+
+  --sidebar-bg: rgba(34, 34, 38, 0.78);
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-active-bg: rgba(10, 132, 255, 0.24);
+  --sidebar-active-fg: #58a6ff;
+
+  --toolbar-bg: rgba(28, 28, 30, 0.80);
+  --card-bg: #252528;
+  --card-subtle: rgba(255, 255, 255, 0.038);
+  --card-hover: rgba(255, 255, 255, 0.07);
+  --popover-bg: rgba(40, 40, 44, 0.92);
+  --menu-bg: rgba(42, 42, 46, 0.95);
+  --input-bg: rgba(255, 255, 255, 0.085);
+  --input-bg-focus: rgba(255, 255, 255, 0.12);
+  --seg-bg: rgba(255, 255, 255, 0.085);
+  --seg-thumb: #3a3a3e;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+
+  --sep: rgba(255, 255, 255, 0.10);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-control: rgba(255, 255, 255, 0.15);
+
+  --fg-primary: #f5f5f7;
+  --fg-secondary: #a1a1a6;
+  --fg-tertiary: #7d7d82;
+
+  --accent: #0a84ff;
+  --accent-hover: #3399ff;
+  --accent-soft: rgba(10, 132, 255, 0.20);
+  --accent-pill-bg: rgba(10, 132, 255, 0.24);
+  --accent-pill-fg: #6cb4ff;
+
+  --green: #30d158;
+  --green-soft: rgba(48, 209, 88, 0.18);
+  --amber: #ff9f0a;
+  --amber-soft: rgba(255, 159, 10, 0.18);
+  --red: #ff453a;
+  --red-soft: rgba(255, 69, 58, 0.18);
+  --purple: #a78bfa;
+
+  --popover-shadow: 0 22px 54px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.075);
+  --book-shadow: 0 3px 6px rgba(0, 0, 0, 0.36), 0 12px 26px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+  --book-shadow-hover: 0 6px 12px rgba(0, 0, 0, 0.46), 0 18px 36px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+  --hero-bg: linear-gradient(135deg, #27272b 0%, #202024 100%);
+  --scrim: rgba(0, 0, 0, 0.54);
+  --paper-bg: #1e1e21;
+  --paper-fg: #e5e5ea;
+  --paper-sub: #8e8e93;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--fg-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button, input, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* ---------------- Desktop Stage & Menu Bar ---------------- */
+
+.mac-desktop {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--desktop-bg);
+  transition: background 240ms ease;
+}
+
+.mac-menubar {
+  height: 32px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: var(--menubar-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-bottom: 0.5px solid var(--menubar-border);
+  color: var(--menubar-text);
+  font-size: 12.5px;
+  user-select: none;
+  z-index: 200;
+}
+.mb-left, .mb-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mb-appname { font-weight: 700; letter-spacing: -0.01em; }
+.mb-item { opacity: 0.82; font-size: 12px; cursor: default; }
+.mb-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.demo-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.demo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 0.5px solid var(--border-control);
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 100ms var(--ease-out), background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.demo-pill:hover { border-color: var(--accent); }
+.demo-pill:active { transform: scale(0.96); }
+.demo-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.demo-pill.warn-on {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: #fff;
+}
+.demo-pill.err-on {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+.demo-pill svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------------- Application Window ---------------- */
+
+.stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 18px 16px;
+}
+
+.mac-window {
+  position: relative;
+  width: min(1360px, 100%);
+  height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  background: var(--win-bg);
+  box-shadow: var(--win-shadow);
+  transition: box-shadow 220ms ease;
+}
+.mac-window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 0.5px var(--win-inner-ring);
+  z-index: 150;
+}
+
+.traffic-lights {
+  position: absolute;
+  top: 20px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 120;
+}
+.tl {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 0.5px solid rgba(0, 0, 0, 0.14);
+  padding: 0;
+  cursor: pointer;
+}
+.tl-close { background: #ff5f57; }
+.tl-min { background: #febc2e; }
+.tl-zoom { background: #28c840; }
+
+/* ---------------- Source List Sidebar ---------------- */
+
+.sidebar {
+  width: var(--sidebar-w);
+  flex: 0 0 var(--sidebar-w);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border-right: 0.5px solid var(--sep);
+  user-select: none;
+  transition: width 240ms var(--ease-drawer), flex-basis 240ms var(--ease-drawer), opacity 180ms ease;
+  overflow: hidden;
+  z-index: 40;
+}
+.mac-window.sidebar-collapsed .sidebar,
+.mac-window.is-reading .sidebar {
+  width: 0;
+  flex-basis: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+
+.sidebar-top {
+  height: var(--titlebar-h);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px 0 84px;
+}
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 10px 12px;
+}
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--fg-tertiary);
+  padding: 12px 10px 5px;
+}
+.nav-group-label:first-child { padding-top: 2px; }
+
+.nav-item {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  margin-bottom: 1px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+.nav-item:hover { background: var(--sidebar-hover); }
+.nav-item:active { transform: scale(0.985); }
+.nav-item.active {
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-fg);
+  font-weight: 600;
+}
+.nav-item svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.nav-item.active svg { opacity: 1; }
+.nav-item .nav-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.nav-item.active .nav-badge { color: var(--sidebar-active-fg); opacity: 0.88; }
+
+.sidebar-foot {
+  flex: 0 0 auto;
+  padding: 8px 10px 10px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sync-pill-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--border-subtle);
+  background: var(--card-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, transform 100ms var(--ease-out);
+}
+.sync-pill-btn:hover { background: var(--card-hover); }
+.sync-pill-btn:active { transform: scale(0.985); }
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  flex: 0 0 auto;
+}
+.sync-dot.syncing { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.sync-dot.offline { background: var(--amber); }
+.sync-dot.err { background: var(--red); }
+.sync-pill-meta { flex: 1; min-width: 0; }
+.sync-pill-title { font-size: 11.5px; font-weight: 600; line-height: 1.25; }
+.sync-pill-sub { font-size: 10.5px; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------- Workspace & Unified Toolbar ---------------- */
+
+.workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--win-bg);
+  position: relative;
+}
+
+.unified-toolbar {
+  height: var(--titlebar-h);
+  flex: 0 0 var(--titlebar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 22px;
+  background: var(--toolbar-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 0.5px solid var(--sep);
+  z-index: 30;
+  user-select: none;
+  transition: padding-left 240ms var(--ease-drawer);
+}
+.mac-window.sidebar-collapsed .unified-toolbar { padding-left: var(--traffic-safe); }
+
+.tb-left, .tb-center, .tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tb-left { min-width: 0; }
+.tb-center { flex: 1; justify-content: center; min-width: 0; }
+.tb-right { flex: 0 0 auto; }
+
+.tb-view-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  white-space: nowrap;
+}
+
+.mac-icon-btn {
+  width: 30px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+.mac-icon-btn:hover { background: var(--card-hover); color: var(--fg-primary); }
+.mac-icon-btn:active { transform: scale(0.95); }
+.mac-icon-btn.active { background: var(--accent-soft); color: var(--accent); }
+.mac-icon-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mac-tb-btn {
+  height: 28px;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0.5px solid var(--border-control);
+  border-radius: 7px;
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 100ms var(--ease-out), opacity 120ms ease;
+}
+.mac-tb-btn:hover { background: var(--card-hover); }
+.mac-tb-btn:active { transform: scale(0.97); }
+.mac-tb-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.mac-tb-btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+}
+.mac-tb-btn.primary:hover { background: var(--accent-hover); }
+.mac-tb-btn.danger {
+  color: var(--red);
+  border-color: rgba(255, 59, 48, 0.32);
+}
+.mac-tb-btn.danger:hover { background: var(--red-soft); }
+.mac-tb-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mac-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--seg-bg);
+  gap: 1px;
+}
+.mac-seg-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5.5px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms var(--ease-out), color 140ms ease, box-shadow 140ms ease;
+}
+.mac-seg-btn:hover { color: var(--fg-primary); }
+.mac-seg-btn.active {
+  background: var(--seg-thumb);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--seg-shadow);
+}
+
+.mac-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  width: 184px;
+  padding: 0 8px 0 9px;
+  border-radius: 7px;
+  background: var(--input-bg);
+  border: 0.5px solid transparent;
+  transition: width 180ms var(--ease-out), background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.mac-search:focus-within {
+  width: 220px;
+  background: var(--input-bg-focus);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.mac-search svg {
+  width: 13px;
+  height: 13px;
+  color: var(--fg-tertiary);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  flex: 0 0 auto;
+}
+.mac-search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 12.5px;
+}
+.mac-search input::placeholder { color: var(--fg-tertiary); }
+
+/* ---------------- Offline / Status Banner ---------------- */
+
+.status-ribbon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 24px;
+  font-size: 12px;
+  border-bottom: 0.5px solid var(--sep);
+}
+.status-ribbon.is-offline {
+  background: var(--amber-soft);
+  color: var(--fg-primary);
+}
+.status-ribbon.is-error {
+  background: var(--red-soft);
+  color: var(--fg-primary);
+}
+.status-ribbon-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.status-ribbon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.is-offline .status-ribbon-dot { background: var(--amber); }
+.is-error .status-ribbon-dot { background: var(--red); }
+
+/* ---------------- Scrollable Views ---------------- */
+
+.view-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px clamp(24px, 3.6vw, 48px) 64px;
+}
+.view-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 134, 0.28); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 134, 0.45); }
+
+/* ---------------- Hero + Goal ---------------- */
+
+.page-large-title {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.18;
+  margin: 2px 0 16px;
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.56fr) minmax(300px, 1fr);
+  gap: 18px;
+  margin-bottom: 30px;
+}
+@media (max-width: 960px) {
+  .hero-grid { grid-template-columns: 1fr; }
+}
+
+.hero-card {
+  display: grid;
+  grid-template-columns: 126px minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  padding: 18px 22px;
+  border-radius: 12px;
+  background: var(--hero-bg);
+  box-shadow: var(--card-shadow);
+  cursor: pointer;
+  text-align: left;
+  border: 0;
+  transition: transform 140ms var(--ease-out), box-shadow 180ms ease;
+}
+.hero-card:hover { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--border-control); }
+.hero-card:active { transform: scale(0.99); }
+
+.hero-cover {
+  width: 126px;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: var(--book-shadow);
+  position: relative;
+}
+.hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.hero-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.016em;
+  line-height: 1.28;
+  margin-bottom: 3px;
+}
+.hero-author { font-size: 12.5px; color: var(--fg-secondary); margin-bottom: 12px; }
+.hero-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--sep);
+  overflow: hidden;
+  margin-bottom: 7px;
+}
+.hero-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out);
+}
+.hero-sub { font-size: 12px; color: var(--fg-secondary); margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+.hero-cta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.hero-cta-pill svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Goal / Storage Snapshot Card on Home */
+.goal-card {
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+.goal-head { display: flex; align-items: center; justify-content: space-between; }
+.goal-head-title { font-size: 13.5px; font-weight: 600; }
+.goal-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+}
+.goal-body { display: flex; align-items: center; gap: 16px; }
+.goal-ring { position: relative; width: 92px; height: 92px; flex: 0 0 auto; }
+.goal-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.goal-ring circle { fill: none; stroke-width: 8; }
+.goal-ring .ring-bg { stroke: var(--sep); }
+.goal-ring .ring-fg {
+  stroke: var(--green);
+  stroke-linecap: round;
+  stroke-dasharray: 251.3;
+  stroke-dashoffset: 34;
+}
+.goal-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.goal-num { font-family: var(--font-display); font-size: 22px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.goal-unit { font-size: 10px; color: var(--fg-secondary); }
+.goal-info { flex: 1; min-width: 0; }
+.goal-sub { font-size: 12px; color: var(--fg-secondary); margin-bottom: 9px; }
+.goal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.goal-day { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.goal-dot {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 700;
+  background: var(--seg-bg);
+  color: var(--fg-tertiary);
+}
+.goal-day.ok .goal-dot { background: var(--green); color: #fff; }
+.goal-day.today .goal-dot { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+.goal-lbl { font-size: 10px; color: var(--fg-tertiary); }
+.goal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 9px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+.goal-foot-link {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+}
+.goal-foot-link:hover { text-decoration: underline; }
+
+/* ---------------- Storage Optimization Callout Strip ---------------- */
+
+.storage-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--card-subtle);
+  border: 0.5px solid var(--border-subtle);
+  margin-bottom: 18px;
+  font-size: 12.5px;
+}
+.storage-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.storage-strip-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.storage-strip-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.storage-strip-text {
+  color: var(--fg-secondary);
+  line-height: 1.4;
+}
+.storage-strip-text strong { color: var(--fg-primary); font-weight: 600; }
+.storage-strip-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+/* ---------------- Bookshelf Grid & Reference-Matched Cards ---------------- */
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.section-title-group { display: flex; align-items: center; gap: 8px; }
+.section-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.count-chip {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  background: var(--seg-bg);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.text-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.text-link-btn:hover { background: var(--accent-soft); }
+
+.book-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 32px 26px;
+}
+
+.book-card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  position: relative;
+  user-select: none;
+}
+
+/* Pristine Cover — ZERO heavy cloud pill blocking cover art! */
+.cover-wrap {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px;
+  overflow: hidden;
+  box-shadow: var(--book-shadow);
+  cursor: pointer;
+  transition: transform 200ms var(--ease-out), box-shadow 200ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .book-card:hover .cover-wrap {
+    transform: translateY(-3px);
+    box-shadow: var(--book-shadow-hover);
+  }
+}
+.book-card:active .cover-wrap { transform: scale(0.975); }
+.book-card.selected .cover-wrap {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Subtle Realistic Book Spine Lighting */
+.cover-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.04) 3.5%,
+    rgba(0, 0, 0, 0.16) 6.5%,
+    rgba(255, 255, 255, 0.05) 8.5%,
+    transparent 16%);
+  pointer-events: none;
+}
+
+/* Editorial High-Craft Book Cover Art */
+.cover-art {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 13px 12px 13px 15px;
+  color: #fff;
+  overflow: hidden;
+}
+.cover-art.light-ink { color: #1b1d22; }
+.cover-kicker {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.78;
+  position: relative;
+  z-index: 1;
+}
+.cover-main-title {
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  position: relative;
+  z-index: 1;
+}
+.cover-main-sub {
+  font-size: 9.5px;
+  line-height: 1.35;
+  opacity: 0.82;
+  margin-top: 5px;
+  position: relative;
+  z-index: 1;
+}
+.cover-main-author {
+  font-size: 9.5px;
+  font-weight: 500;
+  opacity: 0.85;
+  position: relative;
+  z-index: 1;
+}
+.cover-deco-ring {
+  position: absolute;
+  right: -20px;
+  bottom: 24px;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 14px solid rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+.cover-deco-stripe {
+  position: absolute;
+  right: 12px;
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  background: rgba(255, 255, 255, 0.10);
+  pointer-events: none;
+}
+/* Special Editorial Cover echoing the reference screenshot《影响力》 */
+.cover-influence {
+  background:
+    radial-gradient(circle at 38% 36%, rgba(255,255,255,0.22) 0%, rgba(160,160,165,0.12) 28%, rgba(26,26,28,0.85) 72%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 1px, transparent 1px, transparent 3px),
+    linear-gradient(160deg, #3c3c40 0%, #1d1d20 100%);
+}
+.cover-influence .inf-red-col {
+  position: absolute;
+  right: 10px;
+  top: 12px;
+  font-family: var(--font-display);
+  font-size: 27px;
+  font-weight: 900;
+  line-height: 1.04;
+  color: #eb1c24;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.04em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Favorite star on hover or active */
+.cover-fav-btn {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(20, 20, 24, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, transform 100ms var(--ease-out);
+}
+.cover-fav-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.cover-fav-btn.on { opacity: 1; color: #ffd60a; }
+.cover-fav-btn.on svg { fill: #ffd60a; stroke: #ffd60a; }
+.book-card:hover .cover-fav-btn { opacity: 1; }
+.cover-fav-btn:active { transform: scale(0.9); }
+
+/* Multi-select check circle */
+.cover-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 6;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.book-card.selected .cover-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Inline Glass Progress Overlay (ONLY while downloading or failed) */
+.cover-dl-overlay {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 7px;
+  z-index: 5;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(20, 20, 26, 0.80);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+}
+.cover-dl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cover-dl-cancel {
+  border: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.cover-dl-cancel:hover { background: rgba(255, 255, 255, 0.3); }
+.cover-dl-track {
+  margin-top: 5px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+}
+.cover-dl-track i {
+  display: block;
+  height: 100%;
+  background: #38bdf8;
+  transition: width 120ms linear;
+}
+.cover-err-overlay {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 7px;
+  z-index: 5;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(185, 28, 28, 0.88);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.cover-err-retry {
+  border: 0;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.cover-err-retry:hover { background: rgba(255, 255, 255, 0.34); }
+
+/* Metadata & Apple Books-Style Footer Row */
+.card-meta {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.card-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.34;
+  color: var(--fg-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.68em;
+  cursor: pointer;
+}
+.card-author {
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The Exact Reference-Inspired Footer Row: [Status/Pill]  ....  [Cloud Icon] [•••] */
+.card-footer {
+  margin-top: 6px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.card-status-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.pill-new {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-pill-bg);
+  color: var(--accent-pill-fg);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.pill-local-only {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--seg-bg);
+  color: var(--fg-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+.pill-uploading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.status-done { color: var(--fg-secondary); font-weight: 500; }
+.status-pct { color: var(--fg-secondary); font-weight: 500; }
+
+.card-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+/* Understated Outline Cloud Icon (Reference Screenshot Match) */
+.card-cloud-btn {
+  width: 24px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  transition: color 140ms ease, background 140ms ease, transform 100ms var(--ease-out);
+}
+.card-cloud-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.card-cloud-btn:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.card-cloud-btn:active { transform: scale(0.92); }
+.card-cloud-btn.is-err { color: var(--red); }
+.card-cloud-btn.is-err:hover { background: var(--red-soft); color: var(--red); }
+.card-cloud-btn.is-pin {
+  color: var(--fg-tertiary);
+  opacity: 0.72;
+  cursor: default;
+}
+.card-cloud-btn.is-pin:hover {
+  color: var(--fg-secondary);
+  background: transparent;
+}
+.card-cloud-btn.is-downloading { color: var(--accent); }
+
+/* Three-dots More Button (Reference Screenshot Match) */
+.card-more-btn {
+  width: 24px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: color 140ms ease, background 140ms ease, transform 100ms var(--ease-out);
+}
+.card-more-btn:hover {
+  color: var(--fg-primary);
+  background: var(--card-hover);
+}
+.card-more-btn:active { transform: scale(0.92); }
+.card-more-btn svg { width: 15px; height: 15px; fill: currentColor; }
+
+/* Thin progress hairline under status when reading */
+.card-thin-prog {
+  margin-top: 4px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--sep);
+  overflow: hidden;
+}
+.card-thin-prog i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.card-thin-prog.hidden-track { visibility: hidden; }
+
+/* ---------------- Multi-select Floating Glass Bar ---------------- */
+
+.multi-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: var(--popover-shadow);
+}
+.multi-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- Annotations View (Offline-Capable Proof) ---------------- */
+
+.ann-book-card {
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.ann-book-head {
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 0.5px solid var(--sep);
+}
+.ann-mini-cover {
+  width: 34px;
+  height: 50px;
+  border-radius: 4px;
+  overflow: hidden;
+  flex: 0 0 auto;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+.ann-book-info { flex: 1; min-width: 0; }
+.ann-book-title {
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ann-cloud-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  color: var(--fg-secondary);
+}
+.ann-cloud-tag svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.ann-book-sub { font-size: 12px; color: var(--fg-secondary); margin-top: 2px; }
+.ann-item-row {
+  padding: 13px 18px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  gap: 12px;
+}
+.ann-item-row:first-of-type { border-top: 0; }
+.ann-swatch { width: 3px; border-radius: 999px; flex: 0 0 auto; }
+.ann-item-body { flex: 1; min-width: 0; }
+.ann-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--fg-tertiary);
+  margin-bottom: 5px;
+}
+.ann-quote { font-size: 13.5px; line-height: 1.62; color: var(--fg-primary); }
+.ann-note-box {
+  margin-top: 7px;
+  padding: 7px 11px;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--card-subtle);
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+}
+
+/* ---------------- Settings View (macOS System Settings) ---------------- */
+
+.settings-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  background: var(--win-canvas);
+}
+.settings-nav {
+  padding: 12px 10px;
+  border-right: 0.5px solid var(--sep);
+  overflow-y: auto;
+}
+.sn-item {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+.sn-item:hover { background: var(--sidebar-hover); }
+.sn-item.active { background: var(--accent); color: #fff; font-weight: 600; }
+.sq-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 5.5px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  flex: 0 0 auto;
+}
+.sq-ico svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sq-blue { background: linear-gradient(180deg, #32ade6, #007aff); }
+.sq-gray { background: linear-gradient(180deg, #8e8e93, #6c6c70); }
+.sq-green { background: linear-gradient(180deg, #34c759, #248a3d); }
+
+.settings-content {
+  overflow-y: auto;
+  padding: 22px clamp(20px, 4vw, 44px) 56px;
+}
+.settings-pane { max-width: 680px; margin: 0 auto; }
+.sp-title { font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: -0.018em; margin: 0 0 5px; }
+.sp-subtitle { font-size: 12.5px; color: var(--fg-secondary); margin: 0 0 18px; line-height: 1.55; }
+.sp-group-title { font-size: 12px; font-weight: 600; color: var(--fg-secondary); margin: 18px 0 7px 10px; }
+
+.mac-group {
+  border-radius: 10px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.mac-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-top: 0.5px solid var(--sep);
+}
+.mac-row:first-child { border-top: 0; }
+.mac-row-text { flex: 1; min-width: 0; }
+.mac-row-label { font-size: 13px; font-weight: 500; color: var(--fg-primary); }
+.mac-row-desc { font-size: 11.5px; color: var(--fg-secondary); margin-top: 2px; line-height: 1.45; }
+
+/* Native macOS Toggle Switch */
+.mac-switch {
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  padding: 2px;
+  background: var(--seg-bg);
+  cursor: pointer;
+  position: relative;
+  flex: 0 0 auto;
+  transition: background 180ms var(--ease-out);
+}
+.mac-switch[aria-pressed="true"] { background: var(--accent); }
+.mac-switch i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  transition: transform 180ms var(--ease-out);
+}
+.mac-switch[aria-pressed="true"] i { transform: translateX(16px); }
+
+.mac-select {
+  height: 28px;
+  padding: 0 26px 0 10px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border-control);
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  outline: none;
+}
+.mac-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* Storage Breakdown Bar */
+.storage-viz {
+  padding: 15px 16px;
+}
+.storage-viz-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.storage-viz-total {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.storage-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+.sb-seg { height: 100%; transition: width 260ms var(--ease-out); }
+.sb-reading { background: var(--accent); }
+.sb-evictable { background: var(--amber); }
+.sb-local-only { background: var(--purple); }
+.storage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+.storage-legend-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.storage-dot { width: 8px; height: 8px; border-radius: 3px; }
+
+.safety-card {
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: var(--green-soft);
+  border: 0.5px solid rgba(52, 199, 89, 0.25);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-primary);
+}
+.safety-card strong { color: var(--green); }
+
+/* ---------------- Reader & On-Demand Download Loading View ---------------- */
+
+.reader-view {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper-bg);
+  color: var(--paper-fg);
+}
+.reader-topbar {
+  height: var(--titlebar-h);
+  flex: 0 0 var(--titlebar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px 0 var(--traffic-safe);
+  border-bottom: 0.5px solid var(--sep);
+  background: var(--toolbar-bg);
+  backdrop-filter: blur(20px);
+}
+.reader-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 36px 24px;
+}
+.reader-loading-card {
+  width: min(380px, 100%);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.reader-loading-cover {
+  width: 112px;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px;
+  overflow: hidden;
+  box-shadow: var(--book-shadow);
+}
+.reader-loading-title { font-family: var(--font-display); font-size: 17px; font-weight: 650; }
+.reader-loading-sub { font-size: 12.5px; color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+.reader-prog-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sep);
+  overflow: hidden;
+}
+.reader-prog-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+.reader-loading-actions { display: flex; gap: 8px; margin-top: 4px; }
+
+.reader-page {
+  max-width: 640px;
+  width: 100%;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.92;
+  color: var(--paper-fg);
+}
+.reader-page h2 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  margin: 0 0 18px;
+}
+.reader-protect-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--green);
+  background: var(--green-soft);
+  padding: 4px 10px;
+  border-radius: 999px;
+  margin-bottom: 18px;
+}
+
+/* ---------------- Native NSMenu Context Menu ---------------- */
+
+.mac-menu {
+  position: fixed;
+  z-index: 300;
+  min-width: 224px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--menu-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  box-shadow: var(--popover-shadow);
+  transform-origin: top right;
+  animation: menuPop 130ms var(--ease-out);
+}
+@keyframes menuPop {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+.mac-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.mac-menu-item:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+.mac-menu-item:hover:not(:disabled) .menu-sub { color: rgba(255, 255, 255, 0.82); }
+.mac-menu-item.danger { color: var(--red); }
+.mac-menu-item.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
+.mac-menu-item:disabled {
+  color: var(--fg-tertiary);
+  cursor: not-allowed;
+}
+.menu-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.menu-item-main svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: 0 0 auto;
+}
+.menu-sub {
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mac-menu-sep {
+  height: 0.5px;
+  background: var(--sep);
+  margin: 4px 8px;
+}
+
+/* ---------------- Native Modal Sheet ---------------- */
+
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 250;
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  animation: fadeIn 140ms ease;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.mac-sheet {
+  width: min(460px, 100%);
+  max-height: 86%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+  box-shadow: var(--popover-shadow);
+  overflow: hidden;
+  animation: sheetIn 180ms var(--ease-out);
+}
+.mac-sheet.wide { width: min(560px, 100%); }
+@keyframes sheetIn {
+  from { opacity: 0; transform: scale(0.96) translateY(-6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.sheet-body {
+  padding: 20px 22px 16px;
+  overflow-y: auto;
+}
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.sheet-cover {
+  width: 48px;
+  aspect-ratio: 2 / 3;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: var(--book-shadow);
+  flex: 0 0 auto;
+}
+.sheet-icon-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.sheet-icon-badge.warn { background: var(--amber-soft); color: var(--amber); }
+.sheet-icon-badge.blue { background: var(--accent-soft); color: var(--accent); }
+.sheet-icon-badge svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sheet-title { font-family: var(--font-display); font-size: 16px; font-weight: 650; margin: 0 0 4px; }
+.sheet-desc { font-size: 12.5px; color: var(--fg-secondary); line-height: 1.55; margin: 0; }
+
+.verify-pill {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--green-soft);
+  color: var(--fg-primary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.verify-pill svg { width: 15px; height: 15px; color: var(--green); fill: none; stroke: currentColor; stroke-width: 2; flex: 0 0 auto; }
+
+.sheet-check-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.cleanup-list {
+  margin-top: 12px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  border: 0.5px solid var(--sep);
+  overflow: hidden;
+}
+.cleanup-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 12.5px;
+}
+.cleanup-row:first-child { border-top: 0; }
+.cleanup-row.skipped { opacity: 0.68; }
+.cleanup-row-info { flex: 1; min-width: 0; }
+.cleanup-row-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cleanup-row-reason { font-size: 11px; color: var(--fg-secondary); }
+.cleanup-row-size { font-size: 12px; font-weight: 600; color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+
+.sheet-foot {
+  padding: 12px 18px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  background: var(--card-subtle);
+}
+
+/* ---------------- Floating Glass Toast ---------------- */
+
+.toast-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 260;
+  pointer-events: none;
+}
+.mac-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 11px;
+  background: rgba(28, 28, 32, 0.90);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: #f5f5f7;
+  font-size: 12.5px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  animation: toastIn 180ms var(--ease-out);
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.toast-action {
+  border: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.toast-action:hover { background: rgba(255, 255, 255, 0.26); }
+
+/* Empty state */
+.empty-state {
+  text-align: center;
+  padding: 64px 20px;
+  color: var(--fg-secondary);
+}
+.empty-state h3 { margin: 0 0 6px; color: var(--fg-primary); font-size: 15px; }
+.empty-state p { margin: 0; font-size: 12.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+  /* First-connect auto-offload guide card (final confirmed decision) */
+  .cloud-guide-card {
+    display: flex; align-items: center; gap: 12px;
+    margin: 0 0 16px; padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--card-border));
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%), var(--card-bg);
+    box-shadow: var(--card-shadow, none);
+  }
+  .cloud-guide-icon {
+    width: 32px; height: 32px; flex: 0 0 auto; border-radius: 9px;
+    display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .cloud-guide-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .cloud-guide-text { flex: 1 1 auto; min-width: 0; }
+  .cloud-guide-title { font-size: 13px; font-weight: 600; color: var(--fg-primary); }
+  .cloud-guide-desc { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--fg-secondary); }
+  .cloud-guide-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+</style>
+</head>
+<body>
+<div class="mac-desktop">
+  <!-- Top macOS Menu Bar + Prototype Interactive Controls -->
+  <header class="mac-menubar">
+    <div class="mb-left">
+      <svg width="13" height="15" viewBox="0 0 14 17" fill="currentColor" aria-hidden="true"><path d="M11.6 9.1c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7s-1.6-.7-2.6-.7c-1.3 0-2.6.8-3.3 2-1.4 2.5-.4 6.2 1 8.2.7 1 1.5 2.1 2.5 2 1 0 1.4-.6 2.6-.6 1.2 0 1.5.6 2.6.6 1.1 0 1.8-1 2.4-2 .8-1.1 1.1-2.2 1.1-2.3 0-.1-2.1-.8-2.1-3.2zM9.6 3.1c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.6 1 .1 2-.5 2.5-1.2z"/></svg>
+      <span class="mb-appname">TauriView</span>
+      <span class="mb-item">书库</span>
+      <span class="mb-item">显示</span>
+      <span class="mb-item">同步</span>
+      <span class="mb-tag">原型预览 · 云端按需书籍</span>
+    </div>
+
+    <div class="mb-right">
+      <div class="demo-controls">
+        <button class="demo-pill" id="btnTheme" type="button" title="切换浅色/深色外观">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          <span id="btnThemeLabel">浅色模式</span>
+        </button>
+        <button class="demo-pill" id="btnNetMode" type="button" title="循环切换：在线 / 断网离线 / 模拟下载失败">
+          <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+          <span id="btnNetLabel">网络：在线</span>
+        </button>
+        <button class="demo-pill" id="btnAutoCleanup" type="button" title="模拟云同步完成后自动释放非在读书籍">
+          <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          <span>模拟同步自动清理</span>
+        </button>
+        <button class="demo-pill" id="btnReset" type="button" title="恢复初始演示状态">重置</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="stage-wrap">
+    <div class="mac-window" id="macWindow">
+      <!-- Traffic Lights -->
+      <div class="traffic-lights">
+        <button class="tl tl-close" type="button" aria-label="关闭"></button>
+        <button class="tl tl-min" type="button" aria-label="最小化"></button>
+        <button class="tl tl-zoom" type="button" aria-label="全屏"></button>
+      </div>
+
+      <!-- Source List Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-top">
+          <button class="mac-icon-btn" id="btnToggleSidebar" type="button" title="收起侧边栏">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <div class="nav-group-label">书库</div>
+          <button class="nav-item active" data-nav="home" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+            <span class="nav-text">最近阅读</span>
+          </button>
+          <button class="nav-item" data-nav="books" data-filter="all" type="button">
+            <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span class="nav-text">全部图书</span>
+            <span class="nav-badge" id="cntAll">0</span>
+          </button>
+          <button class="nav-item" data-nav="annotations" type="button">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span class="nav-text">批注与笔记</span>
+            <span class="nav-badge" id="cntAnn">0</span>
+          </button>
+
+          <div class="nav-group-label">智能列表</div>
+          <button class="nav-item" data-nav="books" data-filter="reading" type="button">
+            <svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span class="nav-text">正在阅读</span>
+            <span class="nav-badge" id="cntReading">0</span>
+          </button>
+          <button class="nav-item" data-nav="books" data-filter="fav" type="button">
+            <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>
+            <span class="nav-text">收藏夹</span>
+            <span class="nav-badge" id="cntFav">0</span>
+          </button>
+          <button class="nav-item" data-nav="books" data-filter="cloud" type="button">
+            <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+            <span class="nav-text">仅在云端</span>
+            <span class="nav-badge" id="cntCloud">0</span>
+          </button>
+          <button class="nav-item" data-nav="books" data-filter="done" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
+            <span class="nav-text">已读完</span>
+            <span class="nav-badge" id="cntDone">0</span>
+          </button>
+        </div>
+
+        <div class="sidebar-foot">
+          <button class="sync-pill-btn" id="sidebarSyncPill" type="button">
+            <span class="sync-dot" id="sidebarSyncDot"></span>
+            <div class="sync-pill-meta">
+              <div class="sync-pill-title" id="sidebarSyncTitle">Google Drive 已同步</div>
+              <div class="sync-pill-sub" id="sidebarSyncSub">刚刚更新 · 自动优化已开</div>
+            </div>
+          </button>
+          <button class="nav-item" data-nav="settings" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+            <span class="nav-text">设置</span>
+            <span class="nav-badge">⌘,</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="workspace">
+        <!-- Unified Toolbar -->
+        <header class="unified-toolbar">
+          <div class="tb-left">
+            <button class="mac-icon-btn" id="btnExpandSidebar" type="button" hidden title="展开侧边栏">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+            </button>
+            <span class="tb-view-title" id="toolbarTitle">最近阅读</span>
+          </div>
+
+          <div class="tb-center">
+            <div class="mac-segmented" id="booksFilterSeg" hidden>
+              <button class="mac-seg-btn active" data-seg="all" type="button">全部</button>
+              <button class="mac-seg-btn" data-seg="reading" type="button">正在阅读</button>
+              <button class="mac-seg-btn" data-seg="fav" type="button">收藏</button>
+              <button class="mac-seg-btn" data-seg="downloaded" type="button">本机已下载</button>
+              <button class="mac-seg-btn" data-seg="cloud" type="button">仅云端</button>
+            </div>
+          </div>
+
+          <div class="tb-right">
+            <label class="mac-search" id="searchBox" hidden>
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="searchInput" type="search" placeholder="搜索书名、作者（含云端）" autocomplete="off" />
+            </label>
+            <button class="mac-tb-btn" id="btnQuickCleanup" type="button" title="预览并一键释放非在读书籍本地文件">
+              <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+              <span>清理空间</span>
+            </button>
+            <button class="mac-icon-btn" id="btnMulti" type="button" title="多选批量操作">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="4" height="4" rx="1"/><path d="M10 7h11"/><rect x="3" y="11" width="4" height="4" rx="1"/><path d="M10 13h11"/><rect x="3" y="17" width="4" height="4" rx="1"/><path d="M10 19h11"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Offline / Simulated Failure Ribbon -->
+        <div class="status-ribbon is-offline" id="offlineRibbon" hidden>
+          <div class="status-ribbon-left">
+            <span class="status-ribbon-dot"></span>
+            <span id="ribbonText">当前处于离线模式：已下载的本地书籍可照常阅读，仅云端书籍仍可查看全部批注与进度。</span>
+          </div>
+          <button class="mac-tb-btn" id="btnRibbonReconnect" type="button">恢复在线</button>
+        </div>
+
+        <!-- VIEW 1: Home / All Books Library -->
+        <section class="view-scroll" id="libraryView">
+          <div class="view-inner">
+            <!-- Home Hero + Goal -->
+            <div id="homeHeroWrap">
+              <h1 class="page-large-title">继续阅读</h1>
+              <div class="hero-grid">
+                <button class="hero-card" id="heroCard" type="button"></button>
+
+                <aside class="goal-card">
+                  <div class="goal-head">
+                    <span class="goal-head-title">今日阅读</span>
+                    <span class="goal-badge">目标 30 分钟</span>
+                  </div>
+                  <div class="goal-body">
+                    <div class="goal-ring">
+                      <svg viewBox="0 0 100 100">
+                        <circle class="ring-bg" cx="50" cy="50" r="40" />
+                        <circle class="ring-fg" cx="50" cy="50" r="40" />
+                      </svg>
+                      <div class="goal-center">
+                        <span class="goal-num">26</span>
+                        <span class="goal-unit">/ 30 分钟</span>
+                      </div>
+                    </div>
+                    <div class="goal-info">
+                      <div class="goal-sub">还差 4 分钟 · 连续 9 天</div>
+                      <div class="goal-week">
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">一</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">二</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">三</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">四</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">五</span></div>
+                        <div class="goal-day today"><span class="goal-dot">26</span><span class="goal-lbl">六</span></div>
+                        <div class="goal-day"><span class="goal-dot"></span><span class="goal-lbl">日</span></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="goal-foot">
+                    <span id="homeStorageSummary">本机已存 6 本 · 仅云端 4 本</span>
+                    <button class="goal-foot-link" id="btnHomeOpenSync" type="button">空间优化 →</button>
+                  </div>
+                </aside>
+              </div>
+            </div>
+
+            <!-- First-connect Auto-offload Guide (default OFF; shown until enabled/dismissed) -->
+            <div class="cloud-guide-card" id="autoOffloadGuide" hidden>
+              <div class="cloud-guide-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/></svg>
+              </div>
+              <div class="cloud-guide-text">
+                <div class="cloud-guide-title">开启本地空间自动优化？</div>
+                <div class="cloud-guide-desc">已确认书籍可通过 Google Drive 云端校验。开启后，非在读的旧书正文会自动释放腾出空间；封面、进度、批注与书签仍保留在书架，点击即可按需重新下载。</div>
+              </div>
+              <div class="cloud-guide-actions">
+                <button class="mac-tb-btn" id="autoOffloadGuideDismiss" type="button">暂不开启</button>
+                <button class="mac-tb-btn primary" id="autoOffloadGuideEnable" type="button">开启自动优化</button>
+              </div>
+            </div>
+
+            <!-- Storage Optimization Callout Strip (in All Books / Downloaded) -->
+            <div class="storage-strip" id="storageStrip" hidden>
+              <div class="storage-strip-left">
+                <div class="storage-strip-icon">
+                  <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+                </div>
+                <div class="storage-strip-text" id="storageStripText"></div>
+              </div>
+              <div class="storage-strip-actions">
+                <button class="mac-tb-btn primary" id="btnStripClean" type="button">一键释放</button>
+                <button class="mac-tb-btn" id="btnStripSettings" type="button">策略设置</button>
+              </div>
+            </div>
+
+            <div class="section-header">
+              <div class="section-title-group">
+                <h2 class="section-title" id="shelfHeading">我的书架</h2>
+                <span class="count-chip" id="shelfCount">0 本</span>
+              </div>
+              <button class="text-link-btn" id="btnSeeAllBooks" type="button">查看全部图书 →</button>
+            </div>
+
+            <div class="book-grid" id="bookGrid"></div>
+            <div class="empty-state" id="emptyState" hidden>
+              <h3>这里还没有符合条件的图书</h3>
+              <p>尝试切换筛选条件或清空搜索关键词</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: Annotations (Proves cloud-only annotations remain fully readable offline) -->
+        <section class="view-scroll" id="annotationsView" hidden>
+          <div class="view-inner">
+            <div class="section-header">
+              <div class="section-title-group">
+                <h1 class="page-large-title" style="margin:0">批注与笔记</h1>
+                <span class="count-chip" id="annViewBadge">离线完整可读</span>
+              </div>
+              <span style="font-size:12px;color:var(--fg-secondary)">释放本地正文后，所有划线、想法与章节位置仍保留在本机</span>
+            </div>
+            <div id="annListContainer"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: Settings -> Cloud Sync & Storage Optimization -->
+        <section class="settings-shell" id="settingsView" hidden>
+          <nav class="settings-nav">
+            <button class="sn-item active" type="button">
+              <span class="sq-ico sq-blue"><svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span>
+              <span>云同步与空间</span>
+            </button>
+            <button class="sn-item" type="button" onclick="showToast('原型聚焦「云同步与本地空间优化」设置页')">
+              <span class="sq-ico sq-gray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></span>
+              <span>通用与外观</span>
+            </button>
+            <button class="sn-item" type="button" onclick="showToast('所有批注分片常驻本地，Obsidian 导出不受云端释放影响')">
+              <span class="sq-ico sq-green"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></svg></span>
+              <span>导出批注</span>
+            </button>
+          </nav>
+
+          <div class="settings-content">
+            <div class="settings-pane">
+              <h2 class="sp-title">云同步与本地空间优化</h2>
+              <p class="sp-subtitle">书籍已通过 Google Drive 校验同步后，可自动或手动释放非在读书籍的本地正文占用；封面、进度、批注、书签与阅读统计始终保留在本地。</p>
+
+              <div class="sp-group-title">Google Drive 同步状态</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">phoenine@gmail.com · MacBook Pro</div>
+                    <div class="mac-row-desc" id="settingsSyncDesc">Google Drive 已连接 · 云端已用 218 MB / 15 GB · 上次同步：刚刚</div>
+                  </div>
+                  <button class="mac-tb-btn" id="btnSettingsSyncNow" type="button">立即同步</button>
+                </div>
+              </div>
+
+              <div class="sp-group-title">本机书库存储占用</div>
+              <div class="mac-group">
+                <div class="storage-viz">
+                  <div class="storage-viz-head">
+                    <div>
+                      <div class="mac-row-label">本机已下载书籍正文</div>
+                      <div class="mac-row-desc" id="storageBreakdownSub">统计中…</div>
+                    </div>
+                    <div class="storage-viz-total" id="storageTotalText">0 MB</div>
+                  </div>
+                  <div class="storage-bar-track">
+                    <div class="sb-seg sb-reading" id="sbReading" style="width:30%"></div>
+                    <div class="sb-seg sb-evictable" id="sbEvictable" style="width:20%"></div>
+                    <div class="sb-seg sb-local-only" id="sbLocalOnly" style="width:50%"></div>
+                  </div>
+                  <div class="storage-legend" id="storageLegend"></div>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">手动清理非在读书籍</div>
+                    <div class="mac-row-desc" id="manualCleanDesc">预览将释放的本地文件清单，受保护的在读书与仅本机 PDF 会自动跳过</div>
+                  </div>
+                  <button class="mac-tb-btn primary" id="btnSettingsCleanNow" type="button">立即清理…</button>
+                </div>
+              </div>
+
+              <div class="sp-group-title">自动优化本机存储</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">同步完成后自动释放非在读本地文件</div>
+                    <div class="mac-row-desc">仅在确认 Google Drive 云端副本 SHA-256 完整后释放；书架卡片照常显示并带云朵图标</div>
+                  </div>
+                  <button class="mac-switch" id="swAutoOffload" type="button" aria-pressed="true"><i></i></button>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">保留活跃在读书籍</div>
+                    <div class="mac-row-desc">在此天数内阅读过的「正在阅读」书籍始终保留在本地</div>
+                  </div>
+                  <select class="mac-select" id="selKeepDays">
+                    <option value="7">最近 7 天</option>
+                    <option value="14" selected>最近 14 天（推荐）</option>
+                    <option value="30">最近 30 天</option>
+                    <option value="60">最近 60 天</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">保底保留最近阅读本数</div>
+                    <div class="mac-row-desc">即使超过保留天数，最近读过的这几本在读书也不会被自动释放</div>
+                  </div>
+                  <select class="mac-select" id="selKeepCount">
+                    <option value="0">不限（仅按天数）</option>
+                    <option value="3" selected>最近 3 本（推荐）</option>
+                    <option value="5">最近 5 本</option>
+                    <option value="10">最近 10 本</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">已读完的书籍</div>
+                    <div class="mac-row-desc">读完且云同步校验完成后如何处理本地正文</div>
+                  </div>
+                  <select class="mac-select" id="selDonePolicy">
+                    <option value="immediate" selected>同步后自动释放（推荐）</option>
+                    <option value="7d">保留 7 天后释放</option>
+                    <option value="keep">始终保留在本地</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">未开始阅读的书籍</div>
+                    <div class="mac-row-desc">保留 24 小时冷却期，防止刚导入的新书立刻被释放</div>
+                  </div>
+                  <select class="mac-select" id="selUnstartedPolicy">
+                    <option value="24h" selected>上传 24 小时后释放（推荐）</option>
+                    <option value="7d">7 天后释放</option>
+                    <option value="keep">始终保留在本地</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sp-group-title">按需下载与网络策略</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">云端新书自动下载策略</div>
+                    <div class="mac-row-desc" id="autoDlHint">开启自动空间优化后建议设为「仅按需下载」，避免新书下载后又被自动释放</div>
+                  </div>
+                  <select class="mac-select" id="selAutoDl">
+                    <option value="ondemand" selected>仅按需下载（推荐）</option>
+                    <option value="reading_only">仅自动下载他端在读书</option>
+                    <option value="50mb">≤ 50 MB 自动下载</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">仅在非计量网络（Wi-Fi / 有线）自动下载</div>
+                    <div class="mac-row-desc">连接个人热点或计量网络时暂停后台自动下载；主动点击书本阅读仍可下载</div>
+                  </div>
+                  <button class="mac-switch" id="swWifiOnly" type="button" aria-pressed="true"><i></i></button>
+                </div>
+              </div>
+
+              <div class="safety-card">
+                <strong>四重数据安全红线：</strong>① 仅在确认 Google Drive 存在非回收站副本且远端 <code>SHA-256</code> 与文件大小一致后才允许释放；② 待上传、未同步或本机唯一副本（含当前仅本机存储的 PDF）<strong>绝不释放</strong>；③ 释放仅删电子书大文件，<strong>永不删除封面、进度、批注、书签与统计</strong>；④ 本机留存状态仅存于当前设备，不影响你的 Windows / 其他 Mac 设备。
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Multi-Select Floating Bar -->
+        <div class="multi-bar" id="multiBar" hidden>
+          <span class="multi-count" id="multiCount">已选 0 本</span>
+          <button class="mac-tb-btn" id="multiDownloadBtn" type="button">下载到本地</button>
+          <button class="mac-tb-btn" id="multiEvictBtn" type="button">释放本地文件</button>
+          <button class="mac-tb-btn" id="multiSelectAllBtn" type="button">全选</button>
+          <button class="mac-tb-btn primary" id="multiDoneBtn" type="button">完成</button>
+        </div>
+
+        <!-- Reader Overlay (handles both On-Demand Download Loading & Open Book) -->
+        <section class="reader-view" id="readerView" hidden>
+          <header class="reader-topbar">
+            <div class="tb-left">
+              <button class="mac-tb-btn" id="btnCloseReader" type="button">← 返回书架</button>
+              <span class="tb-view-title" id="readerTitle">书名</span>
+            </div>
+            <div class="tb-right">
+              <span style="font-size:12px;color:var(--fg-secondary)" id="readerTopMeta">EPUB · 本地就绪</span>
+            </div>
+          </header>
+          <div class="reader-body" id="readerBody"></div>
+        </section>
+
+        <!-- Modal Sheet Container -->
+        <div class="sheet-scrim" id="sheetScrim" hidden>
+          <div class="mac-sheet" id="sheetBox" role="dialog" aria-modal="true"></div>
+        </div>
+
+        <!-- Floating Glass Toast -->
+        <div class="toast-wrap" id="toastWrap"></div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- Native Context Menu -->
+<div class="mac-menu" id="contextMenu" hidden></div>
+
+<script>
+/* ==========================================================================
+   Interactive Prototype State & Logic (Self-Contained, Zero Dependencies)
+   ========================================================================== */
+
+const SVG = {
+  cloud: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/></svg>',
+  cloudDown: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/><path d="M12 11v5m0 0-2-2m2 2 2-2"/></svg>',
+  cloudErr: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/><path d="M12 10v3.5"/><circle cx="12" cy="15.8" r="0.6" fill="currentColor" stroke="none"/></svg>',
+  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18.5" cy="12" r="1.65"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+  star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>',
+  offload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/><path d="m12 16 0-5m-2 2 2-2 2 2"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  wifiOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.8a10 10 0 0 1 5.2-2.6"/><path d="M16.5 10.6a10 10 0 0 1 2.5 2.2"/></svg>'
+};
+
+const INITIAL_BOOKS = () => ([
+  {
+    id: "bk_influence",
+    title: "影响力（全新升级版）",
+    author: "[美] 罗伯特·西奥迪尼",
+    kind: "epub",
+    sizeMb: 14.2,
+    syncable: true,
+    cloudVerified: true,
+    availability: "cloud_only", // Reference screenshot hero showcase!
+    pinnedLocal: false,
+    percent: 0,
+    daysAgoRead: null,
+    hoursSinceAdded: 72,
+    fav: true,
+    coverType: "influence",
+    excerpt: "互惠、承诺与一致、社会认同、喜好、权威、稀缺以及新增的联盟原则，构成了人类决策中七条隐形却强大的心理捷径。",
+    annotations: [
+      { id: "a_inf1", chapter: "导言 · 影响力的武器", color: "#c6922b", quote: "在信息过载的现代社会，我们越来越依赖固定行为模式来做快速判断。", note: "对照阅读：和卡尼曼的系统一概念相通。", date: "2026/12/20" }
+    ]
+  },
+  {
+    id: "bk_cognition",
+    title: "认知觉醒：开启自我改变的原动力",
+    author: "周岭",
+    kind: "epub",
+    sizeMb: 8.6,
+    syncable: true,
+    cloudVerified: true,
+    availability: "local",
+    pinnedLocal: false,
+    percent: 0.64,
+    daysAgoRead: 0,
+    hoursSinceAdded: 240,
+    fav: true,
+    coverBg: "linear-gradient(155deg, #1e3a5f 0%, #0f1f38 100%)",
+    kicker: "GROWTH · COGNITION",
+    sub: "大脑构造 · 潜意识 · 元认知",
+    excerpt: "真正能让你走远的，从来不是盲目的自律与意志力对抗，而是清晰看见大脑本能后的元认知觉察。当你开始审视自己的注意力流向，改变才真正发生。",
+    annotations: [
+      { id: "a_cog1", chapter: "第三章 · 元认知：人类的终极能力", color: "#4a7eb8", quote: "元认知能力就是反思自己思考过程的能力，它能把你从情绪的湍流中拉回岸边。", note: "每天睡前五分钟复盘今日最重要的注意力消耗。", date: "2027/01/02" }
+    ]
+  },
+  {
+    id: "bk_naval",
+    title: "纳瓦尔宝典",
+    author: "埃里克·乔根森",
+    kind: "epub",
+    sizeMb: 6.4,
+    syncable: true,
+    cloudVerified: true,
+    availability: "local",
+    pinnedLocal: false,
+    percent: 0.42,
+    daysAgoRead: 2,
+    hoursSinceAdded: 190,
+    fav: true,
+    coverBg: "linear-gradient(155deg, #f3ede2 0%, #e1d5c2 100%)",
+    lightInk: true,
+    kicker: "ALMANACK",
+    sub: "财富与幸福指南",
+    excerpt: "追求财富，而不是金钱或地位。财富是指在你睡觉时仍能为你赚钱的资产。学会销售，学会构建，两者兼备便势不可挡。",
+    annotations: [
+      { id: "a_nav1", chapter: "第一部分 · 积累财富", color: "#4a8b57", quote: "专长是无法通过培训获得的知识，它源于你真诚的好奇心与热爱。", note: "打造不可替代的复合技能栈。", date: "2026/12/31" }
+    ]
+  },
+  {
+    id: "bk_inside",
+    title: "置身事内：中国政府与经济发展",
+    author: "兰小欢",
+    kind: "epub",
+    sizeMb: 11.8,
+    syncable: true,
+    cloudVerified: true,
+    availability: "local",
+    pinnedLocal: true, // Pinned local demo
+    percent: 0.28,
+    daysAgoRead: 5,
+    hoursSinceAdded: 360,
+    fav: false,
+    coverBg: "linear-gradient(155deg, #8b2e24 0%, #4e1712 100%)",
+    kicker: "ECONOMICS",
+    sub: "地方政府 · 财政与土地金融",
+    excerpt: "理解宏观经济现象，不能只停留在抽象的公式里，必须走进地方政府具体的激励约束与事权财权结构之中。",
+    annotations: []
+  },
+  {
+    id: "bk_design",
+    title: "设计心理学",
+    author: "[美] 唐·诺曼",
+    kind: "epub",
+    sizeMb: 24.5,
+    syncable: true,
+    cloudVerified: true,
+    availability: "cloud_only", // Old reading book auto-evicted (>14d)
+    pinnedLocal: false,
+    percent: 0.19,
+    daysAgoRead: 28,
+    hoursSinceAdded: 820,
+    fav: false,
+    coverBg: "linear-gradient(155deg, #2d5a4c 0%, #17332b 100%)",
+    kicker: "DESIGN CLASSIC",
+    sub: "日常事物中的可发现性与反馈",
+    excerpt: "好设计最重要的两个特征是可发现性与可理解性。当一件工具让人困惑时，错的从来不是使用者，而是缺少清晰心智模型的设计。",
+    annotations: [
+      { id: "a_des1", chapter: "第一章 · 日常物品的精神病理学", color: "#c6922b", quote: "示能（Affordance）决定了产品能做什么，意符（Signifier）则告诉人们该在哪里操作。", note: "极简不等于隐藏意符：云朵图标就是清晰的意符。", date: "2026/12/05" },
+      { id: "a_des2", chapter: "第二章 · 日常行为心理学", color: "#7d5fa8", quote: "即时、克制且不打断心流的反馈，能让用户建立对系统的深层信任。", note: "自动清理完只弹轻量 Toast，不弹阻塞弹窗。", date: "2026/12/05" }
+    ]
+  },
+  {
+    id: "bk_sapiens",
+    title: "人类简史：从动物到上帝",
+    author: "尤瓦尔·赫拉利",
+    kind: "epub",
+    sizeMb: 18.4,
+    syncable: true,
+    cloudVerified: true,
+    availability: "local", // Finished & synced -> eligible for auto/manual cleanup!
+    pinnedLocal: false,
+    percent: 1.0,
+    daysAgoRead: 10,
+    hoursSinceAdded: 900,
+    fav: true,
+    coverBg: "linear-gradient(155deg, #d89b3c 0%, #8c5218 100%)",
+    kicker: "HISTORY",
+    sub: "认知革命 · 农业革命 · 科学革命",
+    excerpt: "智人之所以能统治世界，是因为唯有我们能够共同相信虚构的故事——金钱、公司、法律与国家，让陌生人得以大规模协作。",
+    annotations: [
+      { id: "a_sap1", chapter: "第二章 · 知善恶树", color: "#b85a7a", quote: "任何大规模人类合作，归根结底都建立在只存在于共同想象中的故事之上。", note: "本书已读完，释放本地文件后这条笔记依然常驻本地。", date: "2026/12/22" }
+    ]
+  },
+  {
+    id: "bk_threebody",
+    title: "三体全集（典藏版）",
+    author: "刘慈欣",
+    kind: "epub",
+    sizeMb: 32.6,
+    syncable: true,
+    cloudVerified: true,
+    availability: "cloud_only", // Finished & already in cloud
+    pinnedLocal: false,
+    percent: 1.0,
+    daysAgoRead: 21,
+    hoursSinceAdded: 1200,
+    fav: true,
+    coverBg: "linear-gradient(155deg, #162038 0%, #090d1a 100%)",
+    kicker: "SCI-FI TRILOGY",
+    sub: "地球往事 · 黑暗森林 · 死神永生",
+    excerpt: "给岁月以文明，而不是给文明以岁月。在宇宙的尺度下，弱小和无知不是生存的障碍，傲慢才是。",
+    annotations: [
+      { id: "a_3b1", chapter: "黑暗森林 · 面壁者", color: "#4a7eb8", quote: "宇宙就是一座黑暗森林，每个文明都是带枪的猎人。", note: "离线也能随时翻看并导出到 Obsidian。", date: "2026/12/11" }
+    ]
+  },
+  {
+    id: "bk_principles",
+    title: "原则",
+    author: "[美] 瑞·达利欧",
+    kind: "epub",
+    sizeMb: 15.8,
+    syncable: true,
+    cloudVerified: true,
+    availability: "local", // Unstarted >24h & synced -> eligible for auto cleanup!
+    pinnedLocal: false,
+    percent: 0,
+    daysAgoRead: null,
+    hoursSinceAdded: 96,
+    fav: false,
+    coverBg: "linear-gradient(155deg, #27272c 0%, #111114 100%)",
+    kicker: "PRINCIPLES",
+    sub: "生活和工作",
+    excerpt: "痛苦加反思等于进步。把每一次错误视为系统迭代的信号，而不是自我否定的理由。",
+    annotations: []
+  },
+  {
+    id: "bk_csapp",
+    title: "深入理解计算机系统（第 3 版）",
+    author: "Randal E. Bryant",
+    kind: "pdf",
+    sizeMb: 86.4,
+    syncable: false, // Local-only PDF -> HARD SAFETY LOCK!
+    cloudVerified: false,
+    availability: "local",
+    pinnedLocal: false,
+    percent: 0.15,
+    daysAgoRead: 35,
+    hoursSinceAdded: 1400,
+    fav: false,
+    coverBg: "linear-gradient(155deg, #433878 0%, #231d47 100%)",
+    kicker: "PDF · CSAPP 3E",
+    sub: "仅本机存储（未接入云同步）",
+    excerpt: "信息就是位加上上下文。系统中所有的信息——包括磁盘文件、内存中的程序、用户数据以及网络上传送的数据——都是一串比特表示的。",
+    annotations: []
+  },
+  {
+    id: "bk_thinking",
+    title: "思考，快与慢",
+    author: "[美] 丹尼尔·卡尼曼",
+    kind: "epub",
+    sizeMb: 19.2,
+    syncable: true,
+    cloudVerified: false, // Pending upload -> HARD SAFETY LOCK!
+    uploading: true,
+    availability: "local",
+    pinnedLocal: false,
+    percent: 0,
+    daysAgoRead: null,
+    hoursSinceAdded: 1,
+    fav: false,
+    coverBg: "linear-gradient(155deg, #2c5e8a 0%, #183652 100%)",
+    kicker: "PSYCHOLOGY",
+    sub: "正在等待上传云端校验",
+    excerpt: "系统一的运行是无意识且快速的，系统二则将注意力转移到需要费脑力的大脑活动上来。",
+    annotations: []
+  }
+]);
+
+const app = {
+  books: INITIAL_BOOKS(),
+  nav: "home", // home | books | annotations | settings
+  booksFilter: "all", // all | reading | fav | downloaded | cloud | done
+  search: "",
+  multiMode: false,
+  selected: new Set(),
+  netMode: "online", // online | offline | fail
+  appearance: "light",
+  skipSingleEvictConfirm: false,
+  activeReaderId: null,
+  activeReaderLoading: false,
+  // BookId -> { pct, timer, openOnDone }
+  downloads: new Map(),
+  // BookId -> errorMsg
+  downloadErrors: new Map(),
+  guideDismissed: false,
+  settings: {
+    autoOffload: false,
+    keepDays: 14,
+    keepCount: 3,
+    donePolicy: "immediate", // immediate | 7d | keep
+    unstartedPolicy: "24h", // 24h | 7d | keep
+    autoDl: "ondemand",
+    wifiOnly: true
+  }
+};
+
+/* ---------------- Core Business Rules (Matches Design Proposal) ---------------- */
+
+function readingStatusOf(b) {
+  if (b.percent >= 0.99) return "done";
+  if (b.percent > 0.001) return "reading";
+  return "unstarted";
+}
+
+function getHeroBook() {
+  const candidates = app.books
+    .filter(b => b.percent > 0 && b.percent < 0.99)
+    .sort((a, b) => (a.daysAgoRead ?? 9999) - (b.daysAgoRead ?? 9999));
+  return candidates[0] || app.books[1] || app.books[0];
+}
+
+function getTopRecentReadingIds() {
+  const n = app.settings.keepCount;
+  if (n <= 0) return new Set();
+  const list = app.books
+    .filter(b => readingStatusOf(b) === "reading")
+    .sort((a, b) => (a.daysAgoRead ?? 9999) - (b.daysAgoRead ?? 9999))
+    .slice(0, n);
+  return new Set(list.map(b => b.id));
+}
+
+/** Hard safety gate + protection evaluation */
+function evaluateOffloadStatus(b) {
+  if (b.availability !== "local") {
+    return { canManual: false, autoEligible: false, reason: "已在云端（本地无副本）" };
+  }
+  if (app.activeReaderId === b.id) {
+    return { canManual: false, autoEligible: false, reason: "当前阅读器正在打开中" };
+  }
+  if (!b.syncable) {
+    return { canManual: false, autoEligible: false, reason: "PDF 当前仅本机保存，尚未接入云同步（安全保护）" };
+  }
+  if (b.uploading || !b.cloudVerified) {
+    return { canManual: false, autoEligible: false, reason: "尚未完成云端上传与 SHA-256 校验（安全保护）" };
+  }
+  if (app.netMode === "offline") {
+    return { canManual: false, autoEligible: false, reason: "离线状态下无法实时复检云端副本，暂禁释放" };
+  }
+  // Safe for manual offload! Now check auto-offload protection rules:
+  if (b.pinnedLocal) {
+    return { canManual: true, autoEligible: false, reason: "已手动固定「始终保留在本地」" };
+  }
+  const hero = getHeroBook();
+  if (hero && hero.id === b.id) {
+    return { canManual: true, autoEligible: false, reason: "首页「继续阅读」主书（在读保护）" };
+  }
+  if (b.hoursSinceAdded < 24) {
+    return { canManual: true, autoEligible: false, reason: "导入/下载不满 24 小时冷却保护" };
+  }
+
+  const st = readingStatusOf(b);
+  if (st === "reading") {
+    const topRecent = getTopRecentReadingIds();
+    if (b.daysAgoRead !== null && b.daysAgoRead <= app.settings.keepDays) {
+      return { canManual: true, autoEligible: false, reason: `活跃在读（${b.daysAgoRead === 0 ? "今天" : b.daysAgoRead + " 天前"}读过，≤ ${app.settings.keepDays} 天）` };
+    }
+    if (topRecent.has(b.id)) {
+      return { canManual: true, autoEligible: false, reason: `命中最近保底前 ${app.settings.keepCount} 本在读书` };
+    }
+    return { canManual: true, autoEligible: true, reason: `超过 ${app.settings.keepDays} 天未翻阅（上次 ${b.daysAgoRead} 天前）` };
+  }
+
+  if (st === "done") {
+    if (app.settings.donePolicy === "keep") {
+      return { canManual: true, autoEligible: false, reason: "策略设为「已读完始终保留本地」" };
+    }
+    if (app.settings.donePolicy === "7d" && (b.daysAgoRead ?? 0) < 7) {
+      return { canManual: true, autoEligible: false, reason: "读完未满 7 天保留期" };
+    }
+    return { canManual: true, autoEligible: true, reason: "已读完 · 云端校验完整" };
+  }
+
+  // unstarted
+  if (app.settings.unstartedPolicy === "keep") {
+    return { canManual: true, autoEligible: false, reason: "策略设为「未开始始终保留本地」" };
+  }
+  if (app.settings.unstartedPolicy === "7d" && b.hoursSinceAdded < 168) {
+    return { canManual: true, autoEligible: false, reason: "未开始入库不满 7 天" };
+  }
+  return { canManual: true, autoEligible: true, reason: "未开始阅读 · 已过 24h 冷却期" };
+}
+
+function fmtMb(mb) {
+  return mb >= 100 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`;
+}
+
+/* ---------------- Cover Art Renderer ---------------- */
+
+function renderCoverHtml(b, small = false) {
+  if (b.coverType === "influence") {
+    return `
+      <div class="cover-art cover-influence" style="${small ? "padding:6px;" : ""}">
+        ${small ? "" : '<div class="cover-kicker">CHEERS 湛庐</div>'}
+        <div class="inf-red-col" style="${small ? "font-size:11px;right:4px;top:4px;" : ""}">影响力</div>
+        ${small ? "" : `
+          <div style="margin-top:auto;padding-right:34px;position:relative;z-index:1;">
+            <div style="font-size:9.5px;font-weight:700;letter-spacing:0.03em;line-height:1.25;">INFLUENCE</div>
+            <div style="font-size:8.5px;opacity:0.78;margin-top:3px;">全新升级版 · 7大法则</div>
+            <div class="cover-main-author" style="margin-top:5px;">罗伯特·西奥迪尼</div>
+          </div>
+        `}
+      </div>`;
+  }
+  const inkCls = b.lightInk ? " light-ink" : "";
+  return `
+    <div class="cover-art${inkCls}" style="background:${b.coverBg};${small ? "padding:5px;" : ""}">
+      ${small ? "" : '<div class="cover-deco-ring"></div><div class="cover-deco-stripe"></div>'}
+      ${small ? "" : `<div class="cover-kicker">${b.kicker || "EPUB"}</div>`}
+      <div>
+        <div class="cover-main-title" style="${small ? "font-size:9px;line-height:1.15;" : ""}">${b.title.split("：")[0]}</div>
+        ${small ? "" : `<div class="cover-main-sub">${b.sub || ""}</div>`}
+      </div>
+      ${small ? "" : `<div class="cover-main-author">${b.author}</div>`}
+    </div>`;
+}
+
+/* ---------------- Rendering Functions ---------------- */
+
+function renderAll() {
+  renderSidebarAndHeader();
+  renderRibbon();
+  if (app.nav === "home" || app.nav === "books") {
+    document.getElementById("libraryView").hidden = false;
+    document.getElementById("annotationsView").hidden = true;
+    document.getElementById("settingsView").hidden = true;
+    renderLibrary();
+  } else if (app.nav === "annotations") {
+    document.getElementById("libraryView").hidden = true;
+    document.getElementById("annotationsView").hidden = false;
+    document.getElementById("settingsView").hidden = true;
+    renderAnnotations();
+  } else if (app.nav === "settings") {
+    document.getElementById("libraryView").hidden = true;
+    document.getElementById("annotationsView").hidden = true;
+    document.getElementById("settingsView").hidden = false;
+    renderSettings();
+  }
+  renderMultiBar();
+  renderReaderOverlay();
+}
+
+function renderSidebarAndHeader() {
+  const all = app.books;
+  const reading = all.filter(b => readingStatusOf(b) === "reading");
+  const fav = all.filter(b => b.fav);
+  const cloud = all.filter(b => b.availability === "cloud_only");
+  const done = all.filter(b => readingStatusOf(b) === "done");
+  const totalAnn = all.reduce((s, b) => s + b.annotations.length, 0);
+
+  document.getElementById("cntAll").textContent = all.length;
+  document.getElementById("cntAnn").textContent = totalAnn;
+  document.getElementById("cntReading").textContent = reading.length;
+  document.getElementById("cntFav").textContent = fav.length;
+  document.getElementById("cntCloud").textContent = cloud.length;
+  document.getElementById("cntDone").textContent = done.length;
+
+  // Sidebar active highlight
+  document.querySelectorAll(".sidebar .nav-item").forEach(btn => {
+    const nav = btn.dataset.nav;
+    const f = btn.dataset.filter;
+    let isAct = false;
+    if (nav === app.nav) {
+      if (nav === "books") isAct = f === app.booksFilter;
+      else isAct = true;
+    }
+    btn.classList.toggle("active", isAct);
+  });
+
+  // Sync pill
+  const dot = document.getElementById("sidebarSyncDot");
+  const title = document.getElementById("sidebarSyncTitle");
+  const sub = document.getElementById("sidebarSyncSub");
+  dot.className = "sync-dot";
+  if (app.downloads.size > 0) {
+    const [firstId, info] = [...app.downloads.entries()][0];
+    const b = app.books.find(x => x.id === firstId);
+    dot.classList.add("syncing");
+    title.textContent = `按需下载中 ${info.pct}%`;
+    sub.textContent = b ? `《${b.title}》` : "";
+  } else if (app.netMode === "offline") {
+    dot.classList.add("offline");
+    title.textContent = "离线等待重连";
+    sub.textContent = "本地书与批注均可离线使用";
+  } else if (app.netMode === "fail") {
+    dot.classList.add("err");
+    title.textContent = "云端连接异常（模拟）";
+    sub.textContent = "点击云端书可测试失败重试";
+  } else {
+    title.textContent = "Google Drive 已同步";
+    sub.textContent = app.settings.autoOffload ? "刚刚更新 · 自动优化已开" : "刚刚更新 · 手动管理空间";
+  }
+
+  // Toolbar controls visibility
+  const titleMap = {
+    home: "最近阅读",
+    books: "全部图书",
+    annotations: "批注与笔记",
+    settings: "设置"
+  };
+  document.getElementById("toolbarTitle").textContent = titleMap[app.nav];
+  const inBooks = app.nav === "books";
+  document.getElementById("booksFilterSeg").hidden = !inBooks;
+  document.getElementById("searchBox").hidden = !(inBooks || app.nav === "home");
+  document.getElementById("btnMulti").hidden = !(inBooks || app.nav === "home");
+  document.getElementById("btnMulti").classList.toggle("active", app.multiMode);
+  document.getElementById("btnQuickCleanup").hidden = app.nav === "settings";
+
+  document.querySelectorAll("#booksFilterSeg .mac-seg-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.seg === app.booksFilter);
+  });
+}
+
+function renderRibbon() {
+  const ribbon = document.getElementById("offlineRibbon");
+  const text = document.getElementById("ribbonText");
+  const btn = document.getElementById("btnRibbonReconnect");
+  if (app.netMode === "offline") {
+    ribbon.hidden = false;
+    ribbon.className = "status-ribbon is-offline";
+    text.textContent = "当前处于离线模式：本地已下载书籍可照常阅读；仅云端书籍无法下载，但封面、进度与批注仍可离线查看。";
+    btn.textContent = "恢复在线";
+  } else if (app.netMode === "fail") {
+    ribbon.hidden = false;
+    ribbon.className = "status-ribbon is-error";
+    text.textContent = "已开启「模拟下载失败」演示态：点击任意仅云端书籍将触发传输中断，可体验原地错误提示与重试流程。";
+    btn.textContent = "恢复正常网络";
+  } else {
+    ribbon.hidden = true;
+  }
+}
+
+function getFilteredBooks() {
+  let list = [...app.books];
+  if (app.nav === "books") {
+    if (app.booksFilter === "reading") list = list.filter(b => readingStatusOf(b) === "reading");
+    else if (app.booksFilter === "fav") list = list.filter(b => b.fav);
+    else if (app.booksFilter === "downloaded") list = list.filter(b => b.availability === "local");
+    else if (app.booksFilter === "cloud") list = list.filter(b => b.availability === "cloud_only");
+    else if (app.booksFilter === "done") list = list.filter(b => readingStatusOf(b) === "done");
+  }
+  const q = app.search.trim().toLowerCase();
+  if (q) {
+    list = list.filter(b => `${b.title} ${b.author}`.toLowerCase().includes(q));
+  }
+  return list;
+}
+
+function renderLibrary() {
+  const inHome = app.nav === "home";
+  document.getElementById("homeHeroWrap").hidden = !inHome || Boolean(app.search.trim());
+  document.getElementById("btnSeeAllBooks").hidden = !inHome;
+
+  // Render Hero on Home
+  if (inHome) {
+    const hero = getHeroBook();
+    const isCloud = hero.availability === "cloud_only";
+    const pct = Math.round(hero.percent * 100);
+    const localCount = app.books.filter(b => b.availability === "local").length;
+    const cloudCount = app.books.filter(b => b.availability === "cloud_only").length;
+    document.getElementById("homeStorageSummary").textContent = `本机已存 ${localCount} 本 · 仅云端 ${cloudCount} 本`;
+    const heroEl = document.getElementById("heroCard");
+    heroEl.innerHTML = `
+      <div class="hero-cover">${renderCoverHtml(hero)}</div>
+      <div>
+        <div class="hero-eyebrow">
+          <span>${isCloud ? "云端同步进度" : "本地在读保护中"}</span>
+        </div>
+        <div class="hero-title">${hero.title}</div>
+        <div class="hero-author">${hero.author}</div>
+        <div class="hero-progress-track"><div class="hero-progress-fill" style="width:${pct}%"></div></div>
+        <div class="hero-sub">已读 ${pct}% · ${hero.daysAgoRead === 0 ? "今天读过" : hero.daysAgoRead + " 天前"} · ${hero.annotations.length} 条批注</div>
+        <span class="hero-cta-pill">
+          ${isCloud ? SVG.cloudDown + `<span>下载并继续阅读 (${fmtMb(hero.sizeMb)})</span>` : "<span>继续阅读 →</span>"}
+        </span>
+      </div>`;
+    heroEl.onclick = () => handleBookOpenClick(hero.id);
+  }
+
+  // First-connect guide card: default auto-offload OFF -> ask once
+  const guideEl = document.getElementById("autoOffloadGuide");
+  if (guideEl) guideEl.hidden = !(inHome && !app.settings.autoOffload && !app.guideDismissed);
+
+  // Storage callout strip in All Books / Downloaded
+  const evictable = app.books.filter(b => evaluateOffloadStatus(b).autoEligible);
+  const strip = document.getElementById("storageStrip");
+  if (!inHome && (app.booksFilter === "all" || app.booksFilter === "downloaded") && evictable.length > 0 && app.netMode !== "offline") {
+    const evMb = evictable.reduce((s, b) => s + b.sizeMb, 0);
+    const localMb = app.books.filter(b => b.availability === "local").reduce((s, b) => s + b.sizeMb, 0);
+    strip.hidden = false;
+    document.getElementById("storageStripText").innerHTML =
+      `本机书库占用 <strong>${fmtMb(localMb)}</strong> · 有 <strong>${evictable.length} 本</strong>已同步的非在读书籍可释放 <strong>${fmtMb(evMb)}</strong>（封面与批注完整保留）`;
+  } else {
+    strip.hidden = true;
+  }
+
+  const filterNames = {
+    all: "所有图书",
+    reading: "正在阅读",
+    fav: "收藏夹",
+    downloaded: "本机已下载",
+    cloud: "仅在云端",
+    done: "已读完"
+  };
+  const books = getFilteredBooks();
+  document.getElementById("shelfHeading").textContent = inHome ? "我的书架" : (filterNames[app.booksFilter] || "全部图书");
+  document.getElementById("shelfCount").textContent = `${books.length} 本`;
+
+  const grid = document.getElementById("bookGrid");
+  const empty = document.getElementById("emptyState");
+  grid.innerHTML = "";
+  empty.hidden = books.length > 0;
+
+  for (const b of books) {
+    grid.appendChild(buildBookCard(b));
+  }
+}
+
+function buildBookCard(b) {
+  const card = document.createElement("article");
+  card.className = "book-card";
+  if (app.selected.has(b.id)) card.classList.add("selected");
+
+  const st = readingStatusOf(b);
+  const isCloud = b.availability === "cloud_only";
+  const dl = app.downloads.get(b.id);
+  const dlErr = app.downloadErrors.get(b.id);
+
+  // 1. Cover Frame (clean & full-fidelity)
+  const cover = document.createElement("div");
+  cover.className = "cover-wrap";
+  cover.innerHTML = renderCoverHtml(b);
+
+  // Favorite button
+  const favBtn = document.createElement("button");
+  favBtn.type = "button";
+  favBtn.className = `cover-fav-btn${b.fav ? " on" : ""}`;
+  favBtn.title = b.fav ? "取消收藏" : "收藏";
+  favBtn.innerHTML = SVG.star;
+  favBtn.onclick = (e) => {
+    e.stopPropagation();
+    b.fav = !b.fav;
+    renderAll();
+  };
+  cover.appendChild(favBtn);
+
+  // Multi-select check
+  if (app.multiMode) {
+    const chk = document.createElement("span");
+    chk.className = "cover-check";
+    chk.textContent = app.selected.has(b.id) ? "✓" : "";
+    cover.appendChild(chk);
+  }
+
+  // Downloading overlay (ONLY while active)
+  if (dl) {
+    const ov = document.createElement("div");
+    ov.className = "cover-dl-overlay";
+    ov.innerHTML = `
+      <div class="cover-dl-top">
+        <span>下载中 ${dl.pct}%</span>
+        <button class="cover-dl-cancel" type="button" title="取消下载">×</button>
+      </div>
+      <div class="cover-dl-track"><i style="width:${dl.pct}%"></i></div>`;
+    ov.querySelector(".cover-dl-cancel").onclick = (e) => {
+      e.stopPropagation();
+      cancelDownload(b.id);
+    };
+    cover.appendChild(ov);
+  } else if (dlErr) {
+    const ev = document.createElement("div");
+    ev.className = "cover-err-overlay";
+    ev.innerHTML = `<span>下载失败</span><button class="cover-err-retry" type="button">重试</button>`;
+    ev.querySelector(".cover-err-retry").onclick = (e) => {
+      e.stopPropagation();
+      startDownload(b.id, false);
+    };
+    cover.appendChild(ev);
+  }
+
+  cover.onclick = () => {
+    if (app.multiMode) {
+      toggleSelect(b.id);
+      return;
+    }
+    handleBookOpenClick(b.id);
+  };
+
+  // 2. Metadata & Reference-Matched Footer Row
+  const meta = document.createElement("div");
+  meta.className = "card-meta";
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "card-title";
+  titleEl.textContent = b.title;
+  titleEl.onclick = () => {
+    if (app.multiMode) toggleSelect(b.id);
+    else handleBookOpenClick(b.id);
+  };
+
+  const authorEl = document.createElement("div");
+  authorEl.className = "card-author";
+  authorEl.textContent = b.author;
+
+  // Footer Row: [Status Pill / Reading %] ... [Outline Cloud Icon] [•••]
+  const footer = document.createElement("div");
+  footer.className = "card-footer";
+
+  const left = document.createElement("div");
+  left.className = "card-status-left";
+  if (!b.syncable) {
+    left.innerHTML = `<span class="pill-local-only" title="当前版本 PDF 仅保存在本机，安全跳过云端清理">PDF · 仅本机</span>`;
+  } else if (b.uploading) {
+    left.innerHTML = `<span class="pill-uploading">待同步…</span>`;
+  } else if (st === "unstarted") {
+    left.innerHTML = `<span class="pill-new">新增</span>`;
+  } else if (st === "done") {
+    left.innerHTML = `<span class="status-done">已读完</span>`;
+  } else {
+    left.innerHTML = `<span class="status-pct">已读 ${Math.round(b.percent * 100)}%</span>`;
+  }
+
+  const right = document.createElement("div");
+  right.className = "card-footer-right";
+
+  // Status Icon Slot (clean outline cloud ONLY when cloud_only; spinner/ring when downloading; subtle pin when pinned)
+  if (dl) {
+    const ringBtn = document.createElement("button");
+    ringBtn.type = "button";
+    ringBtn.className = "card-cloud-btn is-downloading";
+    ringBtn.title = `正在下载 ${dl.pct}% · 点击取消`;
+    const r = 6;
+    const c = 2 * Math.PI * r;
+    const off = c * (1 - dl.pct / 100);
+    ringBtn.innerHTML = `
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="${r}" stroke="var(--sep)" stroke-width="1.8" fill="none"/>
+        <circle cx="8" cy="8" r="${r}" stroke="currentColor" stroke-width="1.8" fill="none" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 8 8)"/>
+      </svg>`;
+    ringBtn.onclick = (e) => {
+      e.stopPropagation();
+      cancelDownload(b.id);
+    };
+    right.appendChild(ringBtn);
+  } else if (dlErr) {
+    const errBtn = document.createElement("button");
+    errBtn.type = "button";
+    errBtn.className = "card-cloud-btn is-err";
+    errBtn.title = `下载失败：${dlErr} · 点击重试`;
+    errBtn.innerHTML = SVG.cloudErr;
+    errBtn.onclick = (e) => {
+      e.stopPropagation();
+      startDownload(b.id, false);
+    };
+    right.appendChild(errBtn);
+  } else if (isCloud) {
+    const cloudBtn = document.createElement("button");
+    cloudBtn.type = "button";
+    cloudBtn.className = "card-cloud-btn";
+    cloudBtn.title = `仅在云端 · ${fmtMb(b.sizeMb)} · 点击直接下载到本地`;
+    cloudBtn.setAttribute("aria-label", `下载《${b.title}》到本地`);
+    cloudBtn.innerHTML = SVG.cloud;
+    cloudBtn.onclick = (e) => {
+      e.stopPropagation();
+      startDownload(b.id, false); // In-place silent download without forcing reader open!
+    };
+    right.appendChild(cloudBtn);
+  } else if (b.pinnedLocal) {
+    const pinBtn = document.createElement("span");
+    pinBtn.className = "card-cloud-btn is-pin";
+    pinBtn.title = "已固定始终保留在本地，免受自动清理";
+    pinBtn.innerHTML = SVG.pin;
+    right.appendChild(pinBtn);
+  }
+
+  // Three-dots More Button (matches reference screenshot right next to cloud)
+  const moreBtn = document.createElement("button");
+  moreBtn.type = "button";
+  moreBtn.className = "card-more-btn";
+  moreBtn.title = "更多操作";
+  moreBtn.setAttribute("aria-label", "更多操作");
+  moreBtn.innerHTML = SVG.more;
+  moreBtn.onclick = (e) => {
+    e.stopPropagation();
+    const r = moreBtn.getBoundingClientRect();
+    openBookMenu(b, r.right, r.bottom + 4);
+  };
+  right.appendChild(moreBtn);
+
+  footer.append(left, right);
+
+  // Subtle aligned progress track
+  const prog = document.createElement("div");
+  prog.className = `card-thin-prog${st === "reading" ? "" : " hidden-track"}`;
+  prog.innerHTML = `<i style="width:${Math.round(b.percent * 100)}%"></i>`;
+
+  meta.append(titleEl, authorEl, footer, prog);
+  card.append(cover, meta);
+
+  // Also support right-click context menu anywhere on card
+  card.oncontextmenu = (e) => {
+    e.preventDefault();
+    openBookMenu(b, e.clientX, e.clientY);
+  };
+
+  return card;
+}
+
+function renderAnnotations() {
+  const container = document.getElementById("annListContainer");
+  const groups = app.books.filter(b => b.annotations.length > 0);
+  container.innerHTML = "";
+  for (const b of groups) {
+    const card = document.createElement("div");
+    card.className = "ann-book-card";
+    const isCloud = b.availability === "cloud_only";
+    card.innerHTML = `
+      <div class="ann-book-head">
+        <div class="ann-mini-cover">${renderCoverHtml(b, true)}</div>
+        <div class="ann-book-info">
+          <div class="ann-book-title">
+            <span>${b.title}</span>
+            ${isCloud ? `<span class="ann-cloud-tag">${SVG.cloud} 仅云端 · 批注离线可用</span>` : ""}
+          </div>
+          <div class="ann-book-sub">${b.author} · 共 ${b.annotations.length} 条批注</div>
+        </div>
+        <button class="mac-tb-btn" type="button">${isCloud ? "下载并跳回原文" : "打开原文"}</button>
+      </div>
+      ${b.annotations.map(a => `
+        <div class="ann-item-row">
+          <span class="ann-swatch" style="background:${a.color}"></span>
+          <div class="ann-item-body">
+            <div class="ann-item-meta">
+              <span>${a.chapter}</span>
+              <span>${a.date}</span>
+            </div>
+            <div class="ann-quote">${a.quote}</div>
+            ${a.note ? `<div class="ann-note-box">${a.note}</div>` : ""}
+          </div>
+        </div>`).join("")}`;
+    card.querySelector(".mac-tb-btn").onclick = () => handleBookOpenClick(b.id);
+    container.appendChild(card);
+  }
+}
+
+function renderSettings() {
+  const localBooks = app.books.filter(b => b.availability === "local");
+  const cloudBooks = app.books.filter(b => b.availability === "cloud_only");
+  let readingMb = 0, evictableMb = 0, localOnlyMb = 0;
+  let evictableCount = 0;
+
+  for (const b of localBooks) {
+    const ev = evaluateOffloadStatus(b);
+    if (!b.syncable || !b.cloudVerified) localOnlyMb += b.sizeMb;
+    else if (ev.autoEligible) { evictableMb += b.sizeMb; evictableCount++; }
+    else readingMb += b.sizeMb;
+  }
+  const totalMb = Math.max(0.1, readingMb + evictableMb + localOnlyMb);
+
+  document.getElementById("storageTotalText").textContent = fmtMb(readingMb + evictableMb + localOnlyMb);
+  document.getElementById("storageBreakdownSub").textContent =
+    `本地已下载 ${localBooks.length} 本 · 仅云端 ${cloudBooks.length} 本（零正文占用）`;
+  document.getElementById("sbReading").style.width = `${(readingMb / totalMb) * 100}%`;
+  document.getElementById("sbEvictable").style.width = `${(evictableMb / totalMb) * 100}%`;
+  document.getElementById("sbLocalOnly").style.width = `${(localOnlyMb / totalMb) * 100}%`;
+
+  document.getElementById("storageLegend").innerHTML = `
+    <span class="storage-legend-item"><i class="storage-dot sb-reading"></i>在读与固定保留 ${fmtMb(readingMb)}</span>
+    <span class="storage-legend-item"><i class="storage-dot sb-evictable"></i>非在读可释放 ${fmtMb(evictableMb)} (${evictableCount} 本)</span>
+    <span class="storage-legend-item"><i class="storage-dot sb-local-only"></i>本机唯一副本/待传 ${fmtMb(localOnlyMb)}</span>`;
+
+  const cleanBtn = document.getElementById("btnSettingsCleanNow");
+  cleanBtn.disabled = evictableCount === 0 || app.netMode === "offline";
+  cleanBtn.textContent = evictableCount > 0 ? `立即清理（释放 ${fmtMb(evictableMb)}）` : "暂无可清理书籍";
+
+  document.getElementById("swAutoOffload").setAttribute("aria-pressed", String(app.settings.autoOffload));
+  document.getElementById("swWifiOnly").setAttribute("aria-pressed", String(app.settings.wifiOnly));
+  document.getElementById("selKeepDays").value = String(app.settings.keepDays);
+  document.getElementById("selKeepCount").value = String(app.settings.keepCount);
+  document.getElementById("selDonePolicy").value = app.settings.donePolicy;
+  document.getElementById("selUnstartedPolicy").value = app.settings.unstartedPolicy;
+  document.getElementById("selAutoDl").value = app.settings.autoDl;
+}
+
+function renderMultiBar() {
+  const bar = document.getElementById("multiBar");
+  bar.hidden = !app.multiMode;
+  if (!app.multiMode) return;
+  const selBooks = app.books.filter(b => app.selected.has(b.id));
+  document.getElementById("multiCount").textContent = `已选 ${selBooks.length} 本`;
+
+  const cloudSel = selBooks.filter(b => b.availability === "cloud_only");
+  const evictSel = selBooks.filter(b => evaluateOffloadStatus(b).canManual);
+  const dlBtn = document.getElementById("multiDownloadBtn");
+  const evBtn = document.getElementById("multiEvictBtn");
+  dlBtn.disabled = cloudSel.length === 0;
+  dlBtn.textContent = cloudSel.length > 0 ? `下载到本地 (${cloudSel.length})` : "下载到本地";
+  evBtn.disabled = evictSel.length === 0;
+  const evMb = evictSel.reduce((s, b) => s + b.sizeMb, 0);
+  evBtn.textContent = evictSel.length > 0 ? `释放本地文件 (${fmtMb(evMb)})` : "释放本地文件";
+}
+
+function renderReaderOverlay() {
+  const view = document.getElementById("readerView");
+  const win = document.getElementById("macWindow");
+  if (!app.activeReaderId) {
+    view.hidden = true;
+    win.classList.remove("is-reading");
+    return;
+  }
+  const b = app.books.find(x => x.id === app.activeReaderId);
+  if (!b) return;
+  view.hidden = false;
+  win.classList.add("is-reading");
+  document.getElementById("readerTitle").textContent = b.title;
+  const body = document.getElementById("readerBody");
+  const dl = app.downloads.get(b.id);
+  const err = app.downloadErrors.get(b.id);
+
+  if (dl) {
+    document.getElementById("readerTopMeta").textContent = "Google Drive 按需下载";
+    const loadedMb = (b.sizeMb * dl.pct / 100).toFixed(1);
+    body.innerHTML = `
+      <div class="reader-loading-card">
+        <div class="reader-loading-cover">${renderCoverHtml(b)}</div>
+        <div class="reader-loading-title">正在从 Google Drive 下载《${b.title}》</div>
+        <div class="reader-loading-sub">${loadedMb} MB / ${fmtMb(b.sizeMb)} · ${dl.pct}% · SHA-256 流式校验</div>
+        <div class="reader-prog-bar"><i style="width:${dl.pct}%"></i></div>
+        <div class="reader-loading-actions">
+          <button class="mac-tb-btn" id="btnReaderBgDl" type="button">转为后台下载</button>
+          <button class="mac-tb-btn" id="btnReaderCancelDl" type="button">取消</button>
+        </div>
+      </div>`;
+    document.getElementById("btnReaderBgDl").onclick = () => {
+      dl.openOnDone = false;
+      app.activeReaderId = null;
+      renderAll();
+      showToast(`《${b.title}》已转为后台下载，完成后可直接打开`);
+    };
+    document.getElementById("btnReaderCancelDl").onclick = () => {
+      cancelDownload(b.id);
+      app.activeReaderId = null;
+      renderAll();
+    };
+    return;
+  }
+
+  if (err && b.availability === "cloud_only") {
+    document.getElementById("readerTopMeta").textContent = "下载失败";
+    body.innerHTML = `
+      <div class="reader-loading-card">
+        <div class="reader-loading-cover">${renderCoverHtml(b)}</div>
+        <div class="reader-loading-title">无法下载《${b.title}》</div>
+        <div class="reader-loading-sub" style="color:var(--red)">${err}</div>
+        <div class="reader-loading-actions">
+          <button class="mac-tb-btn primary" id="btnReaderRetry" type="button">重试下载</button>
+          <button class="mac-tb-btn" id="btnReaderBack" type="button">返回书架</button>
+        </div>
+      </div>`;
+    document.getElementById("btnReaderRetry").onclick = () => startDownload(b.id, true);
+    document.getElementById("btnReaderBack").onclick = () => { app.activeReaderId = null; renderAll(); };
+    return;
+  }
+
+  // Book is ready locally!
+  document.getElementById("readerTopMeta").textContent =
+    `${b.kind.toUpperCase()} · 已读 ${Math.round(b.percent * 100)}% · 本地就绪`;
+  body.innerHTML = `
+    <article class="reader-page">
+      <div class="reader-protect-badge">● 当前阅读中 · 已自动加入本地在读保护（不会被自动释放）</div>
+      <h2>${b.title}</h2>
+      <p style="font-size:13px;font-family:var(--font-ui);color:var(--paper-sub);margin-bottom:24px;">${b.author} · ${b.annotations.length} 条批注已完整加载</p>
+      <p>${b.excerpt}</p>
+      <p>当您合上这本书后，只要它仍处于「最近 ${app.settings.keepDays} 天在读」或「保底最近 ${app.settings.keepCount} 本」范围内，本地正文文件都会稳稳保留在本机，离线也能秒开；而您读完或长期不再翻阅的其他书，则会在确认 Google Drive 校验无误后自动轻装上云。</p>
+    </article>`;
+}
+
+/* ---------------- Actions: Open, Download, Evict, Batch Cleanup ---------------- */
+
+function handleBookOpenClick(bookId) {
+  const b = app.books.find(x => x.id === bookId);
+  if (!b) return;
+  if (b.availability === "local") {
+    b.daysAgoRead = 0;
+    if (b.percent === 0) b.percent = 0.03;
+    app.activeReaderId = b.id;
+    renderAll();
+    return;
+  }
+  // Cloud-only book clicked!
+  if (app.netMode === "offline") {
+    openOfflineSheet(b);
+    return;
+  }
+  app.activeReaderId = b.id;
+  startDownload(b.id, true);
+}
+
+function startDownload(bookId, openOnDone) {
+  const b = app.books.find(x => x.id === bookId);
+  if (!b || b.availability === "local") return;
+  if (app.netMode === "offline") {
+    openOfflineSheet(b);
+    return;
+  }
+  app.downloadErrors.delete(bookId);
+  if (app.downloads.has(bookId)) {
+    const existing = app.downloads.get(bookId);
+    if (openOnDone) existing.openOnDone = true;
+    renderAll();
+    return;
+  }
+
+  const state = { pct: 6, openOnDone, timer: null };
+  app.downloads.set(bookId, state);
+  renderAll();
+
+  state.timer = setInterval(() => {
+    // Simulate network failure halfway in "fail" mode
+    if (app.netMode === "fail" && state.pct >= 42) {
+      clearInterval(state.timer);
+      app.downloads.delete(bookId);
+      app.downloadErrors.set(bookId, "连接 Google Drive 超时（已保留断点，可重试）");
+      renderAll();
+      if (!openOnDone) showToast(`《${b.title}》下载失败`, "重试", () => startDownload(bookId, false));
+      return;
+    }
+    if (app.netMode === "offline") {
+      clearInterval(state.timer);
+      app.downloads.delete(bookId);
+      app.downloadErrors.set(bookId, "网络已断开，等待重连后继续");
+      renderAll();
+      return;
+    }
+    state.pct = Math.min(100, state.pct + Math.round(12 + Math.random() * 14));
+    if (state.pct >= 100) {
+      clearInterval(state.timer);
+      app.downloads.delete(bookId);
+      b.availability = "local";
+      b.hoursSinceAdded = 0; // 24h cooldown protection after download!
+      if (state.openOnDone) {
+        b.daysAgoRead = 0;
+        if (b.percent === 0) b.percent = 0.02;
+        app.activeReaderId = b.id;
+      } else {
+        showToast(`《${b.title}》已下载到本地（${fmtMb(b.sizeMb)}）`);
+      }
+    }
+    renderAll();
+  }, 240);
+}
+
+function cancelDownload(bookId) {
+  const dl = app.downloads.get(bookId);
+  if (dl) {
+    clearInterval(dl.timer);
+    app.downloads.delete(bookId);
+  }
+  app.downloadErrors.delete(bookId);
+  renderAll();
+  showToast("已取消下载，书籍保持仅云端状态");
+}
+
+function performEvict(bookIds, source = "manual") {
+  let freedMb = 0;
+  let count = 0;
+  for (const id of bookIds) {
+    const b = app.books.find(x => x.id === id);
+    if (!b) continue;
+    const ev = evaluateOffloadStatus(b);
+    if (!ev.canManual) continue;
+    b.availability = "cloud_only";
+    b.pinnedLocal = false;
+    freedMb += b.sizeMb;
+    count++;
+  }
+  app.selected.clear();
+  renderAll();
+  if (count > 0) {
+    const prefix = source === "auto" ? "云同步完成：已自动释放" : "已释放";
+    showToast(
+      `${prefix} ${count} 本书的本地文件，节省 ${fmtMb(freedMb)}（封面与批注已保留）`,
+      "查看仅云端",
+      () => { app.nav = "books"; app.booksFilter = "cloud"; renderAll(); }
+    );
+  }
+}
+
+/* ---------------- Context Menu & Sheets ---------------- */
+
+function closeMenu() {
+  document.getElementById("contextMenu").hidden = true;
+}
+
+function openBookMenu(b, x, y) {
+  const menu = document.getElementById("contextMenu");
+  const ev = evaluateOffloadStatus(b);
+  const isCloud = b.availability === "cloud_only";
+  const items = [];
+
+  if (isCloud) {
+    items.push({
+      icon: SVG.cloudDown,
+      label: "下载到本地",
+      sub: fmtMb(b.sizeMb),
+      run: () => startDownload(b.id, false)
+    });
+  } else {
+    items.push({
+      icon: ev.canManual ? SVG.offload : SVG.lock,
+      label: "释放本地文件",
+      sub: ev.canManual ? `省 ${fmtMb(b.sizeMb)}` : "不可释放",
+      disabled: !ev.canManual,
+      title: ev.reason,
+      run: () => requestSingleEvict(b)
+    });
+    if (b.syncable) {
+      items.push({
+        icon: SVG.pin,
+        label: b.pinnedLocal ? "取消固定本地保留" : "始终保留在本地",
+        sub: b.pinnedLocal ? "✓" : "",
+        run: () => {
+          b.pinnedLocal = !b.pinnedLocal;
+          renderAll();
+          showToast(b.pinnedLocal ? `《${b.title}》已固定保留在本地，免受自动清理` : `已取消《${b.title}》的本地固定`);
+        }
+      });
+    }
+  }
+
+  items.push({
+    icon: SVG.note,
+    label: "查看批注与进度",
+    sub: `${b.annotations.length} 条`,
+    run: () => { app.nav = "annotations"; renderAll(); }
+  });
+
+  items.push({ sep: true });
+
+  items.push({
+    icon: SVG.trash,
+    label: "从本机书架移除",
+    sub: "隐藏书目",
+    run: () => showToast("语义区分：此操作会从本机书架隐藏该书（区别于「释放本地文件」）")
+  });
+  items.push({
+    icon: SVG.trash,
+    label: "从所有设备删除…",
+    danger: true,
+    run: () => showToast("语义区分：此操作会向所有设备同步删除墓碑（保留批注）")
+  });
+
+  menu.innerHTML = "";
+  for (const it of items) {
+    if (it.sep) {
+      const sep = document.createElement("div");
+      sep.className = "mac-menu-sep";
+      menu.appendChild(sep);
+      continue;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `mac-menu-item${it.danger ? " danger" : ""}`;
+    btn.disabled = Boolean(it.disabled);
+    if (it.title) btn.title = it.title;
+    btn.innerHTML = `
+      <span class="menu-item-main">${it.icon}<span>${it.label}</span></span>
+      ${it.sub ? `<span class="menu-sub">${it.sub}</span>` : ""}`;
+    btn.onclick = () => {
+      closeMenu();
+      it.run();
+    };
+    menu.appendChild(btn);
+  }
+
+  menu.hidden = false;
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  const left = Math.max(10, Math.min(x - mw + 20, window.innerWidth - mw - 10));
+  const top = Math.max(10, Math.min(y, window.innerHeight - mh - 10));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function closeSheet() {
+  document.getElementById("sheetScrim").hidden = true;
+}
+
+function openSheet(html, wide = false) {
+  const scrim = document.getElementById("sheetScrim");
+  const box = document.getElementById("sheetBox");
+  box.className = `mac-sheet${wide ? " wide" : ""}`;
+  box.innerHTML = html;
+  scrim.hidden = false;
+}
+
+function requestSingleEvict(b) {
+  if (app.skipSingleEvictConfirm) {
+    performEvict([b.id], "manual");
+    return;
+  }
+  const extraWarn = b.pinnedLocal ? "（同时将解除「始终保留在本地」固定）" : "";
+  openSheet(`
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <div class="sheet-cover">${renderCoverHtml(b, true)}</div>
+        <div>
+          <h3 class="sheet-title">释放《${b.title}》的本地文件？</h3>
+          <p class="sheet-desc">将删除本机电子书副本以释放 <strong>${fmtMb(b.sizeMb)}</strong> 空间${extraWarn}。书架卡片、封面、阅读进度与 ${b.annotations.length} 条批注仍完整保留，点击即可随时从 Google Drive 重新下载。</p>
+        </div>
+      </div>
+      <div class="verify-pill">
+        ${SVG.check}
+        <span>已实时核验：Google Drive 云端副本完好（SHA-256 校验通过）</span>
+      </div>
+      <label class="sheet-check-row">
+        <input type="checkbox" id="chkSkipConfirm" />
+        <span>以后释放单本书籍时不再询问</span>
+      </label>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-tb-btn" id="shCancel" type="button">取消</button>
+      <button class="mac-tb-btn primary" id="shConfirm" type="button">释放本地文件</button>
+    </div>`);
+  document.getElementById("shCancel").onclick = closeSheet;
+  document.getElementById("shConfirm").onclick = () => {
+    if (document.getElementById("chkSkipConfirm").checked) app.skipSingleEvictConfirm = true;
+    closeSheet();
+    performEvict([b.id], "manual");
+  };
+}
+
+function openOfflineSheet(b) {
+  openSheet(`
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <div class="sheet-icon-badge warn">${SVG.wifiOff}</div>
+        <div>
+          <h3 class="sheet-title">《${b.title}》仅保存在云端</h3>
+          <p class="sheet-desc">当前处于离线状态，无法从 Google Drive 下载本书正文（${fmtMb(b.sizeMb)}）。联网后点击即可自动下载并继续阅读。</p>
+        </div>
+      </div>
+      <div class="verify-pill" style="background:var(--accent-soft);">
+        ${SVG.note}
+        <span>本书的封面、阅读进度（${Math.round(b.percent * 100)}%）与 ${b.annotations.length} 条批注保存在本地，离线也可浏览。</span>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      ${b.annotations.length > 0 ? '<button class="mac-tb-btn" id="shViewAnn" type="button">查看本书批注</button>' : ""}
+      <button class="mac-tb-btn primary" id="shOk" type="button">知道了</button>
+    </div>`);
+  document.getElementById("shOk").onclick = closeSheet;
+  const annBtn = document.getElementById("shViewAnn");
+  if (annBtn) {
+    annBtn.onclick = () => {
+      closeSheet();
+      app.nav = "annotations";
+      renderAll();
+    };
+  }
+}
+
+function openBatchCleanupSheet() {
+  if (app.netMode === "offline") {
+    showToast("当前离线，无法校验云端完整性，暂不可释放本地文件");
+    return;
+  }
+  const localBooks = app.books.filter(b => b.availability === "local");
+  const eligible = [];
+  const protectedList = [];
+  for (const b of localBooks) {
+    const ev = evaluateOffloadStatus(b);
+    if (ev.autoEligible) eligible.push({ book: b, ev });
+    else protectedList.push({ book: b, ev });
+  }
+  const checkedIds = new Set(eligible.map(x => x.book.id));
+
+  const renderContent = () => {
+    const selMb = eligible.filter(x => checkedIds.has(x.book.id)).reduce((s, x) => s + x.book.sizeMb, 0);
+    openSheet(`
+      <div class="sheet-body">
+        <div class="sheet-head">
+          <div class="sheet-icon-badge blue">${SVG.offload}</div>
+          <div>
+            <h3 class="sheet-title">清理本机非在读书籍</h3>
+            <p class="sheet-desc">仅删除已通过 Google Drive 完整性校验的非在读书正文，封面、批注、进度与统计全部完整保留。</p>
+          </div>
+        </div>
+        ${eligible.length === 0 ? `
+          <div class="verify-pill">${SVG.check}<span>当前本机仅保留在读书籍与受保护文件，无需清理。</span></div>
+        ` : `
+          <div style="font-size:12px;font-weight:600;color:var(--fg-secondary);margin-top:8px;">可安全释放（${eligible.length} 本 · 共 ${fmtMb(selMb)}）</div>
+          <div class="cleanup-list">
+            ${eligible.map(({ book, ev }) => `
+              <label class="cleanup-row" style="cursor:pointer;">
+                <input type="checkbox" data-cid="${book.id}" ${checkedIds.has(book.id) ? "checked" : ""} />
+                <div class="cleanup-row-info">
+                  <div class="cleanup-row-title">${book.title}</div>
+                  <div class="cleanup-row-reason">${ev.reason}</div>
+                </div>
+                <span class="cleanup-row-size">${fmtMb(book.sizeMb)}</span>
+              </label>`).join("")}
+          </div>
+        `}
+        <div style="font-size:12px;font-weight:600;color:var(--fg-secondary);margin-top:14px;">自动跳过保护（${protectedList.length} 本）</div>
+        <div class="cleanup-list">
+          ${protectedList.map(({ book, ev }) => `
+            <div class="cleanup-row skipped">
+              <div class="cleanup-row-info">
+                <div class="cleanup-row-title">${book.title}</div>
+                <div class="cleanup-row-reason">${ev.reason}</div>
+              </div>
+              <span class="cleanup-row-size">${fmtMb(book.sizeMb)}</span>
+            </div>`).join("")}
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <button class="mac-tb-btn" id="shBatchCancel" type="button">取消</button>
+        <button class="mac-tb-btn primary" id="shBatchGo" type="button" ${checkedIds.size === 0 ? "disabled" : ""}>释放 ${checkedIds.size} 本（${fmtMb(selMb)}）</button>
+      </div>`, true);
+
+    document.querySelectorAll("[data-cid]").forEach(chk => {
+      chk.onchange = () => {
+        if (chk.checked) checkedIds.add(chk.dataset.cid);
+        else checkedIds.delete(chk.dataset.cid);
+        renderContent();
+      };
+    });
+    document.getElementById("shBatchCancel").onclick = closeSheet;
+    document.getElementById("shBatchGo").onclick = () => {
+      closeSheet();
+      performEvict([...checkedIds], "manual");
+    };
+  };
+  renderContent();
+}
+
+function toggleSelect(bookId) {
+  if (app.selected.has(bookId)) app.selected.delete(bookId);
+  else app.selected.add(bookId);
+  renderAll();
+}
+
+let toastTimer = null;
+function showToast(msg, actionLabel = "", actionFn = null) {
+  const wrap = document.getElementById("toastWrap");
+  wrap.innerHTML = "";
+  const el = document.createElement("div");
+  el.className = "mac-toast";
+  el.innerHTML = `<span>${msg}</span>${actionLabel ? `<button class="toast-action" type="button">${actionLabel}</button>` : ""}`;
+  if (actionLabel && actionFn) {
+    el.querySelector(".toast-action").onclick = () => {
+      wrap.innerHTML = "";
+      actionFn();
+    };
+  }
+  wrap.appendChild(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { wrap.innerHTML = ""; }, 4200);
+}
+
+/* ---------------- Event Wiring ---------------- */
+
+document.getElementById("btnTheme").onclick = () => {
+  app.appearance = app.appearance === "light" ? "dark" : "light";
+  document.documentElement.dataset.appearance = app.appearance;
+  document.getElementById("btnThemeLabel").textContent = app.appearance === "light" ? "浅色模式" : "深色模式";
+};
+
+document.getElementById("btnNetMode").onclick = () => {
+  const order = ["online", "offline", "fail"];
+  app.netMode = order[(order.indexOf(app.netMode) + 1) % order.length];
+  syncNetPill();
+  renderAll();
+};
+
+function syncNetPill() {
+  const btn = document.getElementById("btnNetMode");
+  const lbl = document.getElementById("btnNetLabel");
+  btn.classList.remove("warn-on", "err-on");
+  if (app.netMode === "online") lbl.textContent = "网络：在线";
+  else if (app.netMode === "offline") { lbl.textContent = "网络：已离线"; btn.classList.add("warn-on"); }
+  else { lbl.textContent = "网络：模拟失败"; btn.classList.add("err-on"); }
+}
+
+document.getElementById("btnRibbonReconnect").onclick = () => {
+  app.netMode = "online";
+  syncNetPill();
+  renderAll();
+  showToast("网络已恢复，可正常按需下载云端书籍");
+};
+
+document.getElementById("btnAutoCleanup").onclick = () => {
+  if (app.netMode === "offline") {
+    showToast("离线状态下自动清理已暂停（安全门禁拦截）");
+    return;
+  }
+  const targets = app.books.filter(b => evaluateOffloadStatus(b).autoEligible).map(b => b.id);
+  if (targets.length === 0) {
+    showToast("当前没有需要自动释放的非在读书籍（在读、固定保留与本地 PDF 均受保护）");
+    return;
+  }
+  performEvict(targets, "auto");
+};
+
+document.getElementById("btnReset").onclick = () => {
+  for (const dl of app.downloads.values()) clearInterval(dl.timer);
+  app.downloads.clear();
+  app.downloadErrors.clear();
+  app.books = INITIAL_BOOKS();
+  app.netMode = "online";
+  app.multiMode = false;
+  app.selected.clear();
+  app.activeReaderId = null;
+  app.skipSingleEvictConfirm = false;
+  app.guideDismissed = false;
+  app.settings.autoOffload = false;
+  syncNetPill();
+  renderAll();
+  showToast("已重置演示数据");
+};
+
+document.getElementById("btnToggleSidebar").onclick = () => {
+  document.getElementById("macWindow").classList.add("sidebar-collapsed");
+  document.getElementById("btnExpandSidebar").hidden = false;
+};
+document.getElementById("btnExpandSidebar").onclick = () => {
+  document.getElementById("macWindow").classList.remove("sidebar-collapsed");
+  document.getElementById("btnExpandSidebar").hidden = true;
+};
+
+document.querySelectorAll(".sidebar .nav-item").forEach(btn => {
+  btn.onclick = () => {
+    app.nav = btn.dataset.nav;
+    if (btn.dataset.filter) app.booksFilter = btn.dataset.filter;
+    app.multiMode = false;
+    app.selected.clear();
+    renderAll();
+  };
+});
+
+document.getElementById("sidebarSyncPill").onclick = () => { app.nav = "settings"; renderAll(); };
+document.getElementById("btnHomeOpenSync").onclick = () => { app.nav = "settings"; renderAll(); };
+document.getElementById("autoOffloadGuideEnable").onclick = () => {
+  app.guideDismissed = true;
+  app.settings.autoOffload = true;
+  if (app.settings.autoDl === "50mb") app.settings.autoDl = "ondemand";
+  renderAll();
+  showToast("已开启自动空间优化：仅保留在读与受保护书籍，其余在云端校验后自动释放");
+};
+document.getElementById("autoOffloadGuideDismiss").onclick = () => {
+  app.guideDismissed = true;
+  renderAll();
+};
+document.getElementById("btnSeeAllBooks").onclick = () => { app.nav = "books"; app.booksFilter = "all"; renderAll(); };
+
+document.querySelectorAll("#booksFilterSeg .mac-seg-btn").forEach(btn => {
+  btn.onclick = () => {
+    app.booksFilter = btn.dataset.seg;
+    renderAll();
+  };
+});
+
+document.getElementById("searchInput").oninput = (e) => {
+  app.search = e.target.value;
+  renderAll();
+};
+
+document.getElementById("btnMulti").onclick = () => {
+  app.multiMode = !app.multiMode;
+  if (!app.multiMode) app.selected.clear();
+  renderAll();
+};
+document.getElementById("multiDoneBtn").onclick = () => {
+  app.multiMode = false;
+  app.selected.clear();
+  renderAll();
+};
+document.getElementById("multiSelectAllBtn").onclick = () => {
+  for (const b of getFilteredBooks()) app.selected.add(b.id);
+  renderAll();
+};
+document.getElementById("multiDownloadBtn").onclick = () => {
+  const targets = app.books.filter(b => app.selected.has(b.id) && b.availability === "cloud_only");
+  if (!targets.length) return;
+  app.multiMode = false;
+  app.selected.clear();
+  for (const b of targets) startDownload(b.id, false);
+};
+document.getElementById("multiEvictBtn").onclick = () => {
+  const targets = app.books.filter(b => app.selected.has(b.id) && evaluateOffloadStatus(b).canManual).map(b => b.id);
+  if (!targets.length) return;
+  app.multiMode = false;
+  performEvict(targets, "manual");
+};
+
+document.getElementById("btnQuickCleanup").onclick = openBatchCleanupSheet;
+document.getElementById("btnStripClean").onclick = openBatchCleanupSheet;
+document.getElementById("btnStripSettings").onclick = () => { app.nav = "settings"; renderAll(); };
+document.getElementById("btnSettingsCleanNow").onclick = openBatchCleanupSheet;
+document.getElementById("btnSettingsSyncNow").onclick = () => {
+  if (app.netMode === "offline") { showToast("当前离线，无法连接 Google Drive"); return; }
+  // Complete pending upload on《思考，快与慢》to show real sync progression
+  const pending = app.books.find(b => b.uploading);
+  if (pending) {
+    pending.uploading = false;
+    pending.cloudVerified = true;
+    showToast("同步完成：《思考，快与慢》已校验上传（24h 冷却期内保留本地）");
+  } else {
+    showToast("Google Drive 同步已完成，全部校验无误");
+  }
+  renderAll();
+};
+
+document.getElementById("swAutoOffload").onclick = () => {
+  app.settings.autoOffload = !app.settings.autoOffload;
+  if (app.settings.autoOffload && app.settings.autoDl === "50mb") {
+    app.settings.autoDl = "ondemand";
+    showToast("已开启自动空间优化，并将新书下载策略联动为「仅按需下载」以防循环下载");
+  }
+  renderAll();
+};
+document.getElementById("swWifiOnly").onclick = () => {
+  app.settings.wifiOnly = !app.settings.wifiOnly;
+  renderAll();
+};
+document.getElementById("selKeepDays").onchange = (e) => { app.settings.keepDays = Number(e.target.value); renderAll(); };
+document.getElementById("selKeepCount").onchange = (e) => { app.settings.keepCount = Number(e.target.value); renderAll(); };
+document.getElementById("selDonePolicy").onchange = (e) => { app.settings.donePolicy = e.target.value; renderAll(); };
+document.getElementById("selUnstartedPolicy").onchange = (e) => { app.settings.unstartedPolicy = e.target.value; renderAll(); };
+document.getElementById("selAutoDl").onchange = (e) => {
+  app.settings.autoDl = e.target.value;
+  if (app.settings.autoDl === "50mb" && app.settings.autoOffload) {
+    showToast("提示：自动释放开启时，已自动/手动释放的书不会被后台重新下载");
+  }
+  renderAll();
+};
+
+document.getElementById("btnCloseReader").onclick = () => {
+  app.activeReaderId = null;
+  renderAll();
+};
+
+// Dismiss menu / sheet on outside click or Escape
+document.addEventListener("mousedown", (e) => {
+  const menu = document.getElementById("contextMenu");
+  if (!menu.hidden && !menu.contains(e.target)) closeMenu();
+});
+document.getElementById("sheetScrim").addEventListener("mousedown", (e) => {
+  if (e.target === e.currentTarget) closeSheet();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeMenu();
+    closeSheet();
+  }
+});
+
+// Initial Render
+renderAll();
+</script>
+</body>
+</html>

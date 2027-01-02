@@ -1,10 +1,12 @@
 /**
- * Settings UI pane (`data-pane="sync"`) for Google Drive EPUB sync.
+ * Settings UI pane (`data-pane="sync"`) for Google Drive EPUB sync + local space optimization.
  * Pure shared DOM logic; zero platform sniffing; safe DOM text construction.
  */
 import { isTauri } from "../../platform";
+import { applyAutoDownloadPolicy, autoDownloadPolicyFromConfig, formatBytesCompact } from "./eviction";
 import { getDriveSyncEngine, initDriveSync } from "./index";
-import type { SyncGlobalState, SyncStatusSnapshot } from "./types";
+import type { DriveSyncConfig, SyncGlobalState, SyncStatusSnapshot } from "./types";
+import { DEFAULT_DRIVE_SYNC_CONFIG } from "./types";
 
 const STATE_LABEL: Record<SyncGlobalState, string> = {
   disabled: "未开启同步",
@@ -21,14 +23,7 @@ const STATE_LABEL: Record<SyncGlobalState, string> = {
 
 function fmtBytes(bytes: number | undefined): string {
   if (!bytes || !Number.isFinite(bytes)) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let val = bytes;
-  let idx = 0;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx += 1;
-  }
-  return `${val >= 100 || idx === 0 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+  return formatBytesCompact(bytes);
 }
 
 function fmtDateTime(ms: number | undefined): string {
@@ -44,9 +39,136 @@ let wired = false;
 let unsubStatus: (() => void) | null = null;
 let authInProgress = false;
 let byoAuthInProgress = false;
+let spaceStatsRequestSeq = 0;
 
 function el<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
+}
+
+function dispatchCloudToast(message: string): void {
+  try {
+    if (typeof window !== "undefined" && typeof (window as unknown as { dispatchEvent?: unknown }).dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("tauri:cloud-toast", { detail: message }));
+    }
+  } catch { /* ignore in non-DOM tests */ }
+}
+
+function dispatchBatchCleanup(): void {
+  try {
+    if (typeof window !== "undefined" && typeof (window as unknown as { dispatchEvent?: unknown }).dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("tauri:open-batch-cleanup", { detail: { source: "settings" } }));
+    }
+  } catch { /* ignore */ }
+}
+
+function normalizedConfig(cfg: Partial<DriveSyncConfig> | undefined): DriveSyncConfig {
+  return {
+    ...DEFAULT_DRIVE_SYNC_CONFIG,
+    ...(cfg ?? {}),
+    retiredDevices: cfg?.retiredDevices ? [...cfg.retiredDevices] : [],
+  };
+}
+
+function setDisabled(id: string, disabled: boolean): void {
+  const node = el<HTMLButtonElement | HTMLSelectElement>(id);
+  if (node) node.disabled = disabled;
+}
+
+function setPressed(id: string, pressed: boolean): void {
+  const node = el<HTMLElement>(id);
+  if (node) node.setAttribute("aria-pressed", String(pressed));
+}
+
+function syncSpaceControlState(snap: SyncStatusSnapshot, cfg: DriveSyncConfig): void {
+  const connected = Boolean(snap.auth.connected && cfg.enabled);
+  setDisabled("driveSyncAutoOffloadSwitch", !isTauri || !connected);
+  setDisabled("driveSyncKeepDaysSelect", !isTauri || !connected);
+  setDisabled("driveSyncKeepCountSelect", !isTauri || !connected);
+  setDisabled("driveSyncDonePolicySelect", !isTauri || !connected);
+  setDisabled("driveSyncUnstartedPolicySelect", !isTauri || !connected);
+  setDisabled("driveSyncWifiOnlySwitch", !isTauri || !connected);
+  const note = el<HTMLElement>("driveSyncSpaceDisabledNote");
+  if (note) note.hidden = connected;
+  setPressed("driveSyncAutoOffloadSwitch", Boolean(cfg.autoOffloadEnabled));
+  setPressed("driveSyncWifiOnlySwitch", cfg.wifiOnlyAutoDownload !== false);
+  const keepDays = el<HTMLSelectElement>("driveSyncKeepDaysSelect");
+  if (keepDays) keepDays.value = String(cfg.keepReadingDays ?? 14);
+  const keepCount = el<HTMLSelectElement>("driveSyncKeepCountSelect");
+  if (keepCount) keepCount.value = String(cfg.keepReadingCount ?? 3);
+  const doneSel = el<HTMLSelectElement>("driveSyncDonePolicySelect");
+  if (doneSel) doneSel.value = cfg.donePolicy ?? "after_sync";
+  const unstartedSel = el<HTMLSelectElement>("driveSyncUnstartedPolicySelect");
+  if (unstartedSel) unstartedSel.value = cfg.unstartedPolicy ?? "after_24h";
+  const autoDlSel = el<HTMLSelectElement>("driveSyncAutoDownloadSelect");
+  if (autoDlSel) autoDlSel.value = autoDownloadPolicyFromConfig(cfg);
+}
+
+function renderSpaceSummary(summary: {
+  localBytes: number;
+  localBooks: number;
+  cloudBooks: number;
+  readingBytes: number;
+  evictableBytes: number;
+  localOnlyBytes: number;
+  evictable: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
+  protected: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
+  localOnly: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
+}, connected: boolean): void {
+  const total = summary.localBytes;
+  const totalEl = el<HTMLElement>("driveSyncSpaceTotal");
+  if (totalEl) totalEl.textContent = formatBytesCompact(total);
+  const breakdown = el<HTMLElement>("driveSyncSpaceBreakdown");
+  if (breakdown) {
+    breakdown.textContent = `本地已下载 ${summary.localBooks} 本 · 仅云端 ${summary.cloudBooks} 本（零正文占用）`;
+  }
+  const denominator = Math.max(1, total);
+  const barReading = el<HTMLElement>("driveSyncSpaceBarReading");
+  if (barReading) barReading.style.width = `${(summary.readingBytes / denominator) * 100}%`;
+  const barEvict = el<HTMLElement>("driveSyncSpaceBarEvictable");
+  if (barEvict) barEvict.style.width = `${(summary.evictableBytes / denominator) * 100}%`;
+  const barLocalOnly = el<HTMLElement>("driveSyncSpaceBarLocalOnly");
+  if (barLocalOnly) barLocalOnly.style.width = `${(summary.localOnlyBytes / denominator) * 100}%`;
+  const legend = el<HTMLElement>("driveSyncSpaceLegend");
+  if (legend) {
+    legend.replaceChildren();
+    const parts = [
+      `在读与固定保留 ${formatBytesCompact(summary.readingBytes)}`,
+      `非在读可释放 ${formatBytesCompact(summary.evictableBytes)} (${summary.evictable.length} 本)`,
+      `本机唯一副本/待传 ${formatBytesCompact(summary.localOnlyBytes)}`,
+    ];
+    for (const text of parts) {
+      const span = document.createElement("span");
+      span.className = "storage-legend-item";
+      span.textContent = text;
+      legend.appendChild(span);
+    }
+  }
+  const cleanBtn = el<HTMLButtonElement>("driveSyncCleanNowBtn");
+  if (cleanBtn) {
+    const count = summary.evictable.length;
+    cleanBtn.disabled = !connected || count === 0;
+    cleanBtn.textContent = !connected
+      ? "连接云同步后可清理"
+      : count > 0
+        ? `立即清理（释放 ${fmtBytes(summary.evictableBytes)}）`
+        : "暂无可清理书籍";
+  }
+}
+
+export async function refreshDriveSyncSpaceStats(): Promise<void> {
+  const engine = getDriveSyncEngine();
+  if (!engine || typeof engine.getSpaceOptimizationSnapshot !== "function") return;
+  const seq = ++spaceStatsRequestSeq;
+  const snap = engine.getSnapshot();
+  const cfg = normalizedConfig(engine.getConfig());
+  const connected = Boolean(snap.auth.connected && cfg.enabled && isTauri);
+  try {
+    const summary = await engine.getSpaceOptimizationSnapshot();
+    if (seq !== spaceStatsRequestSeq) return;
+    renderSpaceSummary(summary as unknown as Parameters<typeof renderSpaceSummary>[0], connected);
+  } catch {
+    // Keep previous stats silently on failures (e.g. storage not ready).
+  }
 }
 
 function renderSnapshot(snap: SyncStatusSnapshot): void {
@@ -66,7 +188,6 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   const pauseBtn = el<HTMLButtonElement>("driveSyncPauseBtn");
   const signOutBtn = el<HTMLButtonElement>("driveSyncSignOutBtn");
   const enabledSwitch = el<HTMLButtonElement>("driveSyncEnabledSwitch");
-  const thresholdSelect = el<HTMLSelectElement>("driveSyncThresholdSelect");
   const builtinHint = el<HTMLElement>("driveSyncBuiltinHint");
   const byoDetails = el<HTMLElement>("driveSyncByoDetails");
   const noticesSection = el<HTMLElement>("driveSyncNoticesSection");
@@ -140,9 +261,9 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
     }
   }
 
-  const cfg = engine?.getConfig();
+  const cfg = normalizedConfig(engine?.getConfig());
   const builtin = engine?.getBuiltinClientInfo();
-  const usingByoClient = Boolean(cfg?.customClientId) || byoAuthInProgress;
+  const usingByoClient = Boolean(cfg.customClientId) || byoAuthInProgress;
 
   if (byoDetails) {
     byoDetails.hidden = Boolean(builtin?.configured) && !usingByoClient;
@@ -174,25 +295,36 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
     syncNowBtn.disabled = !isTauri || snap.state === "syncing" || authInProgress;
   }
   if (pauseBtn) {
-    pauseBtn.hidden = !snap.auth.connected || !cfg?.enabled;
-    pauseBtn.textContent = cfg?.pausedManual ? "继续同步" : "暂停同步";
+    pauseBtn.hidden = !snap.auth.connected || !cfg.enabled;
+    pauseBtn.textContent = cfg.pausedManual ? "继续同步" : "暂停同步";
   }
   if (signOutBtn) {
     signOutBtn.hidden = !snap.auth.connected;
     signOutBtn.disabled = authInProgress;
   }
-  if (enabledSwitch && cfg) {
+  if (enabledSwitch) {
     enabledSwitch.setAttribute("aria-pressed", String(Boolean(cfg.enabled)));
     enabledSwitch.disabled = !isTauri;
   }
-  if (thresholdSelect && cfg) {
-    const val = String(cfg.autoDownloadMaxMb);
-    if (Array.from(thresholdSelect.options).some((o) => o.value === val)) {
-      thresholdSelect.value = val;
-    }
-  }
-  if (byoClientInput && cfg?.customClientId && !byoClientInput.value) {
+  if (byoClientInput && cfg.customClientId && !byoClientInput.value) {
     byoClientInput.value = cfg.customClientId;
+  }
+
+  syncSpaceControlState(snap, cfg);
+  if (snap.auth.connected && cfg.enabled && isTauri) {
+    void refreshDriveSyncSpaceStats();
+  } else {
+    renderSpaceSummary({
+      localBytes: 0,
+      localBooks: 0,
+      cloudBooks: 0,
+      readingBytes: 0,
+      evictableBytes: 0,
+      localOnlyBytes: 0,
+      evictable: [],
+      protected: [],
+      localOnly: [],
+    }, false);
   }
 
   // Render active notices
@@ -340,6 +472,14 @@ async function ensureEngineSubscribed(): Promise<void> {
   await renderBackupsList();
 }
 
+function updateConfigSafely(patch: Partial<DriveSyncConfig>): void {
+  const engine = getDriveSyncEngine();
+  if (!engine || typeof engine.updateConfig !== "function") return;
+  void engine.updateConfig(patch).then(() => {
+    void refreshDriveSyncSpaceStats();
+  });
+}
+
 export function initDriveSyncSettings(): void {
   if (wired) return;
   wired = true;
@@ -368,6 +508,7 @@ export function initDriveSyncSettings(): void {
       const secInput = el<HTMLInputElement>("driveSyncByoClientSecret");
       if (secInput) secInput.value = "";
       await renderBackupsList();
+      await refreshDriveSyncSpaceStats();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes("取消")) alert(`连接 Google Drive 失败：${msg}`);
@@ -390,6 +531,7 @@ export function initDriveSyncSettings(): void {
   el<HTMLButtonElement>("driveSyncNowBtn")?.addEventListener("click", () => {
     void getDriveSyncEngine()?.syncNow({ reason: "manual_button", forceIgnorePause: true }).then(() => {
       void renderBackupsList();
+      void refreshDriveSyncSpaceStats();
     });
   });
   el<HTMLButtonElement>("driveSyncPauseBtn")?.addEventListener("click", () => {
@@ -410,15 +552,59 @@ export function initDriveSyncSettings(): void {
     const next = !engine.getConfig().enabled;
     void engine.updateConfig({ enabled: next, pausedManual: false });
   });
-  el<HTMLSelectElement>("driveSyncThresholdSelect")?.addEventListener("change", (e) => {
+
+  // Space optimization controls
+  el<HTMLButtonElement>("driveSyncCleanNowBtn")?.addEventListener("click", () => dispatchBatchCleanup());
+  el<HTMLButtonElement>("driveSyncAutoOffloadSwitch")?.addEventListener("click", () => {
     const engine = getDriveSyncEngine();
     if (!engine) return;
+    const cfg = normalizedConfig(engine.getConfig());
+    const next = !cfg.autoOffloadEnabled;
+    const patch: Partial<DriveSyncConfig> = {
+      autoOffloadEnabled: next,
+      autoOffloadGuideDismissed: true,
+    };
+    if (next && (cfg.autoDownloadPolicy === "up_to_50mb" || cfg.autoDownloadPolicy === "all")) {
+      patch.autoDownloadPolicy = "on_demand";
+      dispatchCloudToast("已开启自动空间优化，并将新书下载策略联动为「仅按需下载」以防循环下载");
+    }
+    updateConfigSafely(patch);
+  });
+  el<HTMLButtonElement>("driveSyncWifiOnlySwitch")?.addEventListener("click", () => {
+    const engine = getDriveSyncEngine();
+    if (!engine) return;
+    const cfg = normalizedConfig(engine.getConfig());
+    updateConfigSafely({ wifiOnlyAutoDownload: cfg.wifiOnlyAutoDownload === false });
+  });
+  el<HTMLSelectElement>("driveSyncKeepDaysSelect")?.addEventListener("change", (e) => {
+    const v = Number((e.target as HTMLSelectElement).value);
+    updateConfigSafely({ keepReadingDays: Number.isFinite(v) ? v : 14 });
+  });
+  el<HTMLSelectElement>("driveSyncKeepCountSelect")?.addEventListener("change", (e) => {
+    const v = Number((e.target as HTMLSelectElement).value);
+    updateConfigSafely({ keepReadingCount: Number.isFinite(v) ? v : 3 });
+  });
+  el<HTMLSelectElement>("driveSyncDonePolicySelect")?.addEventListener("change", (e) => {
+    updateConfigSafely({ donePolicy: (e.target as HTMLSelectElement).value as DriveSyncConfig["donePolicy"] });
+  });
+  el<HTMLSelectElement>("driveSyncUnstartedPolicySelect")?.addEventListener("change", (e) => {
+    updateConfigSafely({ unstartedPolicy: (e.target as HTMLSelectElement).value as DriveSyncConfig["unstartedPolicy"] });
+  });
+  el<HTMLSelectElement>("driveSyncAutoDownloadSelect")?.addEventListener("change", (e) => {
+    const value = (e.target as HTMLSelectElement).value as DriveSyncConfig["autoDownloadPolicy"];
+    // Keep old threshold select (if present) compatible too.
+    const mapped = applyAutoDownloadPolicy(value);
+    updateConfigSafely(mapped);
+  });
+  // Backward-compatible old threshold control (if a host page still renders it).
+  el<HTMLSelectElement>("driveSyncThresholdSelect")?.addEventListener("change", (e) => {
     const mb = Number((e.target as HTMLSelectElement).value);
-    void engine.updateConfig({ autoDownloadMaxMb: Number.isFinite(mb) ? mb : 50 });
+    updateConfigSafely({ autoDownloadMaxMb: Number.isFinite(mb) ? mb : 50 });
   });
 }
 
 export async function refreshDriveSyncSettings(): Promise<void> {
   initDriveSyncSettings();
   await ensureEngineSubscribed();
+  await refreshDriveSyncSpaceStats();
 }
