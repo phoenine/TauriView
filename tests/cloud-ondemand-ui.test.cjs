@@ -194,31 +194,45 @@ async function mountDriveSyncSettings(overrides = {}) {
   return { ui, elements, state, configCalls, events, listeners };
 }
 
-test("space optimization settings are disabled with explanation when cloud sync is not connected", async () => {
+test("space optimization settings are disabled and muted when cloud sync is not connected", async () => {
   const ctx = await mountDriveSyncSettings({
     snapshot: { state: "signed_out", auth: { connected: false }, lastSyncedAt: undefined },
     config: { enabled: false },
   });
   try {
-    assert.equal(ctx.elements.get("driveSyncSpaceDisabledNote").hidden, false);
+    const els = ctx.elements;
+    assert.equal(els.get("driveConnectedPane").hidden, true);
+    assert.equal(els.get("driveSignedOutPane").hidden, false);
+    assert.equal(els.get("driveSyncEnabledSwitch").getAttribute("aria-pressed"), "false");
+    assert.match(els.get("driveSyncEnabledDesc").textContent, /已关闭/);
+    assert.equal(els.get("driveSyncAutoOptimizeGroup").classList.contains("is-muted"), true);
+    assert.equal(els.get("driveSyncAutoOffloadOptions").hidden, true);
     for (const id of [
       "driveSyncAutoOffloadSwitch",
       "driveSyncKeepDaysSelect",
       "driveSyncKeepCountSelect",
       "driveSyncDonePolicySelect",
       "driveSyncUnstartedPolicySelect",
+      "driveSyncAutoDownloadSelect",
       "driveSyncWifiOnlySwitch",
       "driveSyncCleanNowBtn",
     ]) {
-      assert.equal(ctx.elements.get(id).disabled, true, `${id} must be disabled when disconnected`);
+      assert.equal(els.get(id).disabled, true, `${id} must be disabled when disconnected`);
     }
-    assert.equal(ctx.elements.get("driveSyncCleanNowBtn").textContent, "连接云同步后可清理");
+    assert.equal(els.get("driveSyncCleanDesc").textContent, "开启并连接云同步后可释放非在读书籍");
+    assert.equal(els.get("driveSyncCleanNowBtn").textContent, "立即清理…");
+
+    // Clicking top master switch while disconnected shows a guidance toast instead of enabling.
+    els.get("driveSyncEnabledSwitch").click();
+    await Promise.resolve();
+    assert.equal(ctx.configCalls.length, 0);
+    assert.ok(ctx.events.some((e) => e.type === "tauri:cloud-toast" && e.detail === "请先连接 Google Drive 账号"));
   } finally {
     ctx.ui.__restore();
   }
 });
 
-test("space optimization settings render stats, policy values, enabled controls and persist changes", async () => {
+test("space optimization settings render v2 local storage stats, collapsible rules and persist changes", async () => {
   const ctx = await mountDriveSyncSettings({
     config: { autoOffloadEnabled: true, keepReadingDays: 30, keepReadingCount: 5, donePolicy: "after_7d", unstartedPolicy: "keep_local", autoDownloadPolicy: "reading_only", wifiOnlyAutoDownload: false },
     summary: {
@@ -233,9 +247,22 @@ test("space optimization settings render stats, policy values, enabled controls 
   });
   try {
     const els = ctx.elements;
-    assert.equal(els.get("driveSyncSpaceDisabledNote").hidden, true);
+    assert.equal(els.get("driveConnectedPane").hidden, false);
+    assert.equal(els.get("driveSignedOutPane").hidden, true);
+    assert.equal(els.get("driveSyncBuiltinHint").hidden, true);
+    assert.equal(els.get("driveSyncByoDetails").hidden, true);
+    assert.equal(els.get("driveSyncAccountName").textContent, "Reader");
+    assert.equal(els.get("driveSyncAccountEmail").textContent, "reader@example.com");
+    assert.equal(els.get("driveSyncAccountEmail").hidden, false);
+    assert.equal(els.get("driveSyncStateBadge").textContent, "已同步");
+    assert.equal(els.get("driveSyncStateBadge").dataset.state, "idle");
+    assert.match(els.get("driveSyncQuotaText").textContent, /^云盘 /);
+    assert.equal(els.get("driveSyncQuotaWrap").hidden, false);
+
+    assert.equal(els.get("driveSyncAutoOptimizeGroup").classList.contains("is-muted"), false);
     assert.equal(els.get("driveSyncAutoOffloadSwitch").getAttribute("aria-pressed"), "true");
     assert.equal(els.get("driveSyncAutoOffloadSwitch").disabled, false);
+    assert.equal(els.get("driveSyncAutoOffloadOptions").hidden, false);
     assert.equal(els.get("driveSyncWifiOnlySwitch").getAttribute("aria-pressed"), "false");
     assert.equal(els.get("driveSyncKeepDaysSelect").value, "30");
     assert.equal(els.get("driveSyncKeepCountSelect").value, "5");
@@ -243,24 +270,17 @@ test("space optimization settings render stats, policy values, enabled controls 
     assert.equal(els.get("driveSyncUnstartedPolicySelect").value, "keep_local");
     assert.equal(els.get("driveSyncAutoDownloadSelect").value, "reading_only");
     assert.match(els.get("driveSyncSpaceTotal").textContent, /10\.0 MB/);
-    assert.match(els.get("driveSyncSpaceBreakdown").textContent, /本地已下载 5 本 · 仅云端 4 本/);
-    assert.equal(els.get("driveSyncSpaceBarReading").style.width, `${(4 / 10) * 100}%`);
-    assert.equal(els.get("driveSyncSpaceBarEvictable").style.width, `${(5 / 10) * 100}%`);
-    assert.equal(els.get("driveSyncSpaceBarLocalOnly").style.width, `${(1 / 10) * 100}%`);
-    assert.equal(els.get("driveSyncSpaceLegend").children.length, 3);
-    for (const [idx, expectedDot] of ["sb-reading", "sb-evictable", "sb-local-only"].entries()) {
-      const item = els.get("driveSyncSpaceLegend").children[idx];
-      assert.equal(item.className, "storage-legend-item");
-      assert.ok(item.children.some((c) => String(c.className).includes(expectedDot)), `legend item ${idx} must render ${expectedDot} dot`);
-    }
+    assert.equal(els.get("driveSyncSpaceBreakdown").textContent, "已下载 5 本 · 仅云端 4 本");
+    assert.equal(els.get("driveSyncCleanDesc").textContent, "可释放 5.0 MB（1 本）");
     assert.equal(els.get("driveSyncCleanNowBtn").disabled, false);
-    assert.match(els.get("driveSyncCleanNowBtn").textContent, /立即清理（释放 5\.0 MB）/);
+    assert.equal(els.get("driveSyncCleanNowBtn").textContent, "立即清理…");
 
-    // Toggling auto-offload off persists boolean and dismisses guide.
+    // Toggling auto-offload off persists boolean, dismisses guide, and collapses sub-rules.
     els.get("driveSyncAutoOffloadSwitch").click();
     await Promise.resolve();
     assert.equal(ctx.configCalls[0].autoOffloadEnabled, false);
     assert.equal(ctx.configCalls[0].autoOffloadGuideDismissed, true);
+    assert.equal(els.get("driveSyncAutoOffloadOptions").hidden, true);
 
     // Changing policy select maps to persisted autoDownloadPolicy + threshold.
     els.get("driveSyncAutoDownloadSelect").change("on_demand");
@@ -274,6 +294,156 @@ test("space optimization settings render stats, policy values, enabled controls 
     assert.ok(ctx.events.some((e) => e.type === "tauri:open-batch-cleanup" && e.detail?.source === "settings"));
   } finally {
     ctx.ui.__restore();
+  }
+});
+
+test("v2 cloud sync settings render all operational states accurately", async () => {
+  // 1. Disabled while connected
+  {
+    const ctx = await mountDriveSyncSettings({
+      snapshot: { state: "disabled", auth: { connected: true, displayName: "Reader", email: "reader@example.com" }, lastSyncedAt: Date.now() },
+      config: { enabled: false },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveConnectedPane").hidden, false);
+      assert.equal(els.get("driveSyncStateBadge").textContent, "已关闭");
+      assert.equal(els.get("driveSyncStateBadge").dataset.state, "disabled");
+      assert.equal(els.get("driveSyncNowBtn").hidden, true);
+      assert.equal(els.get("driveSyncPauseBtn").hidden, true);
+      assert.equal(els.get("driveSyncSignOutBtn").hidden, false);
+      assert.equal(els.get("driveSyncAutoOptimizeGroup").classList.contains("is-muted"), true);
+      assert.equal(els.get("driveSyncCleanDesc").textContent, "开启并连接云同步后可释放非在读书籍");
+      assert.equal(els.get("driveSyncCleanNowBtn").disabled, true);
+      // Turning top switch back on persists enabled=true & pausedManual=false
+      els.get("driveSyncEnabledSwitch").click();
+      await Promise.resolve();
+      assert.deepEqual(ctx.configCalls[0], { enabled: true, pausedManual: false });
+    } finally {
+      ctx.ui.__restore();
+    }
+  }
+
+  // 2. Syncing with active transfer
+  {
+    const ctx = await mountDriveSyncSettings({
+      snapshot: {
+        state: "syncing",
+        activeTransfer: { direction: "download", title: "人类简史", loadedBytes: 4 * 1024 * 1024, totalBytes: 10 * 1024 * 1024 },
+        pendingOutboxCount: 1,
+      },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveSyncStateBadge").textContent, "正在同步…");
+      assert.equal(els.get("driveSyncStateBadge").dataset.state, "syncing");
+      assert.equal(els.get("driveSyncTransferWrap").hidden, false);
+      assert.match(els.get("driveSyncTransferText").textContent, /正在下载《人类简史》/);
+      assert.equal(els.get("driveSyncTransferPct").textContent, "40%");
+      assert.equal(els.get("driveSyncTransferBar").style.width, "40%");
+      assert.equal(els.get("driveSyncNowBtn").disabled, true);
+    } finally {
+      ctx.ui.__restore();
+    }
+  }
+
+  // 3. Paused manually
+  {
+    const ctx = await mountDriveSyncSettings({
+      snapshot: { state: "paused_manual", pendingOutboxCount: 2 },
+      config: { pausedManual: true },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveSyncStateBadge").textContent, "已暂停");
+      assert.equal(els.get("driveSyncStateBadge").dataset.state, "paused_manual");
+      assert.equal(els.get("driveSyncPauseBtn").textContent, "继续同步");
+      els.get("driveSyncPauseBtn").click();
+      await Promise.resolve();
+      assert.deepEqual(ctx.configCalls[0], { pausedManual: false });
+    } finally {
+      ctx.ui.__restore();
+    }
+  }
+
+  // 4. Offline
+  {
+    const ctx = await mountDriveSyncSettings({
+      snapshot: { state: "paused_offline", pendingOutboxCount: 1 },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveSyncStateBadge").textContent, "已离线");
+      assert.equal(els.get("driveSyncStateBadge").dataset.state, "paused_offline");
+      assert.equal(els.get("driveSyncNowBtn").disabled, true);
+      assert.equal(els.get("driveSyncCleanDesc").textContent, "离线状态下暂不可清理");
+      assert.equal(els.get("driveSyncCleanNowBtn").disabled, true);
+    } finally {
+      ctx.ui.__restore();
+    }
+  }
+
+  // 5. Auth expired
+  {
+    const ctx = await mountDriveSyncSettings({
+      snapshot: { state: "auth_expired", lastError: { message: "OAuth token expired" } },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveSyncStateBadge").textContent, "授权已失效");
+      assert.equal(els.get("driveSyncStateBadge").dataset.state, "auth_expired");
+      assert.equal(els.get("driveSyncErrorLine").hidden, false);
+      assert.equal(els.get("driveSyncErrorLine").textContent, "OAuth token expired");
+      assert.equal(els.get("driveSyncReconnectBtn").hidden, false);
+      assert.equal(els.get("driveSyncNowBtn").hidden, true);
+      assert.equal(els.get("driveSyncPauseBtn").hidden, true);
+      assert.equal(els.get("driveSyncAutoOptimizeGroup").classList.contains("is-muted"), true);
+      assert.equal(els.get("driveSyncCleanDesc").textContent, "请先重新登录 Google Drive");
+      assert.equal(els.get("driveSyncCleanNowBtn").disabled, true);
+    } finally {
+      ctx.ui.__restore();
+    }
+  }
+
+  // 6. Sync error
+  {
+    const ctx = await mountDriveSyncSettings({
+      snapshot: { state: "error", lastError: { message: "HTTP 503 服务暂不可用" } },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveSyncStateBadge").textContent, "同步异常");
+      assert.equal(els.get("driveSyncStateBadge").dataset.state, "error");
+      assert.equal(els.get("driveSyncErrorLine").hidden, false);
+      assert.equal(els.get("driveSyncErrorLine").textContent, "HTTP 503 服务暂不可用");
+      assert.equal(els.get("driveSyncNowBtn").hidden, false);
+      assert.equal(els.get("driveSyncNowBtn").disabled, false);
+    } finally {
+      ctx.ui.__restore();
+    }
+  }
+
+  // 7. Idle empty (nothing evictable)
+  {
+    const ctx = await mountDriveSyncSettings({
+      summary: {
+        localBooks: 3,
+        cloudBooks: 4,
+        localBytes: 12 * 1024 * 1024,
+        readingBytes: 12 * 1024 * 1024,
+        evictableBytes: 0,
+        localOnlyBytes: 0,
+        evictable: [],
+      },
+    });
+    try {
+      const els = ctx.elements;
+      assert.equal(els.get("driveSyncCleanDesc").textContent, "暂无可清理书籍");
+      assert.equal(els.get("driveSyncCleanNowBtn").disabled, true);
+      assert.equal(els.get("driveSyncCleanNowBtn").textContent, "立即清理…");
+    } finally {
+      ctx.ui.__restore();
+    }
   }
 });
 
@@ -294,7 +464,7 @@ test("enabling auto-offload from settings links download policy to on-demand wit
   }
 });
 
-test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filters, responsive CSS)", () => {
+test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filters, v2 settings, responsive CSS)", () => {
   const root = path.resolve(__dirname, "..");
   const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
   const html = read("index.html");
@@ -304,7 +474,7 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   const settingsCss = read("src/macos/settings-mac.css");
   const syncUi = read("src/shared/drive-sync/ui.ts");
 
-  // Shared markup IDs for filters, guide, strip, sheets, multi-bar, reader loading, settings pane
+  // Shared markup IDs for filters, guide, strip, sheets, multi-bar, reader loading, v2 settings pane
   for (const id of [
     'data-filter="downloaded"',
     'data-filter="cloud"',
@@ -327,16 +497,26 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
     'id="readerLoadingBar"',
     'id="readerLoadingSub"',
     'id="readerLoadingActions"',
+    'id="driveSyncEnabledSwitch"',
+    'id="driveAccountGroup"',
+    'id="driveConnectedPane"',
+    'id="driveSignedOutPane"',
+    'id="driveSyncErrorLine"',
+    'id="driveSyncReconnectBtn"',
+    'id="driveSyncSpaceStatsCard"',
+    'id="driveSyncSpaceTotal"',
+    'id="driveSyncSpaceBreakdown"',
+    'id="driveSyncCleanDesc"',
+    'id="driveSyncCleanNowBtn"',
+    'id="driveSyncAutoOptimizeGroup"',
     'id="driveSyncAutoOffloadSwitch"',
+    'id="driveSyncAutoOffloadOptions"',
     'id="driveSyncKeepDaysSelect"',
     'id="driveSyncKeepCountSelect"',
     'id="driveSyncDonePolicySelect"',
     'id="driveSyncUnstartedPolicySelect"',
     'id="driveSyncAutoDownloadSelect"',
     'id="driveSyncWifiOnlySwitch"',
-    'id="driveSyncCleanNowBtn"',
-    'id="driveSyncSpaceLegend"',
-    'id="driveSyncSpaceDisabledNote"',
   ]) {
     assert.ok(html.includes(id), `index.html must include ${id}`);
   }
@@ -346,9 +526,32 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.ok(!html.includes('id="annKindBtn"'), "annotation kind filter uses the topbar segmented control");
   assert.ok(mainTs.includes("annTopFilters") && mainTs.includes("annKindSeg") && mainTs.includes("annCountPill"));
   assert.ok(html.includes("仅在云端"), "sidebar smart list should use prototype label 仅在云端");
-  assert.ok(html.includes("本机书库存储占用"), "settings should include 本机书库存储占用 group");
-  assert.ok(html.includes("自动优化本机存储"), "settings should include 自动优化本机存储 group");
-  assert.ok(html.includes("按需下载与网络策略"), "settings should include 按需下载与网络策略 group");
+
+  // v2 Cloud Sync Settings structural & copy contracts
+  assert.match(html, /data-pane="sync"[^>]*>[\s\S]*?<h3 class="sp-heading">云同步<\/h3>/, "settings pane title must be unified as 云同步");
+  assert.ok(!html.includes("云同步与本地空间优化"), "old verbose heading must be removed");
+  assert.ok(
+    html.indexOf('id="driveSyncEnabledSwitch"') < html.indexOf('id="driveAccountGroup"'),
+    "top master switch must appear above Google Drive account card",
+  );
+  assert.ok(html.includes('<div class="sp-group-title">Google Drive</div>'));
+  assert.ok(html.includes('<div class="sp-group-title">本地空间</div>'));
+  assert.ok(html.includes('<div class="sp-group-title">自动空间优化</div>'));
+  assert.ok(html.includes("本机已用空间"));
+  assert.ok(html.includes("清理非在读书籍"));
+  for (const removed of [
+    "space-bar-track",
+    "driveSyncSpaceLegend",
+    "driveSyncSpaceDisabledNote",
+    "safety-card",
+    "四重数据安全红线",
+    "本机书库存储占用",
+    "自动优化本机存储",
+    "按需下载与网络策略",
+  ]) {
+    assert.ok(!html.includes(removed), `v2 settings must remove obsolete v1 element: ${removed}`);
+  }
+
   // Guide, strip, ribbon & reader loading text actions must use .cloud-btn rather than square icon .tb-btn
   assert.match(html, /id="autoOffloadGuide"[\s\S]*class="cloud-btn primary" id="autoOffloadGuideEnable"/);
   assert.match(html, /id="storageStrip"[\s\S]*class="cloud-btn primary" id="storageStripClean"/);
@@ -389,23 +592,27 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.match(mainTs, /className = `cloud-btn\$\{opts\.primary/);
   assert.match(mainTs, /label:\s*"从所有设备删除…",\s*danger:\s*true/);
 
-  // Settings UI references all controls and stats
+  // Settings UI references all v2 controls and stats
   for (const marker of [
+    "driveSyncEnabledSwitch",
+    "driveSyncReconnectBtn",
+    "driveSyncErrorLine",
     "driveSyncAutoOffloadSwitch",
+    "driveSyncAutoOffloadOptions",
     "driveSyncKeepDaysSelect",
     "driveSyncKeepCountSelect",
     "driveSyncDonePolicySelect",
     "driveSyncUnstartedPolicySelect",
     "driveSyncAutoDownloadSelect",
     "driveSyncWifiOnlySwitch",
+    "driveSyncCleanDesc",
     "driveSyncCleanNowBtn",
-    "driveSyncSpaceDisabledNote",
     "getSpaceOptimizationSnapshot",
   ]) {
     assert.ok(syncUi.includes(marker), `drive-sync/ui.ts must handle ${marker}`);
   }
 
-  // Shared + platform CSS: cloud card/sheet/storage styles, macOS overrides scoped in platform dir
+  // Shared + platform CSS: cloud card/sheet/v2 sync styles, macOS overrides scoped in platform dir
   for (const marker of [
     ".cloud-btn",
     ".status-ribbon",
@@ -418,7 +625,13 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
     ".storage-strip",
     ".verify-pill",
     ".cleanup-list",
-    ".safety-card",
+    ".sp-metric",
+    ".sync-account-row",
+    ".sync-avatar",
+    ".sync-meta-block",
+    ".sync-thin-bar",
+    ".sync-actions-row",
+    ".sync-text-btn",
     ".ann-cloud-tag",
     ".reader-loading.is-cloud-download",
     ".reader-loading-bar.is-determinate",
@@ -429,10 +642,10 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.ok(nativeCss.includes('html[data-desktop-chrome="macos"] .card-cloud-btn'));
   assert.ok(nativeCss.includes('html[data-desktop-chrome="macos"] .cloud-sheet'));
   assert.match(nativeCss, /html\[data-desktop-chrome="macos"\] \.card-progress\s*\{[^}]*height:\s*2px;[^}]*padding-top:\s*0;/);
-  assert.ok(settingsCss.includes("--mac-amber:"));
-  assert.ok(settingsCss.includes("--mac-purple:"));
-  assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .space-total'));
-  assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .safety-card'));
+  assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .sp-metric'));
+  assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .sync-avatar'));
+  assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .sync-actions-row'));
+  assert.ok(!settingsCss.includes(".safety-card"), "obsolete safety-card rule removed from settings-mac.css");
   assert.ok(!styles.includes('data-desktop-chrome="macos"'), "shared styles must not leak macOS scoping");
 
   // Shared layer must not sniff platform identifiers

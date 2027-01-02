@@ -1,5 +1,5 @@
 /**
- * Settings UI pane (`data-pane="sync"`) for Google Drive EPUB sync + local space optimization.
+ * Settings UI pane (`data-pane="sync"`) for Google Drive EPUB sync + local space optimization (v2).
  * Pure shared DOM logic; zero platform sniffing; safe DOM text construction.
  */
 import { isTauri } from "../../platform";
@@ -9,16 +9,40 @@ import type { DriveSyncConfig, SyncGlobalState, SyncStatusSnapshot } from "./typ
 import { DEFAULT_DRIVE_SYNC_CONFIG } from "./types";
 
 const STATE_LABEL: Record<SyncGlobalState, string> = {
-  disabled: "未开启同步",
+  disabled: "已关闭",
   signed_out: "未连接账号",
   idle: "已同步",
   syncing: "正在同步…",
-  paused_offline: "离线等待重连",
-  paused_manual: "已手动暂停",
-  auth_expired: "授权已失效，请重新登录",
-  quota_exceeded: "Google Drive 空间不足",
-  disk_full: "本机磁盘空间不足",
+  paused_offline: "已离线",
+  paused_manual: "已暂停",
+  auth_expired: "授权已失效",
+  quota_exceeded: "云盘空间不足",
+  disk_full: "本机磁盘不足",
   error: "同步异常",
+};
+
+interface SpaceSummaryLike {
+  localBytes: number;
+  localBooks: number;
+  cloudBooks: number;
+  readingBytes: number;
+  evictableBytes: number;
+  localOnlyBytes: number;
+  evictable: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
+  protected: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
+  localOnly: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
+}
+
+const EMPTY_SPACE_SUMMARY: SpaceSummaryLike = {
+  localBytes: 0,
+  localBooks: 0,
+  cloudBooks: 0,
+  readingBytes: 0,
+  evictableBytes: 0,
+  localOnlyBytes: 0,
+  evictable: [],
+  protected: [],
+  localOnly: [],
 };
 
 function fmtBytes(bytes: number | undefined): string {
@@ -35,11 +59,48 @@ function fmtDateTime(ms: number | undefined): string {
   }
 }
 
+function fmtSyncTime(ms: number | undefined): string {
+  if (!ms) return "尚未同步";
+  try {
+    const d = new Date(ms);
+    const now = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    if (d.toDateString() === now.toDateString()) return `${hh}:${mm}`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  } catch {
+    return fmtDateTime(ms);
+  }
+}
+
+function initialsOf(displayName?: string, email?: string): string {
+  const name = (displayName ?? "").trim();
+  if (name) {
+    const parts = name.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+    }
+    return name.slice(0, 2).toUpperCase();
+  }
+  const mail = (email ?? "").trim();
+  if (mail) return mail.slice(0, 2).toUpperCase();
+  return "GD";
+}
+
+function isBrowserOffline(): boolean {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
 let wired = false;
 let unsubStatus: (() => void) | null = null;
 let authInProgress = false;
 let byoAuthInProgress = false;
 let spaceStatsRequestSeq = 0;
+let lastSpaceSummary: SpaceSummaryLike | null = null;
 
 function el<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -79,17 +140,28 @@ function setPressed(id: string, pressed: boolean): void {
   if (node) node.setAttribute("aria-pressed", String(pressed));
 }
 
+function isSyncActive(snap: SyncStatusSnapshot, cfg: DriveSyncConfig): boolean {
+  return Boolean(isTauri && snap.auth.connected && cfg.enabled && snap.state !== "auth_expired");
+}
+
 function syncSpaceControlState(snap: SyncStatusSnapshot, cfg: DriveSyncConfig): void {
-  const connected = Boolean(snap.auth.connected && cfg.enabled);
-  setDisabled("driveSyncAutoOffloadSwitch", !isTauri || !connected);
-  setDisabled("driveSyncKeepDaysSelect", !isTauri || !connected);
-  setDisabled("driveSyncKeepCountSelect", !isTauri || !connected);
-  setDisabled("driveSyncDonePolicySelect", !isTauri || !connected);
-  setDisabled("driveSyncUnstartedPolicySelect", !isTauri || !connected);
-  setDisabled("driveSyncWifiOnlySwitch", !isTauri || !connected);
-  const note = el<HTMLElement>("driveSyncSpaceDisabledNote");
-  if (note) note.hidden = connected;
-  setPressed("driveSyncAutoOffloadSwitch", Boolean(cfg.autoOffloadEnabled));
+  const active = isSyncActive(snap, cfg);
+  const optGroup = el<HTMLElement>("driveSyncAutoOptimizeGroup");
+  if (optGroup) optGroup.classList?.toggle("is-muted", !active);
+
+  setDisabled("driveSyncAutoOffloadSwitch", !active);
+  setDisabled("driveSyncKeepDaysSelect", !active);
+  setDisabled("driveSyncKeepCountSelect", !active);
+  setDisabled("driveSyncDonePolicySelect", !active);
+  setDisabled("driveSyncUnstartedPolicySelect", !active);
+  setDisabled("driveSyncAutoDownloadSelect", !active);
+  setDisabled("driveSyncWifiOnlySwitch", !active);
+
+  const autoOn = Boolean(cfg.autoOffloadEnabled);
+  setPressed("driveSyncAutoOffloadSwitch", autoOn);
+  const subOptions = el<HTMLElement>("driveSyncAutoOffloadOptions");
+  if (subOptions) subOptions.hidden = !autoOn;
+
   setPressed("driveSyncWifiOnlySwitch", cfg.wifiOnlyAutoDownload !== false);
   const keepDays = el<HTMLSelectElement>("driveSyncKeepDaysSelect");
   if (keepDays) keepDays.value = String(cfg.keepReadingDays ?? 14);
@@ -103,60 +175,44 @@ function syncSpaceControlState(snap: SyncStatusSnapshot, cfg: DriveSyncConfig): 
   if (autoDlSel) autoDlSel.value = autoDownloadPolicyFromConfig(cfg);
 }
 
-function renderSpaceSummary(summary: {
-  localBytes: number;
-  localBooks: number;
-  cloudBooks: number;
-  readingBytes: number;
-  evictableBytes: number;
-  localOnlyBytes: number;
-  evictable: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
-  protected: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
-  localOnly: Array<{ book: { title: string; size: number }; evaluation: { reasonLabel: string } }>;
-}, connected: boolean): void {
-  const total = summary.localBytes;
+function renderSpaceSummary(
+  summary: SpaceSummaryLike,
+  snap: SyncStatusSnapshot,
+  cfg: DriveSyncConfig,
+): void {
+  lastSpaceSummary = summary;
   const totalEl = el<HTMLElement>("driveSyncSpaceTotal");
-  if (totalEl) totalEl.textContent = formatBytesCompact(total);
+  if (totalEl) totalEl.textContent = formatBytesCompact(summary.localBytes);
   const breakdown = el<HTMLElement>("driveSyncSpaceBreakdown");
   if (breakdown) {
-    breakdown.textContent = `本地已下载 ${summary.localBooks} 本 · 仅云端 ${summary.cloudBooks} 本（零正文占用）`;
+    breakdown.textContent = `已下载 ${summary.localBooks} 本 · 仅云端 ${summary.cloudBooks} 本`;
   }
-  const denominator = Math.max(1, total);
-  const barReading = el<HTMLElement>("driveSyncSpaceBarReading");
-  if (barReading) barReading.style.width = `${(summary.readingBytes / denominator) * 100}%`;
-  const barEvict = el<HTMLElement>("driveSyncSpaceBarEvictable");
-  if (barEvict) barEvict.style.width = `${(summary.evictableBytes / denominator) * 100}%`;
-  const barLocalOnly = el<HTMLElement>("driveSyncSpaceBarLocalOnly");
-  if (barLocalOnly) barLocalOnly.style.width = `${(summary.localOnlyBytes / denominator) * 100}%`;
-  const legend = el<HTMLElement>("driveSyncSpaceLegend");
-  if (legend) {
-    legend.replaceChildren();
-    const parts: Array<{ cls: string; text: string }> = [
-      { cls: "sb-reading", text: `在读与固定保留 ${formatBytesCompact(summary.readingBytes)}` },
-      { cls: "sb-evictable", text: `非在读可释放 ${formatBytesCompact(summary.evictableBytes)} (${summary.evictable.length} 本)` },
-      { cls: "sb-local-only", text: `本机唯一副本/待传 ${formatBytesCompact(summary.localOnlyBytes)}` },
-    ];
-    for (const part of parts) {
-      const span = document.createElement("span");
-      span.className = "storage-legend-item";
-      const dot = document.createElement("i");
-      dot.className = `sb-dot ${part.cls}`;
-      dot.setAttribute("aria-hidden", "true");
-      const label = document.createElement("span");
-      label.textContent = part.text;
-      span.append(dot, label);
-      legend.appendChild(span);
-    }
-  }
+
+  const cleanDesc = el<HTMLElement>("driveSyncCleanDesc");
   const cleanBtn = el<HTMLButtonElement>("driveSyncCleanNowBtn");
+  const offline = isBrowserOffline() || snap.state === "paused_offline";
+  const count = summary.evictable.length;
+
+  let descText: string;
+  let canClean = false;
+
+  if (!snap.auth.connected || !cfg.enabled) {
+    descText = "开启并连接云同步后可释放非在读书籍";
+  } else if (snap.state === "auth_expired") {
+    descText = "请先重新登录 Google Drive";
+  } else if (offline) {
+    descText = "离线状态下暂不可清理";
+  } else if (count > 0) {
+    descText = `可释放 ${fmtBytes(summary.evictableBytes)}（${count} 本）`;
+    canClean = isTauri;
+  } else {
+    descText = "暂无可清理书籍";
+  }
+
+  if (cleanDesc) cleanDesc.textContent = descText;
   if (cleanBtn) {
-    const count = summary.evictable.length;
-    cleanBtn.disabled = !connected || count === 0;
-    cleanBtn.textContent = !connected
-      ? "连接云同步后可清理"
-      : count > 0
-        ? `立即清理（释放 ${fmtBytes(summary.evictableBytes)}）`
-        : "暂无可清理书籍";
+    cleanBtn.disabled = !canClean;
+    cleanBtn.textContent = "立即清理…";
   }
 }
 
@@ -166,11 +222,10 @@ export async function refreshDriveSyncSpaceStats(): Promise<void> {
   const seq = ++spaceStatsRequestSeq;
   const snap = engine.getSnapshot();
   const cfg = normalizedConfig(engine.getConfig());
-  const connected = Boolean(snap.auth.connected && cfg.enabled && isTauri);
   try {
     const summary = await engine.getSpaceOptimizationSnapshot();
     if (seq !== spaceStatsRequestSeq) return;
-    renderSpaceSummary(summary as unknown as Parameters<typeof renderSpaceSummary>[0], connected);
+    renderSpaceSummary(summary as unknown as SpaceSummaryLike, snap, cfg);
   } catch {
     // Keep previous stats silently on failures (e.g. storage not ready).
   }
@@ -178,21 +233,36 @@ export async function refreshDriveSyncSpaceStats(): Promise<void> {
 
 function renderSnapshot(snap: SyncStatusSnapshot): void {
   const engine = getDriveSyncEngine();
+  const cfg = normalizedConfig(engine?.getConfig());
+  const builtin = engine?.getBuiltinClientInfo();
+  const usingByoClient = Boolean(cfg.customClientId) || byoAuthInProgress;
+  const offline = isBrowserOffline() || snap.state === "paused_offline";
+
   const statusEl = el<HTMLElement>("driveSyncStateBadge");
-  const accountEl = el<HTMLElement>("driveSyncAccountDesc");
+  const enabledSwitch = el<HTMLButtonElement>("driveSyncEnabledSwitch");
+  const enabledDesc = el<HTMLElement>("driveSyncEnabledDesc");
+  const connectedPane = el<HTMLElement>("driveConnectedPane");
+  const signedOutPane = el<HTMLElement>("driveSignedOutPane");
+  const avatarEl = el<HTMLElement>("driveSyncAvatar");
+  const accountNameEl = el<HTMLElement>("driveSyncAccountName");
+  const accountEmailEl = el<HTMLElement>("driveSyncAccountEmail");
+  const signedOutTitleEl = el<HTMLElement>("driveSyncSignedOutTitle");
+  const accountDescEl = el<HTMLElement>("driveSyncAccountDesc");
+  const errorLineEl = el<HTMLElement>("driveSyncErrorLine");
   const metaEl = el<HTMLElement>("driveSyncMetaDesc");
   const quotaWrap = el<HTMLElement>("driveSyncQuotaWrap");
   const quotaText = el<HTMLElement>("driveSyncQuotaText");
   const quotaFill = el<HTMLElement>("driveSyncQuotaFill");
   const transferWrap = el<HTMLElement>("driveSyncTransferWrap");
   const transferText = el<HTMLElement>("driveSyncTransferText");
+  const transferPct = el<HTMLElement>("driveSyncTransferPct");
   const transferBar = el<HTMLElement>("driveSyncTransferBar");
   const connectBtn = el<HTMLButtonElement>("driveSyncConnectBtn");
+  const reconnectBtn = el<HTMLButtonElement>("driveSyncReconnectBtn");
   const cancelBtn = el<HTMLButtonElement>("driveSyncCancelAuthBtn");
   const syncNowBtn = el<HTMLButtonElement>("driveSyncNowBtn");
   const pauseBtn = el<HTMLButtonElement>("driveSyncPauseBtn");
   const signOutBtn = el<HTMLButtonElement>("driveSyncSignOutBtn");
-  const enabledSwitch = el<HTMLButtonElement>("driveSyncEnabledSwitch");
   const builtinHint = el<HTMLElement>("driveSyncBuiltinHint");
   const byoDetails = el<HTMLElement>("driveSyncByoDetails");
   const noticesSection = el<HTMLElement>("driveSyncNoticesSection");
@@ -203,133 +273,225 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
 
   if (!statusEl) return;
 
-  statusEl.textContent = authInProgress ? "等待浏览器完成 Google 授权…" : STATE_LABEL[snap.state];
-  statusEl.dataset.state = authInProgress ? "syncing" : snap.state;
-
-  if (snap.auth.connected) {
-    const identity = snap.auth.email
-      ? `${snap.auth.displayName ? `${snap.auth.displayName} (` : ""}${snap.auth.email}${snap.auth.displayName ? ")" : ""}`
-      : snap.auth.displayName || `Google 账号 (${snap.auth.accountId ?? "已连接"})`;
-    const quota =
-      snap.auth.quotaUsageBytes !== undefined
-        ? snap.auth.quotaLimitBytes
-          ? ` · 云端已用 ${fmtBytes(snap.auth.quotaUsageBytes)} / ${fmtBytes(snap.auth.quotaLimitBytes)}`
-          : ` · 云端已用 ${fmtBytes(snap.auth.quotaUsageBytes)}`
-        : "";
-    if (accountEl) accountEl.textContent = `${identity}${quota}`;
-  } else {
-    if (accountEl) {
-      accountEl.textContent = isTauri
-        ? "未连接账号，数据仅保存在你的 Google Drive。"
-        : "浏览器预览模式暂不支持连接 Google Drive。";
-    }
-  }
-
-  if (metaEl) {
-    const showMeta = snap.auth.connected || Boolean(snap.lastSyncedAt) || Boolean(snap.lastError);
-    metaEl.hidden = !showMeta;
-    if (showMeta) {
-      const parts = [
-        `上次同步：${fmtDateTime(snap.lastSyncedAt)}`,
-        `待上传：${snap.pendingOutboxCount} 项`,
-      ];
-      if (snap.lastError) parts.push(`错误：${snap.lastError.message}`);
-      metaEl.textContent = parts.join(" · ");
-    } else {
-      metaEl.textContent = "";
-    }
-  }
-
-  if (quotaWrap && quotaText && quotaFill) {
-    if (snap.auth.connected && snap.auth.quotaUsageBytes !== undefined && snap.auth.quotaLimitBytes) {
-      const pct = Math.min(100, Math.max(1, (snap.auth.quotaUsageBytes / snap.auth.quotaLimitBytes) * 100));
-      quotaWrap.hidden = false;
-      quotaText.textContent = `已用 ${fmtBytes(snap.auth.quotaUsageBytes)} / ${fmtBytes(snap.auth.quotaLimitBytes)} (${pct.toFixed(pct < 10 ? 1 : 0)}%)`;
-      quotaFill.style.width = `${pct.toFixed(1)}%`;
-    } else {
-      quotaWrap.hidden = true;
-    }
-  }
-
-  if (transferWrap && transferText && transferBar) {
-    if (snap.activeTransfer) {
-      transferWrap.hidden = false;
-      const dir = snap.activeTransfer.direction === "upload" ? "上传" : "下载";
-      const pct =
-        snap.activeTransfer.totalBytes > 0
-          ? Math.min(100, Math.round((snap.activeTransfer.loadedBytes / snap.activeTransfer.totalBytes) * 100))
-          : 0;
-      transferText.textContent = `正在${dir}《${snap.activeTransfer.title}》 (${fmtBytes(snap.activeTransfer.loadedBytes)} / ${fmtBytes(snap.activeTransfer.totalBytes)}, ${pct}%)`;
-      transferBar.style.width = `${pct}%`;
-    } else {
-      transferWrap.hidden = true;
-    }
-  }
-
-  const cfg = normalizedConfig(engine?.getConfig());
-  const builtin = engine?.getBuiltinClientInfo();
-  const usingByoClient = Boolean(cfg.customClientId) || byoAuthInProgress;
-
-  if (byoDetails) {
-    byoDetails.hidden = Boolean(builtin?.configured) && !usingByoClient;
-  }
-
-  if (builtinHint) {
-    if (!isTauri) {
-      builtinHint.hidden = true;
-      builtinHint.textContent = "";
-    } else if (builtin?.configured) {
-      builtinHint.hidden = true;
-      builtinHint.textContent = "";
-    } else {
-      builtinHint.hidden = false;
-      builtinHint.textContent = "请在下方填写自定义 OAuth Client ID 后连接。";
-    }
-  }
-
-  if (connectBtn) {
-    connectBtn.hidden = snap.auth.connected && snap.state !== "auth_expired";
-    connectBtn.disabled = !isTauri || authInProgress;
-    connectBtn.textContent = snap.state === "auth_expired" ? "重新登录 Google" : "连接 Google Drive";
-  }
-  if (cancelBtn) {
-    cancelBtn.hidden = !authInProgress;
-  }
-  if (syncNowBtn) {
-    syncNowBtn.hidden = !snap.auth.connected;
-    syncNowBtn.disabled = !isTauri || snap.state === "syncing" || authInProgress;
-  }
-  if (pauseBtn) {
-    pauseBtn.hidden = !snap.auth.connected || !cfg.enabled;
-    pauseBtn.textContent = cfg.pausedManual ? "继续同步" : "暂停同步";
-  }
-  if (signOutBtn) {
-    signOutBtn.hidden = !snap.auth.connected;
-    signOutBtn.disabled = authInProgress;
-  }
+  // 1. Top master switch
   if (enabledSwitch) {
     enabledSwitch.setAttribute("aria-pressed", String(Boolean(cfg.enabled)));
     enabledSwitch.disabled = !isTauri;
   }
+  if (enabledDesc) {
+    enabledDesc.textContent = cfg.enabled
+      ? "关闭后保留本地书籍与批注"
+      : "已关闭 · 仅使用本机书库，不影响本地书籍与批注";
+  }
+
+  // 2. Google Drive Account & Status Card
+  if (connectedPane) connectedPane.hidden = !snap.auth.connected;
+  if (signedOutPane) signedOutPane.hidden = snap.auth.connected;
+
+  if (snap.auth.connected) {
+    if (avatarEl) avatarEl.textContent = initialsOf(snap.auth.displayName, snap.auth.email);
+    const hasName = Boolean(snap.auth.displayName?.trim());
+    const hasEmail = Boolean(snap.auth.email?.trim());
+    if (accountNameEl) {
+      accountNameEl.textContent = hasName
+        ? snap.auth.displayName!.trim()
+        : hasEmail
+          ? snap.auth.email!.trim()
+          : `Google 账号 (${snap.auth.accountId ?? "已连接"})`;
+    }
+    if (accountEmailEl) {
+      const showSubEmail = hasName && hasEmail;
+      accountEmailEl.hidden = !showSubEmail;
+      accountEmailEl.textContent = showSubEmail ? snap.auth.email!.trim() : "";
+    }
+
+    if (errorLineEl) {
+      errorLineEl.hidden = true;
+      errorLineEl.textContent = "";
+    }
+    if (transferWrap) transferWrap.hidden = true;
+    if (reconnectBtn) reconnectBtn.hidden = true;
+    if (syncNowBtn) syncNowBtn.hidden = false;
+    if (pauseBtn) pauseBtn.hidden = false;
+    if (signOutBtn) {
+      signOutBtn.hidden = false;
+      signOutBtn.disabled = authInProgress;
+    }
+    if (connectBtn) connectBtn.hidden = true;
+    if (cancelBtn) cancelBtn.hidden = !authInProgress;
+    if (builtinHint) {
+      builtinHint.hidden = true;
+      builtinHint.textContent = "";
+    }
+    if (byoDetails) byoDetails.hidden = true;
+
+    const lastSyncText = snap.lastSyncedAt ? `上次同步 ${fmtSyncTime(snap.lastSyncedAt)}` : "尚未同步";
+    const pendingText = `待上传 ${snap.pendingOutboxCount} 项`;
+    if (metaEl) metaEl.hidden = false;
+
+    if (authInProgress) {
+      statusEl.textContent = "等待授权…";
+      statusEl.dataset.state = "syncing";
+      if (syncNowBtn) syncNowBtn.disabled = true;
+      if (pauseBtn) pauseBtn.disabled = true;
+      if (metaEl) metaEl.textContent = "正在浏览器中完成 Google 授权…";
+    } else if (!cfg.enabled) {
+      statusEl.textContent = "已关闭";
+      statusEl.dataset.state = "disabled";
+      if (syncNowBtn) syncNowBtn.hidden = true;
+      if (pauseBtn) pauseBtn.hidden = true;
+      if (metaEl) metaEl.textContent = lastSyncText;
+    } else if (snap.state === "auth_expired") {
+      statusEl.textContent = "授权已失效";
+      statusEl.dataset.state = "auth_expired";
+      if (errorLineEl) {
+        errorLineEl.hidden = false;
+        errorLineEl.textContent = snap.lastError?.message || "Google 授权已过期，请重新登录以恢复同步。";
+      }
+      if (reconnectBtn) {
+        reconnectBtn.hidden = false;
+        reconnectBtn.disabled = !isTauri || authInProgress;
+      }
+      if (syncNowBtn) syncNowBtn.hidden = true;
+      if (pauseBtn) pauseBtn.hidden = true;
+      if (metaEl) metaEl.textContent = `${lastSyncText} · ${pendingText}`;
+    } else if (snap.state === "error" || snap.state === "quota_exceeded" || snap.state === "disk_full") {
+      statusEl.textContent = STATE_LABEL[snap.state];
+      statusEl.dataset.state = snap.state;
+      if (errorLineEl) {
+        errorLineEl.hidden = false;
+        errorLineEl.textContent = snap.lastError?.message || STATE_LABEL[snap.state];
+      }
+      if (syncNowBtn) syncNowBtn.disabled = !isTauri || authInProgress;
+      if (pauseBtn) {
+        pauseBtn.disabled = !isTauri;
+        pauseBtn.textContent = cfg.pausedManual ? "继续同步" : "暂停同步";
+      }
+      if (metaEl) metaEl.textContent = `${lastSyncText} · ${pendingText}`;
+    } else if (offline) {
+      statusEl.textContent = "已离线";
+      statusEl.dataset.state = "paused_offline";
+      if (syncNowBtn) syncNowBtn.disabled = true;
+      if (pauseBtn) {
+        pauseBtn.disabled = !isTauri;
+        pauseBtn.textContent = cfg.pausedManual ? "继续同步" : "暂停同步";
+      }
+      if (metaEl) metaEl.textContent = `等待恢复网络 · ${pendingText}`;
+    } else if (snap.state === "syncing" || Boolean(snap.activeTransfer)) {
+      statusEl.textContent = "正在同步…";
+      statusEl.dataset.state = "syncing";
+      if (syncNowBtn) syncNowBtn.disabled = true;
+      if (pauseBtn) {
+        pauseBtn.disabled = !isTauri;
+        pauseBtn.textContent = "暂停同步";
+      }
+      if (metaEl) metaEl.textContent = `同步进行中 · ${pendingText}`;
+      if (snap.activeTransfer && transferWrap && transferText && transferBar) {
+        transferWrap.hidden = false;
+        const dir = snap.activeTransfer.direction === "upload" ? "上传" : "下载";
+        const pct = snap.activeTransfer.totalBytes > 0
+          ? Math.min(100, Math.round((snap.activeTransfer.loadedBytes / snap.activeTransfer.totalBytes) * 100))
+          : 0;
+        transferText.textContent = `正在${dir}《${snap.activeTransfer.title}》(${fmtBytes(snap.activeTransfer.loadedBytes)} / ${fmtBytes(snap.activeTransfer.totalBytes)})`;
+        if (transferPct) transferPct.textContent = `${pct}%`;
+        transferBar.style.width = `${pct}%`;
+      }
+    } else if (snap.state === "paused_manual" || cfg.pausedManual) {
+      statusEl.textContent = "已暂停";
+      statusEl.dataset.state = "paused_manual";
+      if (syncNowBtn) syncNowBtn.disabled = !isTauri || authInProgress;
+      if (pauseBtn) {
+        pauseBtn.disabled = !isTauri;
+        pauseBtn.textContent = "继续同步";
+      }
+      if (metaEl) metaEl.textContent = `${lastSyncText} · ${pendingText}`;
+    } else {
+      statusEl.textContent = "已同步";
+      statusEl.dataset.state = "idle";
+      if (syncNowBtn) syncNowBtn.disabled = !isTauri || authInProgress;
+      if (pauseBtn) {
+        pauseBtn.disabled = !isTauri;
+        pauseBtn.textContent = "暂停同步";
+      }
+      if (metaEl) metaEl.textContent = `${lastSyncText} · ${pendingText}`;
+    }
+
+    // Deduplicated Google Drive quota bar & label
+    if (quotaText && quotaWrap && quotaFill) {
+      if (snap.auth.quotaUsageBytes !== undefined && snap.auth.quotaLimitBytes) {
+        const pct = Math.min(100, Math.max(2, (snap.auth.quotaUsageBytes / snap.auth.quotaLimitBytes) * 100));
+        quotaText.hidden = false;
+        quotaText.textContent = `云盘 ${fmtBytes(snap.auth.quotaUsageBytes)} / ${fmtBytes(snap.auth.quotaLimitBytes)}`;
+        quotaWrap.hidden = false;
+        quotaFill.style.width = `${pct.toFixed(1)}%`;
+      } else if (snap.auth.quotaUsageBytes !== undefined) {
+        quotaText.hidden = false;
+        quotaText.textContent = `云盘已用 ${fmtBytes(snap.auth.quotaUsageBytes)}`;
+        quotaWrap.hidden = true;
+      } else {
+        quotaText.hidden = true;
+        quotaWrap.hidden = true;
+      }
+    }
+  } else {
+    // Disconnected layout
+    statusEl.textContent = authInProgress ? "等待浏览器完成 Google 授权…" : STATE_LABEL[snap.state];
+    statusEl.dataset.state = authInProgress ? "syncing" : snap.state;
+    if (signedOutTitleEl) {
+      signedOutTitleEl.textContent = authInProgress ? "等待浏览器完成 Google 授权…" : "未连接账号";
+    }
+    if (accountDescEl) {
+      accountDescEl.textContent = isTauri
+        ? "仅访问 Google Drive 中的 TauriView 目录"
+        : "浏览器预览模式暂不支持连接 Google Drive";
+    }
+    if (metaEl) {
+      const showMeta = Boolean(snap.lastSyncedAt) || Boolean(snap.lastError);
+      metaEl.hidden = !showMeta;
+      metaEl.textContent = showMeta && snap.lastError ? `错误：${snap.lastError.message}` : "";
+    }
+    if (quotaText) quotaText.hidden = true;
+    if (quotaWrap) quotaWrap.hidden = true;
+    if (transferWrap) transferWrap.hidden = true;
+    if (errorLineEl) errorLineEl.hidden = true;
+    if (connectBtn) {
+      connectBtn.hidden = false;
+      connectBtn.disabled = !isTauri || authInProgress;
+      connectBtn.textContent = "连接 Google Drive";
+    }
+    if (cancelBtn) cancelBtn.hidden = !authInProgress;
+    if (reconnectBtn) reconnectBtn.hidden = true;
+    if (syncNowBtn) syncNowBtn.hidden = true;
+    if (pauseBtn) pauseBtn.hidden = true;
+    if (signOutBtn) signOutBtn.hidden = true;
+
+    if (byoDetails) {
+      byoDetails.hidden = Boolean(builtin?.configured) && !usingByoClient;
+    }
+    if (builtinHint) {
+      if (!isTauri || builtin?.configured) {
+        builtinHint.hidden = true;
+        builtinHint.textContent = "";
+      } else {
+        builtinHint.hidden = false;
+        builtinHint.textContent = "请在下方填写自定义 OAuth Client ID 后连接。";
+      }
+    }
+  }
+
   if (byoClientInput && cfg.customClientId && !byoClientInput.value) {
     byoClientInput.value = cfg.customClientId;
   }
 
+  // 3. Auto optimization controls & 4. Local storage summary
   syncSpaceControlState(snap, cfg);
-  if (snap.auth.connected && cfg.enabled && isTauri) {
-    void refreshDriveSyncSpaceStats();
+  if (lastSpaceSummary) {
+    renderSpaceSummary(lastSpaceSummary, snap, cfg);
   } else {
-    renderSpaceSummary({
-      localBytes: 0,
-      localBooks: 0,
-      cloudBooks: 0,
-      readingBytes: 0,
-      evictableBytes: 0,
-      localOnlyBytes: 0,
-      evictable: [],
-      protected: [],
-      localOnly: [],
-    }, false);
+    renderSpaceSummary(EMPTY_SPACE_SUMMARY, snap, cfg);
+  }
+  if (isTauri && typeof engine?.getSpaceOptimizationSnapshot === "function") {
+    void refreshDriveSyncSpaceStats();
   }
 
   // Render active notices
@@ -481,6 +643,7 @@ function updateConfigSafely(patch: Partial<DriveSyncConfig>): void {
   const engine = getDriveSyncEngine();
   if (!engine || typeof engine.updateConfig !== "function") return;
   void engine.updateConfig(patch).then(() => {
+    renderSnapshot(engine.getSnapshot());
     void refreshDriveSyncSpaceStats();
   });
 }
@@ -527,6 +690,9 @@ export function initDriveSyncSettings(): void {
   el<HTMLButtonElement>("driveSyncConnectBtn")?.addEventListener("click", () => {
     void startConnect(false);
   });
+  el<HTMLButtonElement>("driveSyncReconnectBtn")?.addEventListener("click", () => {
+    void startConnect(false);
+  });
   el<HTMLButtonElement>("driveSyncByoConnectBtn")?.addEventListener("click", () => {
     void startConnect(true);
   });
@@ -543,7 +709,7 @@ export function initDriveSyncSettings(): void {
     const engine = getDriveSyncEngine();
     if (!engine) return;
     const paused = Boolean(engine.getConfig().pausedManual);
-    void engine.updateConfig({ pausedManual: !paused });
+    updateConfigSafely({ pausedManual: !paused });
   });
   el<HTMLButtonElement>("driveSyncSignOutBtn")?.addEventListener("click", () => {
     if (!window.confirm("确认退出 Google Drive 并撤销本机授权？\n本地已下载的所有电子书、批注与阅读记录均会完整保留。")) {
@@ -554,8 +720,14 @@ export function initDriveSyncSettings(): void {
   el<HTMLButtonElement>("driveSyncEnabledSwitch")?.addEventListener("click", () => {
     const engine = getDriveSyncEngine();
     if (!engine) return;
-    const next = !engine.getConfig().enabled;
-    void engine.updateConfig({ enabled: next, pausedManual: false });
+    const snap = engine.getSnapshot();
+    const cfg = normalizedConfig(engine.getConfig());
+    if (!snap.auth.connected && !cfg.enabled) {
+      dispatchCloudToast("请先连接 Google Drive 账号");
+      return;
+    }
+    const next = !cfg.enabled;
+    updateConfigSafely({ enabled: next, pausedManual: false });
   });
 
   // Space optimization controls
@@ -606,6 +778,15 @@ export function initDriveSyncSettings(): void {
     const mb = Number((e.target as HTMLSelectElement).value);
     updateConfigSafely({ autoDownloadMaxMb: Number.isFinite(mb) ? mb : 50 });
   });
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onNetChange = () => {
+      const engine = getDriveSyncEngine();
+      if (engine) renderSnapshot(engine.getSnapshot());
+    };
+    window.addEventListener("online", onNetChange);
+    window.addEventListener("offline", onNetChange);
+  }
 }
 
 export async function refreshDriveSyncSettings(): Promise<void> {

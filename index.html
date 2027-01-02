@@ -481,189 +481,195 @@
         </div>
 
         <div class="sp-pane" data-pane="sync" hidden>
-          <h3 class="sp-heading">云同步与本地空间优化</h3>
-          <p class="sp-note">书籍已通过 Google Drive 校验同步后，可自动或手动释放非在读书籍的本地正文占用；封面、进度、批注、书签与阅读统计始终保留在本地，仅访问 <code>TauriView</code> 目录。</p>
+          <h3 class="sp-heading">云同步</h3>
 
-          <div class="sp-group-title">Google Drive 同步状态</div>
-          <div class="drive-sync-card">
-            <div class="drive-sync-head">
-              <div>
-                <div class="sp-label">Google Drive 账号</div>
-                <div class="sp-desc" id="driveSyncAccountDesc">未连接账号，数据仅保存在你的 Google Drive。</div>
-              </div>
-              <span class="drive-sync-badge" id="driveSyncStateBadge" data-state="signed_out">未连接账号</span>
-            </div>
-            <div class="sp-desc" id="driveSyncMetaDesc" hidden></div>
-            <div class="drive-sync-quota" id="driveSyncQuotaWrap" hidden>
-              <div class="drive-sync-quota-head">
-                <span>Google Drive 存储空间</span>
-                <span id="driveSyncQuotaText"></span>
-              </div>
-              <div class="drive-sync-quota-bar"><i id="driveSyncQuotaFill"></i></div>
-            </div>
-            <div class="sp-desc" id="driveSyncBuiltinHint" hidden></div>
-            <div class="drive-sync-transfer" id="driveSyncTransferWrap" hidden>
-              <div class="sp-desc" id="driveSyncTransferText"></div>
-              <div class="drive-sync-progress"><i id="driveSyncTransferBar"></i></div>
-            </div>
-            <div class="drive-sync-actions">
-              <button class="sp-btn export-save" id="driveSyncConnectBtn" type="button">连接 Google Drive</button>
-              <button class="sp-btn" id="driveSyncCancelAuthBtn" type="button" hidden>取消授权</button>
-              <button class="sp-btn" id="driveSyncNowBtn" type="button" hidden>立即同步</button>
-              <button class="sp-btn" id="driveSyncPauseBtn" type="button" hidden>暂停同步</button>
-              <button class="sp-btn" id="driveSyncSignOutBtn" type="button" hidden>退出并撤销授权</button>
-            </div>
-          </div>
-
+          <!-- 1. 总开关置顶 -->
           <div class="sp-group">
             <div class="sp-row">
               <div class="sp-text">
                 <div class="sp-label">启用云同步</div>
-                <div class="sp-desc">关闭后保留所有本地书籍与批注，仅暂停自动同步</div>
+                <div class="sp-desc" id="driveSyncEnabledDesc">关闭后保留本地书籍与批注</div>
               </div>
               <button class="sp-switch" id="driveSyncEnabledSwitch" type="button" aria-pressed="false"><i></i></button>
             </div>
           </div>
 
-          <div class="drive-sync-space" id="driveSyncSpaceSection">
-            <div class="space-disabled-banner" id="driveSyncSpaceDisabledNote" hidden>连接 Google Drive 并启用云同步后，可在此自动或手动释放已校验上云的非在读书籍正文。</div>
-
-            <div class="sp-group-title">本机书库存储占用</div>
-            <div class="sp-group" id="driveSyncSpaceStatsCard">
-              <div class="storage-viz">
-                <div class="storage-viz-head">
-                  <div>
-                    <div class="sp-label">本机已下载书籍正文</div>
-                    <div class="sp-desc" id="driveSyncSpaceBreakdown">统计中…</div>
+          <!-- 2. Google Drive 账号、同步状态、云盘容量与操作 -->
+          <div class="sp-group-title">Google Drive</div>
+          <div class="sp-group" id="driveAccountGroup">
+            <div id="driveConnectedPane" hidden>
+              <div class="sync-account-row">
+                <div class="sync-account-left">
+                  <div class="sync-avatar" id="driveSyncAvatar" aria-hidden="true">GD</div>
+                  <div class="sp-text">
+                    <div class="sp-label" id="driveSyncAccountName">Google 账号</div>
+                    <div class="sp-desc" id="driveSyncAccountEmail"></div>
                   </div>
-                  <div class="space-total" id="driveSyncSpaceTotal">0 B</div>
                 </div>
-                <div class="space-bar-track" aria-hidden="true">
-                  <div class="sb-seg sb-reading" id="driveSyncSpaceBarReading"></div>
-                  <div class="sb-seg sb-evictable" id="driveSyncSpaceBarEvictable"></div>
-                  <div class="sb-seg sb-local-only" id="driveSyncSpaceBarLocalOnly"></div>
-                </div>
-                <div class="storage-legend" id="driveSyncSpaceLegend"></div>
+                <span class="drive-sync-badge" id="driveSyncStateBadge" data-state="signed_out">未连接账号</span>
               </div>
-              <div class="sp-row">
-                <div class="sp-text">
-                  <div class="sp-label">手动清理非在读书籍</div>
-                  <div class="sp-desc">预览将释放的本地文件清单，受保护的在读书与仅本机 PDF 会自动跳过</div>
+
+              <div class="sync-meta-block" id="driveSyncMetaBlock">
+                <div class="sync-inline-error" id="driveSyncErrorLine" hidden></div>
+                <div class="drive-sync-transfer" id="driveSyncTransferWrap" hidden>
+                  <div class="sync-meta-line">
+                    <span id="driveSyncTransferText"></span>
+                    <span id="driveSyncTransferPct"></span>
+                  </div>
+                  <div class="sync-thin-bar"><i id="driveSyncTransferBar"></i></div>
                 </div>
-                <button class="sp-btn export-save" id="driveSyncCleanNowBtn" type="button">暂无可清理书籍</button>
+                <div class="sync-meta-line">
+                  <span id="driveSyncMetaDesc" hidden></span>
+                  <span id="driveSyncQuotaText" hidden></span>
+                </div>
+                <div class="sync-thin-bar" id="driveSyncQuotaWrap" hidden><i id="driveSyncQuotaFill"></i></div>
+              </div>
+
+              <div class="sync-actions-row">
+                <div class="sync-actions-left">
+                  <button class="sp-btn export-save" id="driveSyncReconnectBtn" type="button" hidden>重新登录</button>
+                  <button class="sp-btn" id="driveSyncNowBtn" type="button" hidden>立即同步</button>
+                  <button class="sp-btn" id="driveSyncPauseBtn" type="button" hidden>暂停同步</button>
+                </div>
+                <button class="sync-text-btn danger" id="driveSyncSignOutBtn" type="button" hidden>退出并撤销授权</button>
               </div>
             </div>
 
-            <div class="sp-group-title">自动优化本机存储</div>
-            <div class="sp-group">
-              <div class="sp-row">
-                <div class="sp-text">
-                  <div class="sp-label">同步完成后自动释放非在读本地文件</div>
-                  <div class="sp-desc">仅在确认 Google Drive 云端副本 SHA-256 与大小一致后释放；书架卡片照常显示并带云朵图标（默认关闭）</div>
+            <div id="driveSignedOutPane">
+              <div class="sync-account-row">
+                <div class="sync-account-left">
+                  <div class="sync-avatar is-off" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+                  </div>
+                  <div class="sp-text">
+                    <div class="sp-label" id="driveSyncSignedOutTitle">未连接账号</div>
+                    <div class="sp-desc" id="driveSyncAccountDesc">仅访问 Google Drive 中的 TauriView 目录</div>
+                  </div>
                 </div>
-                <button class="sp-switch" id="driveSyncAutoOffloadSwitch" type="button" aria-pressed="false"><i></i></button>
+                <div class="sync-actions-left">
+                  <button class="sp-btn export-save" id="driveSyncConnectBtn" type="button">连接 Google Drive</button>
+                  <button class="sp-btn" id="driveSyncCancelAuthBtn" type="button" hidden>取消授权</button>
+                </div>
               </div>
+              <div class="sync-builtin-hint sp-desc" id="driveSyncBuiltinHint" hidden></div>
+              <details class="sync-byo-details" id="driveSyncByoDetails" hidden>
+                <summary>自定义 OAuth Client（可选）</summary>
+                <div class="sync-byo-grid">
+                  <input id="driveSyncByoClientId" class="sp-input" placeholder="Google OAuth Client ID（*.apps.googleusercontent.com）" autocomplete="off" spellcheck="false" />
+                  <input id="driveSyncByoClientSecret" class="sp-input" type="password" placeholder="Client Secret（可选）" autocomplete="off" spellcheck="false" />
+                  <button class="sp-btn" id="driveSyncByoConnectBtn" type="button">连接</button>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <!-- 3. 本地空间（极简两行） -->
+          <div class="sp-group-title">本地空间</div>
+          <div class="sp-group" id="driveSyncSpaceStatsCard">
+            <div class="sp-row">
+              <div class="sp-text">
+                <div class="sp-label">本机已用空间</div>
+                <div class="sp-desc" id="driveSyncSpaceBreakdown">已下载 0 本 · 仅云端 0 本</div>
+              </div>
+              <div class="sp-metric" id="driveSyncSpaceTotal">0 B</div>
+            </div>
+            <div class="sp-row">
+              <div class="sp-text">
+                <div class="sp-label">清理非在读书籍</div>
+                <div class="sp-desc" id="driveSyncCleanDesc">开启并连接云同步后可释放非在读书籍</div>
+              </div>
+              <button class="sp-btn export-save" id="driveSyncCleanNowBtn" type="button" disabled>立即清理…</button>
+            </div>
+          </div>
+
+          <!-- 4. 自动空间优化（精简可折叠） -->
+          <div class="sp-group-title">自动空间优化</div>
+          <div class="sp-group" id="driveSyncAutoOptimizeGroup">
+            <div class="sp-row">
+              <div class="sp-text">
+                <div class="sp-label">自动释放非在读本地文件</div>
+                <div class="sp-desc">云端校验后释放正文，保留封面、进度与批注</div>
+              </div>
+              <button class="sp-switch" id="driveSyncAutoOffloadSwitch" type="button" aria-pressed="false"><i></i></button>
+            </div>
+            <div class="sp-subrows" id="driveSyncAutoOffloadOptions" hidden>
               <div class="sp-row">
                 <div class="sp-text">
-                  <div class="sp-label">保留活跃在读书籍</div>
-                  <div class="sp-desc">在此天数内阅读过的「正在阅读」书籍始终保留在本地</div>
+                  <div class="sp-label">保留最近阅读</div>
                 </div>
                 <select id="driveSyncKeepDaysSelect" class="sp-select">
-                  <option value="7">最近 7 天</option>
-                  <option value="14" selected>最近 14 天（推荐）</option>
-                  <option value="30">最近 30 天</option>
-                  <option value="60">最近 60 天</option>
+                  <option value="7">7 天</option>
+                  <option value="14" selected>14 天（推荐）</option>
+                  <option value="30">30 天</option>
+                  <option value="60">60 天</option>
                 </select>
               </div>
               <div class="sp-row">
                 <div class="sp-text">
-                  <div class="sp-label">保底保留最近阅读本数</div>
-                  <div class="sp-desc">即使超过保留天数，最近读过的这几本在读书也不会被自动释放</div>
+                  <div class="sp-label">最少保留在读</div>
                 </div>
                 <select id="driveSyncKeepCountSelect" class="sp-select">
-                  <option value="0">不限（仅按天数）</option>
-                  <option value="3" selected>最近 3 本（推荐）</option>
-                  <option value="5">最近 5 本</option>
-                  <option value="10">最近 10 本</option>
+                  <option value="0">不限</option>
+                  <option value="3" selected>3 本（推荐）</option>
+                  <option value="5">5 本</option>
+                  <option value="10">10 本</option>
                 </select>
               </div>
               <div class="sp-row">
                 <div class="sp-text">
-                  <div class="sp-label">已读完的书籍</div>
-                  <div class="sp-desc">读完且云同步校验完成后如何处理本地正文</div>
+                  <div class="sp-label">已读完书籍</div>
                 </div>
                 <select id="driveSyncDonePolicySelect" class="sp-select">
-                  <option value="after_sync" selected>同步后自动释放（推荐）</option>
-                  <option value="after_7d">保留 7 天后释放</option>
-                  <option value="keep_local">始终保留在本地</option>
+                  <option value="after_sync" selected>同步后释放</option>
+                  <option value="after_7d">保留 7 天</option>
+                  <option value="keep_local">始终保留</option>
                 </select>
               </div>
               <div class="sp-row">
                 <div class="sp-text">
-                  <div class="sp-label">未开始阅读的书籍</div>
-                  <div class="sp-desc">保留 24 小时冷却期，防止刚导入的新书立刻被释放</div>
+                  <div class="sp-label">未开始书籍</div>
                 </div>
                 <select id="driveSyncUnstartedPolicySelect" class="sp-select">
-                  <option value="after_24h" selected>上传 24 小时后释放（推荐）</option>
+                  <option value="after_24h" selected>24 小时后释放</option>
                   <option value="after_7d">7 天后释放</option>
-                  <option value="keep_local">始终保留在本地</option>
+                  <option value="keep_local">始终保留</option>
                 </select>
               </div>
             </div>
-
-            <div class="sp-group-title">按需下载与网络策略</div>
-            <div class="sp-group">
-              <div class="sp-row">
-                <div class="sp-text">
-                  <div class="sp-label">云端新书自动下载策略</div>
-                  <div class="sp-desc">开启自动空间优化后建议设为「仅按需下载」，避免新书下载后又被自动释放</div>
-                </div>
-                <select id="driveSyncAutoDownloadSelect" class="sp-select">
-                  <option value="on_demand">仅按需下载（推荐）</option>
-                  <option value="reading_only">仅自动下载在读书</option>
-                  <option value="up_to_50mb" selected>≤ 50 MB 自动下载</option>
-                  <option value="all">全部自动下载</option>
-                </select>
+            <div class="sp-row">
+              <div class="sp-text">
+                <div class="sp-label">云端新书</div>
               </div>
-              <div class="sp-row">
-                <div class="sp-text">
-                  <div class="sp-label">仅在非计量网络（Wi-Fi / 有线）自动下载</div>
-                  <div class="sp-desc">连接个人热点或计量网络时暂停后台自动下载；主动点击书本阅读仍可下载</div>
-                </div>
-                <button class="sp-switch" id="driveSyncWifiOnlySwitch" type="button" aria-pressed="true"><i></i></button>
-              </div>
+              <select id="driveSyncAutoDownloadSelect" class="sp-select">
+                <option value="on_demand">仅按需下载</option>
+                <option value="reading_only">仅自动下载在读书</option>
+                <option value="up_to_50mb" selected>≤ 50 MB 自动下载</option>
+                <option value="all">全部自动下载</option>
+              </select>
             </div>
-
-            <div class="safety-card">
-              <strong>四重数据安全红线：</strong>① 仅在确认 Google Drive 存在非回收站副本且远端 <code>SHA-256</code> 与文件大小一致后才允许释放；② 待上传、未同步或本机唯一副本（含当前仅本机存储的 PDF）<strong>绝不释放</strong>；③ 释放仅删电子书大文件，<strong>永不删除封面、进度、批注、书签与统计</strong>；④ 本机留存状态仅存于当前设备，不影响你的 Windows / 其他 Mac 设备。
+            <div class="sp-row">
+              <div class="sp-text">
+                <div class="sp-label">仅非计量网络自动下载</div>
+                <div class="sp-desc">热点下暂停后台下载，手动点击仍可下载</div>
+              </div>
+              <button class="sp-switch" id="driveSyncWifiOnlySwitch" type="button" aria-pressed="true"><i></i></button>
             </div>
           </div>
 
           <div class="drive-sync-section" id="driveSyncNoticesSection" hidden>
-            <div class="sp-label">同步提示与冲突</div>
+            <div class="sp-group-title">同步提示与冲突</div>
             <div id="driveSyncNoticesList" class="drive-sync-list"></div>
           </div>
 
           <div class="drive-sync-section" id="driveSyncDevicesSection" hidden>
-            <div class="sp-label">已同步设备</div>
-            <div class="sp-desc">不再使用的旧设备可在此标记停用。</div>
+            <div class="sp-group-title">已同步设备</div>
             <div id="driveSyncDevicesList" class="drive-sync-list"></div>
           </div>
 
           <div class="drive-sync-section" id="driveSyncBackupsSection" hidden>
-            <div class="sp-label">同步前备份与回滚</div>
+            <div class="sp-group-title">同步前备份与回滚</div>
             <div id="driveSyncBackupsList" class="drive-sync-list"></div>
           </div>
-
-          <details class="drive-sync-advanced" id="driveSyncByoDetails" hidden>
-            <summary>自定义 Google OAuth Client</summary>
-            <p class="sp-desc">填写自己的桌面应用 OAuth Client ID（Client Secret 可选，凭据仅存于系统钥匙串）。</p>
-            <div class="drive-sync-byo-grid">
-              <input id="driveSyncByoClientId" class="sp-input" placeholder="Google OAuth Client ID（*.apps.googleusercontent.com）" autocomplete="off" spellcheck="false" />
-              <input id="driveSyncByoClientSecret" class="sp-input" type="password" placeholder="Client Secret（可选）" autocomplete="off" spellcheck="false" />
-              <button class="sp-btn" id="driveSyncByoConnectBtn" type="button">使用自定义 Client 连接</button>
-            </div>
-          </details>
         </div>
 
         <div class="sp-pane" data-pane="export" hidden>

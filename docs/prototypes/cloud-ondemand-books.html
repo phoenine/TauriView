@@ -1530,9 +1530,10 @@ button, input, select {
   padding: 22px clamp(20px, 4vw, 44px) 56px;
 }
 .settings-pane { max-width: 680px; margin: 0 auto; }
-.sp-title { font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: -0.018em; margin: 0 0 5px; }
-.sp-subtitle { font-size: 12.5px; color: var(--fg-secondary); margin: 0 0 18px; line-height: 1.55; }
-.sp-group-title { font-size: 12px; font-weight: 600; color: var(--fg-secondary); margin: 18px 0 7px 10px; }
+/* Sync Settings — Apple Minimalist Cards */
+.sp-title { font-family: var(--font-display); font-size: 21px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 18px; }
+.sp-group-title { font-size: 11.5px; font-weight: 600; color: var(--fg-secondary); margin: 20px 0 7px 12px; letter-spacing: 0.01em; }
+.sp-group-title:first-of-type { margin-top: 4px; }
 
 .mac-group {
   border-radius: 10px;
@@ -1540,6 +1541,11 @@ button, input, select {
   box-shadow: var(--card-shadow);
   overflow: hidden;
   margin-bottom: 14px;
+  transition: opacity 160ms ease;
+}
+.mac-group.is-muted {
+  opacity: 0.52;
+  pointer-events: none;
 }
 .mac-row {
   display: flex;
@@ -1552,7 +1558,184 @@ button, input, select {
 .mac-row:first-child { border-top: 0; }
 .mac-row-text { flex: 1; min-width: 0; }
 .mac-row-label { font-size: 13px; font-weight: 500; color: var(--fg-primary); }
-.mac-row-desc { font-size: 11.5px; color: var(--fg-secondary); margin-top: 2px; line-height: 1.45; }
+.mac-row-desc { font-size: 11.5px; color: var(--fg-secondary); margin-top: 2px; line-height: 1.4; }
+.mac-row-metric {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--fg-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Account & Sync Status Card */
+.sync-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+}
+.sync-account-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.sync-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.sync-avatar.is-off {
+  background: var(--seg-bg);
+  color: var(--fg-tertiary);
+}
+.sync-avatar svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sync-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.sync-status-pill.is-idle { background: var(--green-soft); color: var(--green); }
+.sync-status-pill.is-syncing { background: var(--accent-soft); color: var(--accent); }
+.sync-status-pill.is-muted { background: var(--seg-bg); color: var(--fg-secondary); }
+.sync-status-pill.is-warn { background: var(--amber-soft); color: var(--amber); }
+.sync-status-pill.is-err { background: var(--red-soft); color: var(--red); }
+
+.sync-meta-block {
+  padding: 10px 16px 12px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sync-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sync-thin-bar {
+  height: 3.5px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  overflow: hidden;
+}
+.sync-thin-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 220ms var(--ease-out);
+}
+.sync-inline-error {
+  font-size: 12px;
+  color: var(--red);
+  line-height: 1.45;
+}
+.sync-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 0.5px solid var(--sep);
+  background: var(--card-subtle);
+}
+.sync-actions-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mac-text-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.mac-text-btn:hover { background: var(--card-hover); color: var(--fg-primary); }
+.mac-text-btn.danger { color: var(--red); }
+.mac-text-btn.danger:hover { background: var(--red-soft); }
+
+.sync-byo-details {
+  border-top: 0.5px solid var(--sep);
+  padding: 10px 16px;
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+.sync-byo-details summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  list-style: none;
+}
+.sync-byo-details summary::-webkit-details-marker { display: none; }
+.sync-byo-grid {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.mac-input {
+  flex: 1;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border-control);
+  background: var(--input-bg);
+  font-size: 12px;
+  outline: none;
+}
+.mac-input:focus {
+  background: var(--input-bg-focus);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.demo-select {
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 0.5px solid var(--border-control);
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+.demo-select:hover { border-color: var(--accent); }
 
 /* Native macOS Toggle Switch */
 .mac-switch {
@@ -1567,7 +1750,7 @@ button, input, select {
   flex: 0 0 auto;
   transition: background 180ms var(--ease-out);
 }
-.mac-switch[aria-pressed="true"] { background: var(--accent); }
+.mac-switch[aria-pressed="true"] { background: var(--green); }
 .mac-switch i {
   display: block;
   width: 18px;
@@ -1591,56 +1774,6 @@ button, input, select {
   outline: none;
 }
 .mac-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-
-/* Storage Breakdown Bar */
-.storage-viz {
-  padding: 15px 16px;
-}
-.storage-viz-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-.storage-viz-total {
-  font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.storage-bar-track {
-  height: 10px;
-  border-radius: 999px;
-  background: var(--seg-bg);
-  overflow: hidden;
-  display: flex;
-  gap: 2px;
-}
-.sb-seg { height: 100%; transition: width 260ms var(--ease-out); }
-.sb-reading { background: var(--accent); }
-.sb-evictable { background: var(--amber); }
-.sb-local-only { background: var(--purple); }
-.storage-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin-top: 10px;
-  font-size: 11.5px;
-  color: var(--fg-secondary);
-}
-.storage-legend-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-.storage-dot { width: 8px; height: 8px; border-radius: 3px; }
-
-.safety-card {
-  padding: 13px 15px;
-  border-radius: 10px;
-  background: var(--green-soft);
-  border: 0.5px solid rgba(52, 199, 89, 0.25);
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--fg-primary);
-}
-.safety-card strong { color: var(--green); }
 
 /* ---------------- Reader & On-Demand Download Loading View ---------------- */
 
@@ -1982,27 +2115,6 @@ button, input, select {
     transition-duration: 0.01ms !important;
   }
 }
-
-  /* First-connect auto-offload guide card (final confirmed decision) */
-  .cloud-guide-card {
-    display: flex; align-items: center; gap: 12px;
-    margin: 0 0 16px; padding: 12px 14px;
-    border-radius: 12px;
-    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--card-border));
-    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%), var(--card-bg);
-    box-shadow: var(--card-shadow, none);
-  }
-  .cloud-guide-icon {
-    width: 32px; height: 32px; flex: 0 0 auto; border-radius: 9px;
-    display: grid; place-items: center;
-    background: var(--accent-soft); color: var(--accent);
-  }
-  .cloud-guide-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-  .cloud-guide-text { flex: 1 1 auto; min-width: 0; }
-  .cloud-guide-title { font-size: 13px; font-weight: 600; color: var(--fg-primary); }
-  .cloud-guide-desc { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--fg-secondary); }
-  .cloud-guide-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-  .mac-tb-btn.primary:disabled { background: var(--seg-bg); color: var(--fg-tertiary); border-color: transparent; opacity: 1; }
 </style>
 </head>
 <body>
@@ -2024,13 +2136,24 @@ button, input, select {
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
           <span id="btnThemeLabel">浅色模式</span>
         </button>
+        <select class="demo-select" id="selSyncPreset" title="切换云同步设置页状态预览">
+          <option value="idle_cleanable" selected>状态：已同步（有可清理）</option>
+          <option value="idle_clean">状态：已同步（已清爽空态）</option>
+          <option value="syncing">状态：正在同步</option>
+          <option value="paused">状态：已暂停</option>
+          <option value="disabled">状态：未启用</option>
+          <option value="signed_out">状态：未连接账号</option>
+          <option value="offline">状态：离线</option>
+          <option value="auth_expired">状态：授权失效</option>
+          <option value="error">状态：同步异常</option>
+        </select>
         <button class="demo-pill" id="btnNetMode" type="button" title="循环切换：在线 / 断网离线 / 模拟下载失败">
           <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
           <span id="btnNetLabel">网络：在线</span>
         </button>
         <button class="demo-pill" id="btnAutoCleanup" type="button" title="模拟云同步完成后自动释放非在读书籍">
           <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
-          <span>模拟同步自动清理</span>
+          <span>模拟自动清理</span>
         </button>
         <button class="demo-pill" id="btnReset" type="button" title="恢复初始演示状态">重置</button>
       </div>
@@ -2118,6 +2241,10 @@ button, input, select {
             <button class="mac-icon-btn" id="btnExpandSidebar" type="button" hidden title="展开侧边栏">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
             </button>
+            <span class="tb-view-title" id="toolbarTitle">最近阅读</span>
+          </div>
+
+          <div class="tb-center">
             <div class="mac-segmented" id="booksFilterSeg" hidden>
               <button class="mac-seg-btn active" data-seg="all" type="button">全部</button>
               <button class="mac-seg-btn" data-seg="reading" type="button">正在阅读</button>
@@ -2197,21 +2324,6 @@ button, input, select {
               </div>
             </div>
 
-            <!-- First-connect Auto-offload Guide (default OFF; shown until enabled/dismissed) -->
-            <div class="cloud-guide-card" id="autoOffloadGuide" hidden>
-              <div class="cloud-guide-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M17.5 18.5H8.5a5.5 5.5 0 0 1-.8-10.94A6.5 6.5 0 0 1 20.1 9.6 4.2 4.2 0 0 1 17.5 18.5Z"/></svg>
-              </div>
-              <div class="cloud-guide-text">
-                <div class="cloud-guide-title">开启本地空间自动优化？</div>
-                <div class="cloud-guide-desc">已确认书籍可通过 Google Drive 云端校验。开启后，非在读的旧书正文会自动释放腾出空间；封面、进度、批注与书签仍保留在书架，点击即可按需重新下载。</div>
-              </div>
-              <div class="cloud-guide-actions">
-                <button class="mac-tb-btn" id="autoOffloadGuideDismiss" type="button">暂不开启</button>
-                <button class="mac-tb-btn primary" id="autoOffloadGuideEnable" type="button">开启自动优化</button>
-              </div>
-            </div>
-
             <!-- Storage Optimization Callout Strip (in All Books / Downloaded) -->
             <div class="storage-strip" id="storageStrip" hidden>
               <div class="storage-strip-left">
@@ -2256,18 +2368,18 @@ button, input, select {
           </div>
         </section>
 
-        <!-- VIEW 3: Settings -> Cloud Sync & Storage Optimization -->
+        <!-- VIEW 3: Settings -> Cloud Sync (Redesigned Apple Minimalist Layout) -->
         <section class="settings-shell" id="settingsView" hidden>
           <nav class="settings-nav">
             <button class="sn-item active" type="button">
               <span class="sq-ico sq-blue"><svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span>
-              <span>云同步与空间</span>
+              <span>云同步</span>
             </button>
-            <button class="sn-item" type="button" onclick="showToast('原型聚焦「云同步与本地空间优化」设置页')">
+            <button class="sn-item" type="button" onclick="showToast('原型聚焦「云同步」设置页')">
               <span class="sq-ico sq-gray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></span>
               <span>通用与外观</span>
             </button>
-            <button class="sn-item" type="button" onclick="showToast('所有批注分片常驻本地，Obsidian 导出不受云端释放影响')">
+            <button class="sn-item" type="button" onclick="showToast('批注常驻本地，导出不受云端释放影响')">
               <span class="sq-ico sq-green"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></svg></span>
               <span>导出批注</span>
             </button>
@@ -2275,127 +2387,175 @@ button, input, select {
 
           <div class="settings-content">
             <div class="settings-pane">
-              <h2 class="sp-title">云同步与本地空间优化</h2>
-              <p class="sp-subtitle">书籍已通过 Google Drive 校验同步后，可自动或手动释放非在读书籍的本地正文占用；封面、进度、批注、书签与阅读统计始终保留在本地。</p>
+              <h2 class="sp-title">云同步</h2>
 
-              <div class="sp-group-title">Google Drive 同步状态</div>
+              <!-- 1. Master Switch at the VERY TOP -->
               <div class="mac-group">
                 <div class="mac-row">
                   <div class="mac-row-text">
-                    <div class="mac-row-label">phoenine@gmail.com · MacBook Pro</div>
-                    <div class="mac-row-desc" id="settingsSyncDesc">Google Drive 已连接 · 云端已用 218 MB / 15 GB · 上次同步：刚刚</div>
+                    <div class="mac-row-label">启用云同步</div>
+                    <div class="mac-row-desc" id="syncEnabledDesc">关闭后保留本地书籍与批注</div>
                   </div>
-                  <button class="mac-tb-btn" id="btnSettingsSyncNow" type="button">立即同步</button>
+                  <button class="mac-switch" id="swSyncEnabled" type="button" aria-pressed="true"><i></i></button>
                 </div>
               </div>
 
-              <div class="sp-group-title">本机书库存储占用</div>
-              <div class="mac-group">
-                <div class="storage-viz">
-                  <div class="storage-viz-head">
-                    <div>
-                      <div class="mac-row-label">本机已下载书籍正文</div>
-                      <div class="mac-row-desc" id="storageBreakdownSub">统计中…</div>
+              <!-- 2. Google Drive Account, Status, Storage & Actions -->
+              <div class="sp-group-title">Google Drive</div>
+              <div class="mac-group" id="driveAccountGroup">
+                <!-- Connected Layout -->
+                <div id="driveConnectedPane">
+                  <div class="sync-account-row">
+                    <div class="sync-account-left">
+                      <div class="sync-avatar" id="driveAvatar">EY</div>
+                      <div class="mac-row-text">
+                        <div class="mac-row-label" id="driveAccountName">Evan Yang</div>
+                        <div class="mac-row-desc" id="driveAccountEmail">sparkbye@gmail.com</div>
+                      </div>
                     </div>
-                    <div class="storage-viz-total" id="storageTotalText">0 MB</div>
+                    <span class="sync-status-pill is-idle" id="driveStatusPill">已同步</span>
                   </div>
-                  <div class="storage-bar-track">
-                    <div class="sb-seg sb-reading" id="sbReading" style="width:30%"></div>
-                    <div class="sb-seg sb-evictable" id="sbEvictable" style="width:20%"></div>
-                    <div class="sb-seg sb-local-only" id="sbLocalOnly" style="width:50%"></div>
+
+                  <div class="sync-meta-block" id="driveMetaBlock">
+                    <div class="sync-inline-error" id="driveErrorLine" hidden></div>
+                    <div id="driveTransferLine" hidden>
+                      <div class="sync-meta-line" style="margin-bottom:5px;">
+                        <span id="driveTransferText">正在下载《影响力》…</span>
+                        <span id="driveTransferPct">48%</span>
+                      </div>
+                      <div class="sync-thin-bar"><i id="driveTransferFill" style="width:48%"></i></div>
+                    </div>
+                    <div class="sync-meta-line">
+                      <span id="driveLastSyncText">上次同步 21:34 · 待上传 0 项</span>
+                      <span id="driveQuotaText">云盘 148 GB / 5.0 TB</span>
+                    </div>
+                    <div class="sync-thin-bar"><i id="driveQuotaFill" style="width:3%"></i></div>
                   </div>
-                  <div class="storage-legend" id="storageLegend"></div>
+
+                  <div class="sync-actions-row">
+                    <div class="sync-actions-left">
+                      <button class="mac-tb-btn primary" id="btnSettingsReconnect" type="button" hidden>重新登录</button>
+                      <button class="mac-tb-btn" id="btnSettingsSyncNow" type="button">立即同步</button>
+                      <button class="mac-tb-btn" id="btnSettingsPause" type="button">暂停同步</button>
+                    </div>
+                    <button class="mac-text-btn danger" id="btnSettingsSignOut" type="button">退出并撤销授权</button>
+                  </div>
+                </div>
+
+                <!-- Disconnected Layout -->
+                <div id="driveSignedOutPane" hidden>
+                  <div class="sync-account-row">
+                    <div class="sync-account-left">
+                      <div class="sync-avatar is-off">
+                        <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+                      </div>
+                      <div class="mac-row-text">
+                        <div class="mac-row-label">未连接账号</div>
+                        <div class="mac-row-desc">仅访问 Google Drive 中的 TauriView 目录</div>
+                      </div>
+                    </div>
+                    <button class="mac-tb-btn primary" id="btnSettingsConnect" type="button">连接 Google Drive</button>
+                  </div>
+                  <details class="sync-byo-details">
+                    <summary>自定义 OAuth Client（可选）</summary>
+                    <div class="sync-byo-grid">
+                      <input class="mac-input" placeholder="Google OAuth Client ID" autocomplete="off" />
+                      <button class="mac-tb-btn" id="btnSettingsByoConnect" type="button">连接</button>
+                    </div>
+                  </details>
+                </div>
+              </div>
+
+              <!-- 3. Local Storage (Concise, High-Signal — NO meaningless 3-color bar or 0 B legend) -->
+              <div class="sp-group-title">本地空间</div>
+              <div class="mac-group" id="localStorageGroup">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">本机已用空间</div>
+                    <div class="mac-row-desc" id="storageBreakdownSub">已下载 6 本 · 仅云端 4 本</div>
+                  </div>
+                  <div class="mac-row-metric" id="storageTotalText">0 MB</div>
                 </div>
                 <div class="mac-row">
                   <div class="mac-row-text">
-                    <div class="mac-row-label">手动清理非在读书籍</div>
-                    <div class="mac-row-desc" id="manualCleanDesc">预览将释放的本地文件清单，受保护的在读书与仅本机 PDF 会自动跳过</div>
+                    <div class="mac-row-label">清理非在读书籍</div>
+                    <div class="mac-row-desc" id="manualCleanDesc">可释放 34.2 MB（2 本）</div>
                   </div>
                   <button class="mac-tb-btn primary" id="btnSettingsCleanNow" type="button">立即清理…</button>
                 </div>
               </div>
 
-              <div class="sp-group-title">自动优化本机存储</div>
-              <div class="mac-group">
+              <!-- 4. Auto Optimization (Clean, Concise, Collapsible Detail Rows) -->
+              <div class="sp-group-title">自动空间优化</div>
+              <div class="mac-group" id="autoOptimizeGroup">
                 <div class="mac-row">
                   <div class="mac-row-text">
-                    <div class="mac-row-label">同步完成后自动释放非在读本地文件</div>
-                    <div class="mac-row-desc">仅在确认 Google Drive 云端副本 SHA-256 完整后释放；书架卡片照常显示并带云朵图标</div>
+                    <div class="mac-row-label">自动释放非在读本地文件</div>
+                    <div class="mac-row-desc">云端校验后释放正文，保留封面、进度与批注</div>
                   </div>
                   <button class="mac-switch" id="swAutoOffload" type="button" aria-pressed="true"><i></i></button>
                 </div>
-                <div class="mac-row">
-                  <div class="mac-row-text">
-                    <div class="mac-row-label">保留活跃在读书籍</div>
-                    <div class="mac-row-desc">在此天数内阅读过的「正在阅读」书籍始终保留在本地</div>
+                <div id="autoOffloadOptions">
+                  <div class="mac-row">
+                    <div class="mac-row-text">
+                      <div class="mac-row-label">保留最近阅读</div>
+                    </div>
+                    <select class="mac-select" id="selKeepDays">
+                      <option value="7">7 天</option>
+                      <option value="14" selected>14 天（推荐）</option>
+                      <option value="30">30 天</option>
+                      <option value="60">60 天</option>
+                    </select>
                   </div>
-                  <select class="mac-select" id="selKeepDays">
-                    <option value="7">最近 7 天</option>
-                    <option value="14" selected>最近 14 天（推荐）</option>
-                    <option value="30">最近 30 天</option>
-                    <option value="60">最近 60 天</option>
-                  </select>
+                  <div class="mac-row">
+                    <div class="mac-row-text">
+                      <div class="mac-row-label">最少保留在读</div>
+                    </div>
+                    <select class="mac-select" id="selKeepCount">
+                      <option value="0">不限</option>
+                      <option value="3" selected>3 本（推荐）</option>
+                      <option value="5">5 本</option>
+                      <option value="10">10 本</option>
+                    </select>
+                  </div>
+                  <div class="mac-row">
+                    <div class="mac-row-text">
+                      <div class="mac-row-label">已读完书籍</div>
+                    </div>
+                    <select class="mac-select" id="selDonePolicy">
+                      <option value="immediate" selected>同步后释放</option>
+                      <option value="7d">保留 7 天</option>
+                      <option value="keep">始终保留</option>
+                    </select>
+                  </div>
+                  <div class="mac-row">
+                    <div class="mac-row-text">
+                      <div class="mac-row-label">未开始书籍</div>
+                    </div>
+                    <select class="mac-select" id="selUnstartedPolicy">
+                      <option value="24h" selected>24 小时后释放</option>
+                      <option value="7d">7 天后释放</option>
+                      <option value="keep">始终保留</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="mac-row">
                   <div class="mac-row-text">
-                    <div class="mac-row-label">保底保留最近阅读本数</div>
-                    <div class="mac-row-desc">即使超过保留天数，最近读过的这几本在读书也不会被自动释放</div>
-                  </div>
-                  <select class="mac-select" id="selKeepCount">
-                    <option value="0">不限（仅按天数）</option>
-                    <option value="3" selected>最近 3 本（推荐）</option>
-                    <option value="5">最近 5 本</option>
-                    <option value="10">最近 10 本</option>
-                  </select>
-                </div>
-                <div class="mac-row">
-                  <div class="mac-row-text">
-                    <div class="mac-row-label">已读完的书籍</div>
-                    <div class="mac-row-desc">读完且云同步校验完成后如何处理本地正文</div>
-                  </div>
-                  <select class="mac-select" id="selDonePolicy">
-                    <option value="immediate" selected>同步后自动释放（推荐）</option>
-                    <option value="7d">保留 7 天后释放</option>
-                    <option value="keep">始终保留在本地</option>
-                  </select>
-                </div>
-                <div class="mac-row">
-                  <div class="mac-row-text">
-                    <div class="mac-row-label">未开始阅读的书籍</div>
-                    <div class="mac-row-desc">保留 24 小时冷却期，防止刚导入的新书立刻被释放</div>
-                  </div>
-                  <select class="mac-select" id="selUnstartedPolicy">
-                    <option value="24h" selected>上传 24 小时后释放（推荐）</option>
-                    <option value="7d">7 天后释放</option>
-                    <option value="keep">始终保留在本地</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="sp-group-title">按需下载与网络策略</div>
-              <div class="mac-group">
-                <div class="mac-row">
-                  <div class="mac-row-text">
-                    <div class="mac-row-label">云端新书自动下载策略</div>
-                    <div class="mac-row-desc" id="autoDlHint">开启自动空间优化后建议设为「仅按需下载」，避免新书下载后又被自动释放</div>
+                    <div class="mac-row-label">云端新书</div>
                   </div>
                   <select class="mac-select" id="selAutoDl">
-                    <option value="ondemand" selected>仅按需下载（推荐）</option>
-                    <option value="reading_only">仅自动下载他端在读书</option>
+                    <option value="ondemand" selected>仅按需下载</option>
+                    <option value="reading_only">仅自动下载在读书</option>
                     <option value="50mb">≤ 50 MB 自动下载</option>
                   </select>
                 </div>
                 <div class="mac-row">
                   <div class="mac-row-text">
-                    <div class="mac-row-label">仅在非计量网络（Wi-Fi / 有线）自动下载</div>
-                    <div class="mac-row-desc">连接个人热点或计量网络时暂停后台自动下载；主动点击书本阅读仍可下载</div>
+                    <div class="mac-row-label">仅非计量网络自动下载</div>
+                    <div class="mac-row-desc">热点下暂停后台下载，手动点击仍可下载</div>
                   </div>
                   <button class="mac-switch" id="swWifiOnly" type="button" aria-pressed="true"><i></i></button>
                 </div>
-              </div>
-
-              <div class="safety-card">
-                <strong>四重数据安全红线：</strong>① 仅在确认 Google Drive 存在非回收站副本且远端 <code>SHA-256</code> 与文件大小一致后才允许释放；② 待上传、未同步或本机唯一副本（含当前仅本机存储的 PDF）<strong>绝不释放</strong>；③ 释放仅删电子书大文件，<strong>永不删除封面、进度、批注、书签与统计</strong>；④ 本机留存状态仅存于当前设备，不影响你的 Windows / 其他 Mac 设备。
               </div>
             </div>
           </div>
@@ -2677,7 +2837,7 @@ const INITIAL_BOOKS = () => ([
 
 const app = {
   books: INITIAL_BOOKS(),
-  nav: "home", // home | books | annotations | settings
+  nav: "settings", // Opens directly on redesigned Cloud Sync settings; sidebar switches freely
   booksFilter: "all", // all | reading | fav | downloaded | cloud | done
   search: "",
   multiMode: false,
@@ -2687,13 +2847,32 @@ const app = {
   skipSingleEvictConfirm: false,
   activeReaderId: null,
   activeReaderLoading: false,
+  // Cloud Sync UI state model
+  sync: {
+    enabled: true,
+    connected: true,
+    paused: false,
+    syncing: false,
+    authExpired: false,
+    errorMsg: "",
+    accountName: "Evan Yang",
+    accountEmail: "sparkbye@gmail.com",
+    lastSyncLabel: "21:34",
+    pendingOutbox: 0,
+    quotaUsedLabel: "148 GB",
+    quotaLimitLabel: "5.0 TB",
+    quotaPct: 3,
+    transferTitle: "影响力（全新升级版）",
+    transferLoaded: "6.8 MB",
+    transferTotal: "14.2 MB",
+    transferPct: 48
+  },
   // BookId -> { pct, timer, openOnDone }
   downloads: new Map(),
   // BookId -> errorMsg
   downloadErrors: new Map(),
-  guideDismissed: false,
   settings: {
-    autoOffload: false,
+    autoOffload: true,
     keepDays: 14,
     keepCount: 3,
     donePolicy: "immediate", // immediate | 7d | keep
@@ -2744,6 +2923,9 @@ function evaluateOffloadStatus(b) {
   }
   if (app.netMode === "offline") {
     return { canManual: false, autoEligible: false, reason: "离线状态下无法实时复检云端副本，暂禁释放" };
+  }
+  if (!app.sync.connected || !app.sync.enabled || app.sync.authExpired) {
+    return { canManual: false, autoEligible: false, reason: "需开启并连接云同步后才可释放本地文件" };
   }
   // Safe for manual offload! Now check auto-offload protection rules:
   if (b.pinnedLocal) {
@@ -2880,12 +3062,36 @@ function renderSidebarAndHeader() {
   const title = document.getElementById("sidebarSyncTitle");
   const sub = document.getElementById("sidebarSyncSub");
   dot.className = "sync-dot";
-  if (app.downloads.size > 0) {
+  if (!app.sync.connected) {
+    dot.classList.add("offline");
+    title.textContent = "云同步未连接";
+    sub.textContent = "点击连接 Google Drive";
+  } else if (!app.sync.enabled) {
+    dot.classList.add("offline");
+    title.textContent = "云同步已关闭";
+    sub.textContent = "仅使用本机书库";
+  } else if (app.sync.authExpired) {
+    dot.classList.add("err");
+    title.textContent = "授权已失效";
+    sub.textContent = "点击重新登录";
+  } else if (app.sync.errorMsg) {
+    dot.classList.add("err");
+    title.textContent = "同步异常";
+    sub.textContent = "点击查看详情";
+  } else if (app.downloads.size > 0) {
     const [firstId, info] = [...app.downloads.entries()][0];
     const b = app.books.find(x => x.id === firstId);
     dot.classList.add("syncing");
     title.textContent = `按需下载中 ${info.pct}%`;
     sub.textContent = b ? `《${b.title}》` : "";
+  } else if (app.sync.syncing) {
+    dot.classList.add("syncing");
+    title.textContent = `正在同步 ${app.sync.transferPct}%`;
+    sub.textContent = app.sync.transferTitle;
+  } else if (app.sync.paused) {
+    dot.classList.add("offline");
+    title.textContent = "云同步已暂停";
+    sub.textContent = "点击恢复同步";
   } else if (app.netMode === "offline") {
     dot.classList.add("offline");
     title.textContent = "离线等待重连";
@@ -2896,7 +3102,7 @@ function renderSidebarAndHeader() {
     sub.textContent = "点击云端书可测试失败重试";
   } else {
     title.textContent = "Google Drive 已同步";
-    sub.textContent = app.settings.autoOffload ? "刚刚更新 · 自动优化已开" : "刚刚更新 · 手动管理空间";
+    sub.textContent = `上次同步 ${app.sync.lastSyncLabel}`;
   }
 
   // Toolbar controls visibility
@@ -2906,8 +3112,7 @@ function renderSidebarAndHeader() {
     annotations: "批注与笔记",
     settings: "设置"
   };
-  const toolbarTitle = document.getElementById("toolbarTitle");
-  if (toolbarTitle) toolbarTitle.textContent = titleMap[app.nav];
+  document.getElementById("toolbarTitle").textContent = titleMap[app.nav];
   const inBooks = app.nav === "books";
   document.getElementById("booksFilterSeg").hidden = !inBooks;
   document.getElementById("searchBox").hidden = !(inBooks || app.nav === "home");
@@ -2985,10 +3190,6 @@ function renderLibrary() {
       </div>`;
     heroEl.onclick = () => handleBookOpenClick(hero.id);
   }
-
-  // First-connect guide card: default auto-offload OFF -> ask once
-  const guideEl = document.getElementById("autoOffloadGuide");
-  if (guideEl) guideEl.hidden = !(inHome && !app.settings.autoOffload && !app.guideDismissed);
 
   // Storage callout strip in All Books / Downloaded
   const evictable = app.books.filter(b => evaluateOffloadStatus(b).autoEligible);
@@ -3253,36 +3454,139 @@ function renderAnnotations() {
 }
 
 function renderSettings() {
+  const s = app.sync;
+  const syncActive = s.connected && s.enabled && !s.authExpired;
+
+  // 1. Top Master Switch
+  const swEnabled = document.getElementById("swSyncEnabled");
+  swEnabled.setAttribute("aria-pressed", String(Boolean(s.enabled)));
+  document.getElementById("syncEnabledDesc").textContent = s.enabled
+    ? "关闭后保留本地书籍与批注"
+    : "已关闭 · 仅使用本机书库，不影响本地书籍与批注";
+
+  // 2. Google Drive Account & Status Card
+  const connectedPane = document.getElementById("driveConnectedPane");
+  const signedOutPane = document.getElementById("driveSignedOutPane");
+  connectedPane.hidden = !s.connected;
+  signedOutPane.hidden = s.connected;
+
+  if (s.connected) {
+    document.getElementById("driveAccountName").textContent = s.accountName;
+    document.getElementById("driveAccountEmail").textContent = s.accountEmail;
+
+    const pill = document.getElementById("driveStatusPill");
+    const errLine = document.getElementById("driveErrorLine");
+    const transferLine = document.getElementById("driveTransferLine");
+    const lastSyncEl = document.getElementById("driveLastSyncText");
+    const quotaEl = document.getElementById("driveQuotaText");
+    const quotaFill = document.getElementById("driveQuotaFill");
+    const reconnectBtn = document.getElementById("btnSettingsReconnect");
+    const syncNowBtn = document.getElementById("btnSettingsSyncNow");
+    const pauseBtn = document.getElementById("btnSettingsPause");
+
+    errLine.hidden = true;
+    transferLine.hidden = true;
+    reconnectBtn.hidden = true;
+    syncNowBtn.hidden = false;
+    pauseBtn.hidden = false;
+
+    if (!s.enabled) {
+      pill.className = "sync-status-pill is-muted";
+      pill.textContent = "已关闭";
+      syncNowBtn.hidden = true;
+      pauseBtn.hidden = true;
+      lastSyncEl.textContent = `上次同步 ${s.lastSyncLabel}`;
+    } else if (s.authExpired) {
+      pill.className = "sync-status-pill is-err";
+      pill.textContent = "授权已失效";
+      errLine.hidden = false;
+      errLine.textContent = "Google 授权已过期，请重新登录以恢复同步。";
+      reconnectBtn.hidden = false;
+      syncNowBtn.hidden = true;
+      pauseBtn.hidden = true;
+      lastSyncEl.textContent = `上次同步 ${s.lastSyncLabel} · 待上传 ${s.pendingOutbox} 项`;
+    } else if (s.errorMsg) {
+      pill.className = "sync-status-pill is-err";
+      pill.textContent = "同步异常";
+      errLine.hidden = false;
+      errLine.textContent = s.errorMsg;
+      syncNowBtn.disabled = false;
+      pauseBtn.textContent = "暂停同步";
+      lastSyncEl.textContent = `上次同步 ${s.lastSyncLabel} · 待上传 ${s.pendingOutbox} 项`;
+    } else if (app.netMode === "offline") {
+      pill.className = "sync-status-pill is-warn";
+      pill.textContent = "已离线";
+      syncNowBtn.disabled = true;
+      pauseBtn.textContent = s.paused ? "继续同步" : "暂停同步";
+      lastSyncEl.textContent = `等待恢复网络 · 待上传 ${s.pendingOutbox} 项`;
+    } else if (s.syncing) {
+      pill.className = "sync-status-pill is-syncing";
+      pill.textContent = "正在同步…";
+      transferLine.hidden = false;
+      document.getElementById("driveTransferText").textContent = `正在下载《${s.transferTitle}》(${s.transferLoaded} / ${s.transferTotal})`;
+      document.getElementById("driveTransferPct").textContent = `${s.transferPct}%`;
+      document.getElementById("driveTransferFill").style.width = `${s.transferPct}%`;
+      syncNowBtn.disabled = true;
+      pauseBtn.textContent = "暂停同步";
+      lastSyncEl.textContent = `同步进行中 · 待上传 ${s.pendingOutbox} 项`;
+    } else if (s.paused) {
+      pill.className = "sync-status-pill is-muted";
+      pill.textContent = "已暂停";
+      syncNowBtn.disabled = false;
+      pauseBtn.textContent = "继续同步";
+      lastSyncEl.textContent = `上次同步 ${s.lastSyncLabel} · 待上传 ${s.pendingOutbox} 项`;
+    } else {
+      pill.className = "sync-status-pill is-idle";
+      pill.textContent = "已同步";
+      syncNowBtn.disabled = false;
+      pauseBtn.textContent = "暂停同步";
+      lastSyncEl.textContent = `上次同步 ${s.lastSyncLabel} · 待上传 ${s.pendingOutbox} 项`;
+    }
+
+    quotaEl.textContent = `云盘 ${s.quotaUsedLabel} / ${s.quotaLimitLabel}`;
+    quotaFill.style.width = `${Math.max(2, s.quotaPct)}%`;
+  }
+
+  // 3. Concise Local Storage Summary (NO stacked colored bar or 0 B legend!)
   const localBooks = app.books.filter(b => b.availability === "local");
   const cloudBooks = app.books.filter(b => b.availability === "cloud_only");
-  let readingMb = 0, evictableMb = 0, localOnlyMb = 0;
-  let evictableCount = 0;
+  const totalMb = localBooks.reduce((sum, b) => sum + b.sizeMb, 0);
+  const evictable = localBooks.filter(b => evaluateOffloadStatus(b).autoEligible);
+  const evictableMb = evictable.reduce((sum, b) => sum + b.sizeMb, 0);
 
-  for (const b of localBooks) {
-    const ev = evaluateOffloadStatus(b);
-    if (!b.syncable || !b.cloudVerified) localOnlyMb += b.sizeMb;
-    else if (ev.autoEligible) { evictableMb += b.sizeMb; evictableCount++; }
-    else readingMb += b.sizeMb;
-  }
-  const totalMb = Math.max(0.1, readingMb + evictableMb + localOnlyMb);
-
-  document.getElementById("storageTotalText").textContent = fmtMb(readingMb + evictableMb + localOnlyMb);
+  document.getElementById("storageTotalText").textContent = fmtMb(totalMb);
   document.getElementById("storageBreakdownSub").textContent =
-    `本地已下载 ${localBooks.length} 本 · 仅云端 ${cloudBooks.length} 本（零正文占用）`;
-  document.getElementById("sbReading").style.width = `${(readingMb / totalMb) * 100}%`;
-  document.getElementById("sbEvictable").style.width = `${(evictableMb / totalMb) * 100}%`;
-  document.getElementById("sbLocalOnly").style.width = `${(localOnlyMb / totalMb) * 100}%`;
+    `已下载 ${localBooks.length} 本 · 仅云端 ${cloudBooks.length} 本`;
 
-  document.getElementById("storageLegend").innerHTML = `
-    <span class="storage-legend-item"><i class="storage-dot sb-reading"></i>在读与固定保留 ${fmtMb(readingMb)}</span>
-    <span class="storage-legend-item"><i class="storage-dot sb-evictable"></i>非在读可释放 ${fmtMb(evictableMb)} (${evictableCount} 本)</span>
-    <span class="storage-legend-item"><i class="storage-dot sb-local-only"></i>本机唯一副本/待传 ${fmtMb(localOnlyMb)}</span>`;
-
+  const cleanDesc = document.getElementById("manualCleanDesc");
   const cleanBtn = document.getElementById("btnSettingsCleanNow");
-  cleanBtn.disabled = evictableCount === 0 || app.netMode === "offline";
-  cleanBtn.textContent = evictableCount > 0 ? `立即清理（释放 ${fmtMb(evictableMb)}）` : "暂无可清理书籍";
+  if (!s.connected || !s.enabled) {
+    cleanDesc.textContent = "开启并连接云同步后可释放非在读书籍";
+    cleanBtn.disabled = true;
+    cleanBtn.textContent = "立即清理…";
+  } else if (s.authExpired) {
+    cleanDesc.textContent = "请先重新登录 Google Drive";
+    cleanBtn.disabled = true;
+    cleanBtn.textContent = "立即清理…";
+  } else if (app.netMode === "offline") {
+    cleanDesc.textContent = "离线状态下暂不可清理";
+    cleanBtn.disabled = true;
+    cleanBtn.textContent = "立即清理…";
+  } else if (evictable.length > 0) {
+    cleanDesc.textContent = `可释放 ${fmtMb(evictableMb)}（${evictable.length} 本）`;
+    cleanBtn.disabled = false;
+    cleanBtn.textContent = "立即清理…";
+  } else {
+    cleanDesc.textContent = "暂无可清理书籍";
+    cleanBtn.disabled = true;
+    cleanBtn.textContent = "立即清理…";
+  }
 
+  // 4. Auto Optimization Group
+  const optGroup = document.getElementById("autoOptimizeGroup");
+  optGroup.classList.toggle("is-muted", !syncActive);
   document.getElementById("swAutoOffload").setAttribute("aria-pressed", String(app.settings.autoOffload));
+  document.getElementById("autoOffloadOptions").hidden = !app.settings.autoOffload;
   document.getElementById("swWifiOnly").setAttribute("aria-pressed", String(app.settings.wifiOnly));
   document.getElementById("selKeepDays").value = String(app.settings.keepDays);
   document.getElementById("selKeepCount").value = String(app.settings.keepCount);
@@ -3711,10 +4015,21 @@ function openBatchCleanupSheet() {
               </label>`).join("")}
           </div>
         `}
+        <div style="font-size:12px;font-weight:600;color:var(--fg-secondary);margin-top:14px;">自动跳过保护（${protectedList.length} 本）</div>
+        <div class="cleanup-list">
+          ${protectedList.map(({ book, ev }) => `
+            <div class="cleanup-row skipped">
+              <div class="cleanup-row-info">
+                <div class="cleanup-row-title">${book.title}</div>
+                <div class="cleanup-row-reason">${ev.reason}</div>
+              </div>
+              <span class="cleanup-row-size">${fmtMb(book.sizeMb)}</span>
+            </div>`).join("")}
+        </div>
       </div>
       <div class="sheet-foot">
         <button class="mac-tb-btn" id="shBatchCancel" type="button">取消</button>
-        <button class="mac-tb-btn primary" id="shBatchGo" type="button" ${checkedIds.size === 0 ? "disabled" : ""}>释放</button>
+        <button class="mac-tb-btn primary" id="shBatchGo" type="button" ${checkedIds.size === 0 ? "disabled" : ""}>释放 ${checkedIds.size} 本（${fmtMb(selMb)}）</button>
       </div>`, true);
 
     document.querySelectorAll("[data-cid]").forEach(chk => {
@@ -3811,11 +4126,100 @@ document.getElementById("btnReset").onclick = () => {
   app.selected.clear();
   app.activeReaderId = null;
   app.skipSingleEvictConfirm = false;
-  app.guideDismissed = false;
-  app.settings.autoOffload = false;
+  Object.assign(app.sync, {
+    enabled: true, connected: true, paused: false, syncing: false,
+    authExpired: false, errorMsg: "", pendingOutbox: 0, lastSyncLabel: "21:34"
+  });
+  document.getElementById("selSyncPreset").value = "idle_cleanable";
   syncNetPill();
   renderAll();
   showToast("已重置演示数据");
+};
+
+document.getElementById("selSyncPreset").onchange = (e) => {
+  const v = e.target.value;
+  app.nav = "settings";
+  app.books = INITIAL_BOOKS();
+  app.netMode = "online";
+  Object.assign(app.sync, {
+    enabled: true, connected: true, paused: false, syncing: false,
+    authExpired: false, errorMsg: "", pendingOutbox: 0, lastSyncLabel: "21:34"
+  });
+  if (v === "idle_clean") {
+    for (const b of app.books) {
+      if (evaluateOffloadStatus(b).autoEligible) b.availability = "cloud_only";
+    }
+  } else if (v === "syncing") {
+    app.sync.syncing = true;
+    app.sync.pendingOutbox = 1;
+  } else if (v === "paused") {
+    app.sync.paused = true;
+    app.sync.pendingOutbox = 2;
+  } else if (v === "disabled") {
+    app.sync.enabled = false;
+  } else if (v === "signed_out") {
+    app.sync.connected = false;
+    app.sync.enabled = false;
+  } else if (v === "offline") {
+    app.netMode = "offline";
+    app.sync.pendingOutbox = 1;
+  } else if (v === "auth_expired") {
+    app.sync.authExpired = true;
+    app.sync.pendingOutbox = 2;
+  } else if (v === "error") {
+    app.sync.errorMsg = "无法连接 Google Drive 服务器（HTTP 503），稍后自动重试。";
+    app.sync.pendingOutbox = 1;
+  }
+  syncNetPill();
+  renderAll();
+};
+
+document.getElementById("swSyncEnabled").onclick = () => {
+  if (!app.sync.connected) {
+    showToast("请先连接 Google Drive 账号");
+    return;
+  }
+  app.sync.enabled = !app.sync.enabled;
+  if (app.sync.enabled) app.sync.paused = false;
+  renderAll();
+};
+
+document.getElementById("btnSettingsConnect").onclick = () => {
+  app.sync.connected = true;
+  app.sync.enabled = true;
+  app.sync.authExpired = false;
+  app.sync.errorMsg = "";
+  app.sync.paused = false;
+  document.getElementById("selSyncPreset").value = "idle_cleanable";
+  renderAll();
+  showToast("已连接 Google Drive（sparkbye@gmail.com）");
+};
+document.getElementById("btnSettingsByoConnect").onclick = () => {
+  document.getElementById("btnSettingsConnect").click();
+};
+document.getElementById("btnSettingsReconnect").onclick = () => {
+  app.sync.authExpired = false;
+  app.sync.errorMsg = "";
+  document.getElementById("selSyncPreset").value = "idle_cleanable";
+  renderAll();
+  showToast("已重新授权 Google Drive");
+};
+document.getElementById("btnSettingsPause").onclick = () => {
+  app.sync.paused = !app.sync.paused;
+  app.sync.syncing = false;
+  renderAll();
+  showToast(app.sync.paused ? "已暂停自动同步" : "已恢复同步");
+};
+document.getElementById("btnSettingsSignOut").onclick = () => {
+  app.sync.connected = false;
+  app.sync.enabled = false;
+  app.sync.paused = false;
+  app.sync.syncing = false;
+  app.sync.authExpired = false;
+  app.sync.errorMsg = "";
+  document.getElementById("selSyncPreset").value = "signed_out";
+  renderAll();
+  showToast("已退出账号，所有本地书籍与批注已保留");
 };
 
 document.getElementById("btnToggleSidebar").onclick = () => {
@@ -3839,17 +4243,6 @@ document.querySelectorAll(".sidebar .nav-item").forEach(btn => {
 
 document.getElementById("sidebarSyncPill").onclick = () => { app.nav = "settings"; renderAll(); };
 document.getElementById("btnHomeOpenSync").onclick = () => { app.nav = "settings"; renderAll(); };
-document.getElementById("autoOffloadGuideEnable").onclick = () => {
-  app.guideDismissed = true;
-  app.settings.autoOffload = true;
-  if (app.settings.autoDl === "50mb") app.settings.autoDl = "ondemand";
-  renderAll();
-  showToast("已开启自动空间优化：仅保留在读与受保护书籍，其余在云端校验后自动释放");
-};
-document.getElementById("autoOffloadGuideDismiss").onclick = () => {
-  app.guideDismissed = true;
-  renderAll();
-};
 document.getElementById("btnSeeAllBooks").onclick = () => { app.nav = "books"; app.booksFilter = "all"; renderAll(); };
 
 document.querySelectorAll("#booksFilterSeg .mac-seg-btn").forEach(btn => {
@@ -3898,14 +4291,20 @@ document.getElementById("btnStripSettings").onclick = () => { app.nav = "setting
 document.getElementById("btnSettingsCleanNow").onclick = openBatchCleanupSheet;
 document.getElementById("btnSettingsSyncNow").onclick = () => {
   if (app.netMode === "offline") { showToast("当前离线，无法连接 Google Drive"); return; }
+  app.sync.paused = false;
+  app.sync.errorMsg = "";
+  app.sync.syncing = false;
+  app.sync.pendingOutbox = 0;
+  app.sync.lastSyncLabel = "刚刚";
+  document.getElementById("selSyncPreset").value = "idle_cleanable";
   // Complete pending upload on《思考，快与慢》to show real sync progression
   const pending = app.books.find(b => b.uploading);
   if (pending) {
     pending.uploading = false;
     pending.cloudVerified = true;
-    showToast("同步完成：《思考，快与慢》已校验上传（24h 冷却期内保留本地）");
+    showToast("同步完成：《思考，快与慢》已校验上传");
   } else {
-    showToast("Google Drive 同步已完成，全部校验无误");
+    showToast("Google Drive 同步已完成");
   }
   renderAll();
 };

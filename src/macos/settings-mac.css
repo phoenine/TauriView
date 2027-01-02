@@ -545,50 +545,109 @@ html[data-platform="macos"] #settingsBody .about-btn-star:hover {
   border-color: var(--mac-ctrl-border);
 }
 
-/* 本地空间优化设置（Settings → 云同步，还原原型 Grouped Inset 结构） */
+/* 云同步 v2（Apple System Settings 极简分组卡片风格） */
 html[data-platform="macos"] #settingsBody .sp-group-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--mac-muted);
-  margin: 18px 0 7px 10px;
+  margin: 20px 0 7px 12px;
+  letter-spacing: 0.01em;
 }
-html[data-platform="macos"] #settingsBody .sp-group > .storage-viz + .sp-row {
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-group {
+  border: 0;
+  border-radius: 10px;
+  background: var(--mac-card-bg);
+  box-shadow: var(--mac-card-shadow);
+  margin-bottom: 14px;
+}
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-group.is-muted {
+  opacity: 0.52;
+}
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-group > .sp-row,
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-subrows > .sp-row {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 12px 16px;
+  gap: 18px;
+}
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-group > .sp-row:not([hidden]) ~ .sp-row:not([hidden]),
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-subrows:not([hidden]) > .sp-row,
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="sync"] .sp-subrows + .sp-row {
   border-top: 0.5px solid var(--mac-divider);
 }
-html[data-platform="macos"] #settingsBody .space-disabled-banner {
-  background: var(--mac-card-bg);
-  border: 0.5px solid var(--mac-card-border);
-  border-radius: 10px;
-  box-shadow: var(--mac-card-shadow);
-  color: var(--mac-muted);
-}
-html[data-platform="macos"] #settingsBody .space-total {
+html[data-platform="macos"] #settingsBody .sp-metric {
   font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   color: var(--mac-text);
 }
-html[data-platform="macos"] #settingsBody .space-bar-track {
-  background: var(--mac-code-bg);
-  border: 0;
+html[data-platform="macos"] #settingsBody .sync-avatar {
+  background: var(--mac-accent-bg);
+  color: var(--mac-accent);
 }
-html[data-platform="macos"] #settingsBody .sb-reading { background: var(--mac-accent); }
-html[data-platform="macos"] #settingsBody .sb-evictable { background: var(--mac-amber); }
-html[data-platform="macos"] #settingsBody .sb-local-only { background: var(--mac-purple); }
-html[data-platform="macos"] #settingsBody .storage-legend { color: var(--mac-muted); }
+html[data-platform="macos"] #settingsBody .sync-avatar.is-off {
+  background: var(--mac-code-bg);
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="paused_offline"] {
+  background: var(--mac-warn-bg);
+  color: var(--mac-warn-fg);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="disabled"],
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="paused_manual"] {
+  background: var(--mac-code-bg);
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .sync-meta-block {
+  border-top: 0.5px solid var(--mac-divider);
+}
+html[data-platform="macos"] #settingsBody .sync-meta-line {
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .sync-thin-bar {
+  background: var(--mac-code-bg);
+}
+html[data-platform="macos"] #settingsBody .sync-thin-bar > i {
+  background: var(--mac-accent);
+}
+html[data-platform="macos"] #settingsBody .sync-inline-error {
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody .sync-actions-row {
+  border-top: 0.5px solid var(--mac-divider);
+  background: var(--mac-card-subtle);
+}
+html[data-platform="macos"] #settingsBody .sync-text-btn {
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .sync-text-btn:hover:not(:disabled) {
+  background: var(--mac-ctrl-hover);
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .sync-text-btn.danger {
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody .sync-text-btn.danger:hover:not(:disabled) {
+  background: var(--mac-err-bg);
+}
+html[data-platform="macos"] #settingsBody .sync-byo-details {
+  border-top: 0.5px solid var(--mac-divider);
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .sync-byo-details summary {
+  color: var(--mac-muted);
+}
 html[data-platform="macos"] #settingsBody .sp-switch:disabled,
 html[data-platform="macos"] #settingsBody .sp-select:disabled,
 html[data-platform="macos"] #settingsBody .sp-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-html[data-platform="macos"] #settingsBody .safety-card {
-  background: var(--mac-ok-bg);
-  border: 0.5px solid color-mix(in srgb, var(--mac-ok-fg) 26%, transparent);
-  color: var(--mac-text);
-  border-radius: 10px;
-  box-shadow: none;
-}
-html[data-platform="macos"] #settingsBody .safety-card strong { color: var(--mac-ok-fg); }
-html[data-platform="macos"] #settingsBody .safety-card code {
-  background: var(--mac-code-bg);
-  color: var(--mac-text-2);
 }
