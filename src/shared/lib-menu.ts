@@ -23,6 +23,8 @@ export interface LibMenuPoint {
 export interface LibMenuOptions {
   wide?: boolean;
   point?: LibMenuPoint;
+  /** Anchor below the trigger with the menu's right edge near the trigger's right edge (prototype ··· menu). */
+  alignRight?: boolean;
 }
 
 export function computeMenuPosition(params: {
@@ -173,20 +175,38 @@ export function openLibMenu(
   libMenu.classList.toggle("wide", !!opts.wide);
   libMenu.style.minWidth = opts.wide
     ? "300px"
-    : opts.point
+    : opts.point || opts.alignRight
       ? "224px"
       : `${Math.max(172, Math.round(r.width))}px`;
   libMenu.hidden = false;
   menuAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");
-  const pos = computeMenuPosition({
-    anchorRect: r,
-    menuWidth: libMenu.offsetWidth,
-    menuHeight: libMenu.offsetHeight,
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight,
-    point: opts.point,
-  });
+  let pos: { left: number; top: number };
+  if (opts.alignRight && !opts.point) {
+    const margin = 10;
+    const menuWidth = libMenu.offsetWidth;
+    const menuHeight = libMenu.offsetHeight;
+    const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin);
+    let left = r.right - menuWidth + 20;
+    let top = r.bottom + 4;
+    if (top + menuHeight > window.innerHeight - margin) {
+      const above = r.top - menuHeight - 4;
+      top = above >= margin ? above : Math.max(margin, window.innerHeight - menuHeight - margin);
+    }
+    pos = {
+      left: Math.round(Math.max(margin, Math.min(left, maxLeft))),
+      top: Math.round(Math.max(margin, Math.min(top, Math.max(margin, window.innerHeight - menuHeight - margin)))),
+    };
+  } else {
+    pos = computeMenuPosition({
+      anchorRect: r,
+      menuWidth: libMenu.offsetWidth,
+      menuHeight: libMenu.offsetHeight,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      point: opts.point,
+    });
+  }
   libMenu.style.left = `${pos.left}px`;
   libMenu.style.top = `${pos.top}px`;
 }

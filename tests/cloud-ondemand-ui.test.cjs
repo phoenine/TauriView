@@ -349,7 +349,11 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.ok(mainTs.includes("card-more-btn"));
   assert.ok(!mainTs.includes("cover-sync-badge is-cloud"), "old blue cloud capsule on cover must be removed");
   assert.ok(!mainTs.includes("cover-badge"), "default format watermark on cover removed");
-  assert.ok(mainTs.includes("释放本地文件（保留云端）"));
+  assert.ok(mainTs.includes('label: "释放本地文件"') || mainTs.includes("释放本地文件"));
+  assert.ok(mainTs.includes("省 ${formatBytesCompact(book.size)}"));
+  assert.ok(mainTs.includes("版本与合并…"));
+  assert.match(mainTs, /opts\.advanced && advancedItems\.length/);
+  assert.ok(mainTs.includes("alignRight"));
   assert.ok(mainTs.includes("下载到本地"));
   assert.ok(mainTs.includes("始终保留在本地"));
   assert.ok(mainTs.includes("下次不再询问（仅单本释放）"));
@@ -369,7 +373,7 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.ok(mainTs.includes("is-determinate"));
   assert.ok(mainTs.includes("showNoticeToast"));
   assert.match(mainTs, /className = `cloud-btn\$\{opts\.primary/);
-  assert.match(mainTs, /label:\s*"从所有设备删除（保留批注）",\s*danger:\s*true/);
+  assert.match(mainTs, /label:\s*"从所有设备删除…",\s*danger:\s*true/);
 
   // Settings UI references all controls and stats
   for (const marker of [

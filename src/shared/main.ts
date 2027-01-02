@@ -827,6 +827,10 @@ const CLOUD_MENU_SVG = {
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>',
   wifiOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.8a10 10 0 0 1 5.2-2.6"/><path d="M16.5 10.6a10 10 0 0 1 2.5 2.2"/></svg>',
   cloudErr: CARD_CLOUD_ERR_SVG,
+  versions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
+  addVersion: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="12" height="16" rx="2"/><path d="M11 9v6m-3-3h6"/></svg>',
+  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>',
+  unlink: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.5 6.3 12.4 4.4a4 4 0 0 1 5.7 5.7l-1.9 1.9"/><path d="M13.5 17.7l-1.9 1.9a4 4 0 0 1-5.7-5.7l1.9-1.9"/></svg>',
 };
 
 function buildCard(b: BookMeta): HTMLElement {
@@ -1061,8 +1065,7 @@ function buildCard(b: BookMeta): HTMLElement {
   moreBtn.innerHTML = CARD_MORE_SVG;
   moreBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    const rect = moreBtn.getBoundingClientRect();
-    openCardContextMenu(b, moreBtn, { x: rect.right - 6, y: rect.bottom + 4 });
+    openCardContextMenu(b, moreBtn, undefined, { alignRight: true });
   });
   right.appendChild(moreBtn);
   footer.append(left, right);
@@ -1099,7 +1102,7 @@ function buildCard(b: BookMeta): HTMLElement {
   });
   card.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    openCardContextMenu(b, card, { x: e.clientX, y: e.clientY });
+    openCardContextMenu(b, card, { x: e.clientX, y: e.clientY }, { advanced: true });
   });
   return card;
 }
@@ -3248,9 +3251,17 @@ async function resolveEvictionEvaluation(book: BookMeta): Promise<EvictionEvalua
   }
 }
 
-async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?: { x: number; y: number }): Promise<void> {
-  const items: LibMenuEntry[] = [];
+async function openCardContextMenu(
+  book: BookMeta,
+  anchorEl: HTMLElement,
+  point?: { x: number; y: number },
+  opts: { alignRight?: boolean; advanced?: boolean } = {},
+): Promise<void> {
+  const alignRight = Boolean(opts.alignRight);
   const cloud = isCloudBook(book);
+  const annotationCount = (await loadAnnotations(book.id).catch(() => [] as Highlight[])).length;
+  const items: LibMenuEntry[] = [];
+
   if (cloud) {
     items.push({
       icon: CLOUD_MENU_SVG.cloudDown,
@@ -3262,7 +3273,7 @@ async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?
   } else if (isPdfHardLocked(book)) {
     items.push({
       icon: CLOUD_MENU_SVG.lock,
-      label: "释放本地文件（保留云端）",
+      label: "释放本地文件",
       on: false,
       disabled: true,
       sub: "不可释放",
@@ -3274,7 +3285,7 @@ async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?
     const eligible = Boolean(evaluation?.manualEligible || evaluation?.canAttemptLiveManual);
     items.push({
       icon: eligible ? CLOUD_MENU_SVG.offload : CLOUD_MENU_SVG.lock,
-      label: "释放本地文件（保留云端）",
+      label: "释放本地文件",
       on: false,
       disabled: !eligible,
       sub: eligible ? `省 ${formatBytesCompact(book.size)}` : "不可释放",
@@ -3284,35 +3295,53 @@ async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?
     items.push({
       icon: CLOUD_MENU_SVG.pin,
       label: book.pinnedLocal ? "取消固定本地保留" : "始终保留在本地",
-      on: Boolean(book.pinnedLocal),
+      on: false,
+      sub: book.pinnedLocal ? "✓" : undefined,
       run: () => { void togglePinnedLocal(book); },
     });
   }
+
   items.push({
     icon: CLOUD_MENU_SVG.note,
     label: "查看批注与进度",
     on: false,
+    sub: `${annotationCount} 条`,
     run: () => {
       annFilterBook = book.id;
       showAnnView();
     },
   });
-  items.push({ label: "", on: false, separator: true, run: () => {} });
-  items.push({
-    label: "添加为本书另一版本…",
-    on: false,
-    run: () => { void addAsAnotherVersion(book.id); },
-  });
-  items.push({
-    label: "与其他书视为同一本…",
-    on: false,
-    run: () => { void pickAndConfirmSameWork(book.id); },
-  });
-  items.push({
-    label: "取消视为同一本",
-    on: false,
-    run: () => { void unlinkComponentLinks(book.id); },
-  });
+  const advancedItems: LibMenuEntry[] = [
+    {
+      icon: CLOUD_MENU_SVG.addVersion,
+      label: "添加为本书另一版本…",
+      on: false,
+      run: () => { void addAsAnotherVersion(book.id); },
+    },
+    {
+      icon: CLOUD_MENU_SVG.link,
+      label: "与其他书视为同一本…",
+      on: false,
+      run: () => { void pickAndConfirmSameWork(book.id); },
+    },
+    {
+      icon: CLOUD_MENU_SVG.unlink,
+      label: "取消视为同一本",
+      on: false,
+      run: () => { void unlinkComponentLinks(book.id); },
+    },
+  ];
+  if (opts.advanced && advancedItems.length) {
+    items.push({
+      icon: CLOUD_MENU_SVG.versions,
+      label: "版本与合并…",
+      on: false,
+      run: () => {
+        // Right-click exposes edition/work-link management; the ··· button menu matches the prototype.
+        openLibMenu(anchorEl, advancedItems, point ? { point } : { alignRight });
+      },
+    });
+  }
   items.push({ label: "", on: false, separator: true, run: () => {} });
   items.push({
     icon: CLOUD_MENU_SVG.trash,
@@ -3332,7 +3361,7 @@ async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?
   });
   items.push({
     icon: CLOUD_MENU_SVG.trash,
-    label: "从所有设备删除（保留批注）",
+    label: "从所有设备删除…",
     danger: true,
     on: false,
     run: () => {
@@ -3352,9 +3381,8 @@ async function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?
       })();
     },
   });
-  openLibMenu(anchorEl, items, point ? { point } : undefined);
+  openLibMenu(anchorEl, items, point ? { point } : alignRight ? { alignRight: true } : undefined);
 }
-
 filePicker.addEventListener("change", async () => {
   const file = filePicker.files?.[0];
   if (!file) return;

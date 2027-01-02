@@ -840,10 +840,16 @@ html[data-desktop-chrome="macos"] .marks-menu {
   backdrop-filter: blur(26px) saturate(190%);
   -webkit-backdrop-filter: blur(26px) saturate(190%);
   border: 0.5px solid var(--card-border);
-  border-radius: 9px;
+  border-radius: 10px;
   box-shadow: var(--mac-popover-shadow);
   padding: 5px;
   color: var(--text);
+  transform-origin: top right;
+  animation: macMenuPop 130ms var(--mac-ease-out);
+}
+@keyframes macMenuPop {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
 }
 html[data-desktop-chrome="macos"] .lib-menu-item,
 html[data-desktop-chrome="macos"] .more-menu button,
@@ -2645,4 +2651,13 @@ html[data-desktop-chrome="macos"] .toast-action-btn {
 }
 html[data-desktop-chrome="macos"] .toast-action-btn:hover {
   background: rgba(255, 255, 255, 0.26);
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-desktop-chrome="macos"] .lib-menu,
+  html[data-desktop-chrome="macos"] .more-menu,
+  html[data-desktop-chrome="macos"] .marks-menu {
+    animation: none;
+  }
 }
