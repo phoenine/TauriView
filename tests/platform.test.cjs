@@ -48,10 +48,31 @@ test("desktop builds remove the unselected platform's menu, window and speech co
       for (const marker of ["winMin", "tts_request", "NVIDIA CUDA"]) {
         assert.equal(code.includes(marker), target === "windows", `${target}: ${marker}`);
       }
-      for (const marker of ["reader-menu", "speechSynthesis", "tauriview.mac.voice", "tauriview.mac.appearance", "desktopChrome", "cosyvoice3-soft", "speech_wav"]) {
+      for (const marker of [
+        "reader-menu",
+        "speechSynthesis",
+        "tauriview.mac.voice",
+        "tauriview.mac.appearance",
+        "desktopChrome",
+        "cosyvoice3-soft",
+        "speech_wav",
+        "--mac-sidebar-bg",
+      ]) {
         assert.equal(code.includes(marker), target === "macos", `${target}: ${marker}`);
       }
-      assert.equal((code + "\n" + css).includes('data-desktop-chrome="macos"'), target === "macos", `${target}: macOS native CSS isolation`);
+      assert.equal(
+        (code + "\n" + css).includes('data-desktop-chrome="macos"'),
+        target === "macos",
+        `${target}: macOS native CSS isolation`,
+      );
+      for (const macCssMarker of ["data-platform=\"macos\"", "data-platform=macos", "--mac-sidebar-bg", "tauriview-mac-settings"]) {
+        assert.equal(css.includes(macCssMarker), false, `${target} css asset leaked: ${macCssMarker}`);
+      }
+      if (target === "windows") {
+        for (const macLeak of ["data-platform=\"macos\"", "data-platform=macos", "--mac-sidebar-bg", "tauriview-mac-settings", 'data-desktop-chrome="macos"']) {
+          assert.equal(code.includes(macLeak), false, `windows js chunk leaked: ${macLeak}`);
+        }
+      }
     }
   } finally {
     if (original === undefined) delete process.env.TAURI_ENV_PLATFORM;

@@ -1,5 +1,6 @@
 pub mod cosy;
 pub mod drive_sync_bridge;
+pub mod system_bridge;
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -15,6 +16,8 @@ pub const READER_MENU_IDS: &[&str] = &[
     "open-book",
     "export-obsidian",
     "find-book",
+    "about",
+    "check-update",
     "settings",
     "toggle-sidebar",
     "toggle-appearance",
@@ -30,6 +33,10 @@ pub const READER_MENU_IDS: &[&str] = &[
 
 pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::PlatformDriveBridge> {
     Arc::new(drive_sync_bridge::MacOsDriveBridge::new())
+}
+
+pub fn system_bridge() -> Arc<dyn crate::shared::system_bridge::PlatformSystemBridge> {
+    Arc::new(system_bridge::MacOsSystemBridge::new())
 }
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -73,7 +80,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // localized macOS reading shortcuts and chrome toggles.
     let menu = Menu::default(app)?;
     let items = menu.items()?;
-
+    let about = MenuItem::with_id(app, "about", "关于我", true, None::<&str>)?;
+    let check_update = MenuItem::with_id(app, "check-update", "检查更新…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, Some("Cmd+Comma"))?;
     let open = MenuItem::with_id(app, "open-book", "打开电子书…", true, Some("Cmd+O"))?;
     let export_obsidian = MenuItem::with_id(
@@ -100,7 +108,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )?;
 
     if let Some(sub) = items.first().and_then(|i| i.as_submenu()) {
-        sub.insert(&settings, 2)?;
+        sub.insert(&about, 1)?;
+        sub.insert(&check_update, 2)?;
+        sub.insert(&settings, 3)?;
     }
 
     let mut view_idx: Option<usize> = None;
@@ -271,6 +281,8 @@ mod tests {
         for id in [
             "open-book",
             "settings",
+            "about",
+            "check-update",
             "find-book",
             "toggle-sidebar",
             "toggle-appearance",

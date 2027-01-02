@@ -15,6 +15,10 @@ export function isListeningActive(): boolean {
   return player?.active() ?? false;
 }
 
+export async function stopListening(): Promise<void> {
+  await player?.stop();
+}
+
 export function refreshListeningSettings() {
   return player?.refreshSettings?.();
 }

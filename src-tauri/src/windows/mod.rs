@@ -1,10 +1,15 @@
 pub mod drive_sync_bridge;
+pub mod system_bridge;
 pub mod tts;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::PlatformDriveBridge> {
     Arc::new(drive_sync_bridge::WindowsDriveBridge::new())
+}
+
+pub fn system_bridge() -> Arc<dyn crate::shared::system_bridge::PlatformSystemBridge> {
+    Arc::new(system_bridge::WindowsSystemBridge::new())
 }
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {

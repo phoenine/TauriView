@@ -15,14 +15,18 @@ mod windows;
 #[cfg(not(target_os = "macos"))]
 use windows as platform;
 
-use shared::{ai, dictionary, drive_sync, library, obsidian, sync};
+use shared::{about, ai, dictionary, drive_sync, library, obsidian, sync, updater};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = shared::configure(tauri::Builder::default());
+    let builder = builder.manage(about::SystemBridgeState(platform::system_bridge()));
     let builder = drive_sync::configure(builder, platform::drive_sync_bridge());
     platform::configure(builder)
         .invoke_handler(tauri::generate_handler![
+            about::open_about_url,
+            about::get_app_runtime_info,
+            updater::check_github_release,
             library::library_dir,
             library::import_book,
             library::take_pending_files,

@@ -1,14 +1,19 @@
+pub mod about;
 pub mod ai;
 pub mod dictionary;
 pub mod drive_sync;
 pub mod library;
 pub mod obsidian;
 pub mod sync;
+pub mod system_bridge;
+pub mod updater;
 
 use tauri::Manager;
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    ai::configure(builder)
+    let builder = ai::configure(builder);
+    let builder = updater::configure(builder);
+    builder
         .manage(dictionary::DictionaryState::default())
         .manage(library::PendingFiles::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

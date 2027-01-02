@@ -75,9 +75,10 @@
             <span class="rail-label">设置</span>
             <span class="rail-badge">⌘,</span>
           </button>
-          <button class="rail-btn" id="railAbout" title="关于">
+          <button class="rail-btn" id="railAbout" title="关于我">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.4"/><circle cx="12" cy="8" r=".9" fill="currentColor" stroke="none"/></svg>
             <span class="rail-label">关于</span>
+            <span class="rail-update-dot" id="railAboutDot" hidden></span>
           </button>
         </div>
       </nav>
@@ -273,7 +274,7 @@
           <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 17l-5.4-5.6L8 10l3 3zM4 15h2v4h12v-4h2v6H4z"/></svg>导出
         </button>
         <button class="sn-item" data-pane="about" type="button">
-          <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>关于我们
+          <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg><span>关于我</span><span class="sn-update-dot" id="settingsAboutDot" hidden></span>
         </button>
       </aside>
 
@@ -592,14 +593,156 @@
         </div>
 
         <div class="sp-pane" data-pane="about" hidden>
-          <h3 class="sp-heading">关于我们</h3>
-          <div class="sp-row">
-            <div class="sp-text">
-              <div class="sp-label">TauriView <span class="sp-ver" id="setVersion">0.1.0</span></div>
-              <div class="sp-desc">本地优先的 Windows 与 macOS 阅读器 · Tauri 2 + epub.js / pdf.js</div>
+          <h3 class="sp-heading">关于我</h3>
+
+          <!-- 1. 应用身份卡 -->
+          <section class="about-card about-identity" aria-label="应用信息">
+            <div class="about-app-icon" aria-hidden="true">
+              <svg viewBox="0 0 128 128">
+                <defs>
+                  <linearGradient id="tvAboutIconBg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#05a89d"/>
+                    <stop offset="100%" stop-color="#008980"/>
+                  </linearGradient>
+                </defs>
+                <rect width="128" height="128" rx="28" fill="url(#tvAboutIconBg)"/>
+                <path d="M21 33.5 60.5 41.2V98L21 89.2Z" fill="#ffffff"/>
+                <path d="M107 33.5 67.5 41.2V98L107 89.2Z" fill="#ffffff"/>
+                <path d="M21 87.2 61.5 96.4v3.4L21 90.4Z" fill="#e6f7f5"/>
+                <path d="M107 87.2 66.5 96.4v3.4L107 90.4Z" fill="#e6f7f5"/>
+              </svg>
             </div>
-          </div>
-          <p class="sp-note">无广告、无书架上限。除 AI 接口和你主动下载的语音模型外，阅读与听书都在本机完成。书与进度保存在本机。</p>
+            <div class="about-identity-body">
+              <div class="about-identity-top">
+                <span class="about-app-name">TauriView</span>
+                <span class="about-pill about-pill-ver" id="setVersion">v0.1.0</span>
+                <span class="about-pill about-pill-meta">MIT 开源</span>
+              </div>
+              <p class="about-bio">由独立开发者 phoenine 打造与维护的本地优先 EPUB / PDF 阅读器。无广告、无订阅、无书架上限，阅读、批注与离线词典均在本机完成（可选开启 Google Drive 云同步或接入 AI 服务）。</p>
+            </div>
+          </section>
+
+          <!-- 2. 软件更新卡 -->
+          <div class="about-section-label">软件更新</div>
+          <section class="about-card" aria-label="版本检查与自动更新">
+            <div class="about-row">
+              <div class="about-row-text">
+                <div class="about-row-title">
+                  <span class="sp-label">版本检查与更新</span>
+                  <span class="about-status-pill is-ok" id="aboutUpdatePill">已是最新版本</span>
+                </div>
+                <div class="sp-desc" id="aboutUpdateLastChecked">当前版本 v0.1.0 · 上次检查：尚未检查</div>
+              </div>
+              <div class="about-row-actions">
+                <button class="sp-btn" id="aboutCheckUpdateBtn" type="button">检查更新</button>
+              </div>
+            </div>
+
+            <div class="about-update-panel" id="aboutPanelChecking" hidden>
+              <div class="about-checking-row">
+                <span class="about-checking-spinner" aria-hidden="true"></span>
+                <span>正在连接 GitHub Releases 检查最新版本…</span>
+              </div>
+            </div>
+
+            <div class="about-update-panel" id="aboutPanelAvailable" hidden>
+              <div class="about-ver-head">
+                <div class="about-ver-title">
+                  <span id="aboutNewVerTitle">TauriView 新版本</span>
+                  <span class="about-pill about-pill-ver">新版本</span>
+                </div>
+                <span class="about-ver-meta" id="aboutNewVerMeta"></span>
+              </div>
+              <div class="about-degraded-banner" id="aboutDegradedNotice" hidden>
+                <span id="aboutDegradedText"></span>
+              </div>
+              <div class="about-notes-wrap" id="aboutNotesWrap" hidden>
+                <button class="about-notes-toggle" id="aboutToggleNotesBtn" type="button" aria-expanded="true">收起更新内容 ▴</button>
+                <ul class="about-notes-list" id="aboutReleaseNotesList"></ul>
+              </div>
+              <div class="about-up-actions">
+                <button class="sp-btn export-save" id="aboutInstallUpdateBtn" type="button">立即下载并更新</button>
+                <button class="sp-btn" id="aboutOpenReleaseBtn" type="button">查看完整更新日志 ↗</button>
+              </div>
+            </div>
+
+            <div class="about-update-panel" id="aboutPanelDownloading" hidden>
+              <div class="about-dl-head">
+                <span class="about-dl-phase" id="aboutDlPhase">正在下载更新包…</span>
+                <span class="about-dl-stats" id="aboutDlStats">准备下载…</span>
+              </div>
+              <div class="about-dl-track" id="aboutDlTrack">
+                <i class="about-dl-fill" id="aboutDlFill"></i>
+              </div>
+              <div class="sp-desc">下载完成后将自动校验数字签名与文件完整性</div>
+            </div>
+
+            <div class="about-update-panel is-ready" id="aboutPanelReady" hidden>
+              <div class="about-ready-head">
+                <span class="about-ready-icon" aria-hidden="true">✓</span>
+                <div>
+                  <div class="about-ready-title">更新已就绪，重启应用生效</div>
+                  <div class="about-ready-desc" id="aboutReadyDesc">重启前将自动停止朗读并保存阅读进度与批注。</div>
+                </div>
+              </div>
+              <div class="about-up-actions">
+                <button class="sp-btn export-save" id="aboutRestartNowBtn" type="button">立即重启并更新</button>
+                <button class="sp-btn" id="aboutRestartLaterBtn" type="button">稍后手动重启</button>
+              </div>
+            </div>
+
+            <div class="about-update-panel is-error" id="aboutPanelError" hidden>
+              <div class="about-err-head">
+                <span class="about-err-icon" aria-hidden="true">!</span>
+                <div>
+                  <div class="about-err-title">检查更新失败</div>
+                  <div class="about-err-desc" id="aboutErrorDesc">无法连接到 GitHub 更新服务器，请稍后重试或前往 Releases 页面查看。</div>
+                </div>
+              </div>
+              <div class="about-up-actions">
+                <button class="sp-btn export-save" id="aboutRetryCheckBtn" type="button">重试检查</button>
+                <button class="sp-btn" id="aboutOpenReleasesErrBtn" type="button">前往 Releases 页面 ↗</button>
+              </div>
+            </div>
+
+            <div class="about-row">
+              <div class="about-row-text">
+                <div class="sp-label">启动时自动检查更新</div>
+                <div class="sp-desc">应用启动后在后台静默检查（每 24 小时最多一次），不会弹窗打断阅读</div>
+              </div>
+              <button class="sp-switch" id="aboutAutoCheckSwitch" type="button" aria-pressed="true" aria-label="启动时自动检查更新"><i></i></button>
+            </div>
+          </section>
+
+          <!-- 3. 开源与支持合并卡（GitHub 地址 + 上报 Issue + 点亮 Star） -->
+          <section class="about-star-card" aria-label="支持作者与开源反馈">
+            <div class="about-star-top">
+              <div class="about-star-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
+              </div>
+              <div>
+                <div class="about-star-title">喜欢 TauriView？</div>
+                <div class="about-star-desc">这是一个用业余时间慢慢打磨的个人开源项目。如果它陪你读完了几本好书，欢迎去 GitHub 点一颗 Star 支持作者；遇到问题或有建议也可以直接提交 Issue（自动附带版本号与系统环境，不含书名与隐私数据）。</div>
+              </div>
+            </div>
+            <div class="about-star-foot">
+              <div class="about-star-actions">
+                <button class="about-repo-link" id="aboutOpenRepoBtn" type="button" title="在浏览器打开 GitHub 仓库">https://github.com/phoenine/TauriView ↗</button>
+                <button class="sp-btn" id="aboutCopyRepoBtn" type="button">
+                  <span id="aboutCopyRepoLabel">复制链接</span>
+                </button>
+              </div>
+              <div class="about-star-actions">
+                <button class="sp-btn" id="aboutOpenIssueBtn" type="button">上报 Issue ↗</button>
+                <button class="sp-btn about-btn-star" id="aboutStarRepoBtn" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
+                  <span>去 GitHub 点亮 Star ↗</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <p class="about-inline-notice" id="aboutInlineNotice" role="status" aria-live="polite" hidden></p>
         </div>
       </div>
     </section>

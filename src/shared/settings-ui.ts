@@ -1,5 +1,6 @@
 import { platform, isTauri } from "../platform";
 import type { AppearanceMode } from "../contracts";
+import { initAboutSettings, refreshAboutSettings } from "./about/ui";
 import { initAiSettings } from "./ai/settings";
 import { initDictionarySettings, refreshDictionarySettings } from "./dictionary/settings";
 import { initDriveSyncSettings, refreshDriveSyncSettings } from "./drive-sync/ui";
@@ -18,12 +19,15 @@ export interface Prefs {
   confirmRemove: boolean;
   /** 每日阅读目标（分钟），0 = 关闭 */
   dailyGoal: number;
+  /** 应用启动后是否静默检查更新（24 小时冷却） */
+  autoCheckUpdate: boolean;
 }
 
 export interface SettingsCtx {
   handle(): Partial<EpubHandle> | null;
   onPopoverOpen(): void;
   onGoalChange(): void;
+  prepareBeforeRestart(): Promise<void>;
 }
 
 const TYPO_KEY = "tauriview.typography";
@@ -50,6 +54,7 @@ export function loadPrefs(): Prefs {
     startView: "home",
     confirmRemove: false,
     dailyGoal: 0,
+    autoCheckUpdate: true,
   };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -255,6 +260,9 @@ export function selectSettingsPane(pane: string): void {
   if (pane === "sync") {
     void refreshDriveSyncSettings();
   }
+  if (pane === "about") {
+    void refreshAboutSettings();
+  }
   for (const item of Array.from(settingsView.querySelectorAll<HTMLElement>(".sn-item"))) {
     item.classList.toggle("on", item.dataset.pane === pane);
   }
@@ -311,6 +319,14 @@ export function initSettingsUI(context: SettingsCtx): void {
 
   initObsidianSettings();
   initDriveSyncSettings();
+  initAboutSettings({
+    getAutoCheckUpdate: () => prefs.autoCheckUpdate,
+    setAutoCheckUpdate: (enabled) => {
+      prefs.autoCheckUpdate = enabled;
+      savePrefs();
+    },
+    prepareBeforeRestart: () => context.prepareBeforeRestart(),
+  });
 
   fontSelect.addEventListener("change", () => {
     applyTypo({ ...typo, font: fontSelect.value });
