@@ -418,18 +418,18 @@
         </div>
 
         <div class="sp-pane" data-pane="sync" hidden>
-          <h3 class="sp-heading">云同步（Google Drive）</h3>
-          <p class="sp-note">在 macOS 与 Windows 间同步 EPUB 书籍本体、阅读进度、书签、划线/笔记与按设备汇总的阅读时长。本地离线阅读始终可用，数据仅存放在你的 Google Drive <code>My Drive/TauriView/</code> 目录（单一 <code>drive.file</code> 权限）。</p>
+          <h3 class="sp-heading">云同步</h3>
+          <p class="sp-note">通过 Google Drive 在设备间同步书籍、进度与批注，仅访问 <code>TauriView</code> 目录。</p>
 
           <div class="drive-sync-card">
             <div class="drive-sync-head">
               <div>
                 <div class="sp-label">Google Drive 账号</div>
-                <div class="sp-desc" id="driveSyncAccountDesc">未连接 Google Drive。</div>
+                <div class="sp-desc" id="driveSyncAccountDesc">未连接账号，数据仅保存在你的 Google Drive。</div>
               </div>
               <span class="drive-sync-badge" id="driveSyncStateBadge" data-state="signed_out">未连接账号</span>
             </div>
-            <div class="sp-desc" id="driveSyncMetaDesc">上次同步：尚未同步 · 待上传队列：0 项</div>
+            <div class="sp-desc" id="driveSyncMetaDesc" hidden></div>
             <div class="drive-sync-quota" id="driveSyncQuotaWrap" hidden>
               <div class="drive-sync-quota-head">
                 <span>Google Drive 存储空间</span>
@@ -437,7 +437,7 @@
               </div>
               <div class="drive-sync-quota-bar"><i id="driveSyncQuotaFill"></i></div>
             </div>
-            <div class="sp-desc" id="driveSyncBuiltinHint"></div>
+            <div class="sp-desc" id="driveSyncBuiltinHint" hidden></div>
             <div class="drive-sync-transfer" id="driveSyncTransferWrap" hidden>
               <div class="sp-desc" id="driveSyncTransferText"></div>
               <div class="drive-sync-progress"><i id="driveSyncTransferBar"></i></div>
@@ -455,15 +455,15 @@
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">启用云同步</div>
-              <div class="sp-desc">关闭后保留本地所有书籍与数据，仅停止自动上传与拉取</div>
+              <div class="sp-desc">关闭后保留所有本地书籍与批注，仅暂停自动同步</div>
             </div>
             <button class="sp-switch" id="driveSyncEnabledSwitch" type="button" aria-pressed="false"><i></i></button>
           </div>
 
           <div class="sp-row">
             <div class="sp-text">
-              <div class="sp-label">新书自动后台下载阈值</div>
-              <div class="sp-desc">不超过此大小的云端新书会自动下载到本机；更大的书在书架中点击时按需下载</div>
+              <div class="sp-label">新书自动下载阈值</div>
+              <div class="sp-desc">小于此大小的云端新书将自动下载，更大的书籍按需下载</div>
             </div>
             <select id="driveSyncThresholdSelect" class="sp-select">
               <option value="0">仅按需下载</option>
@@ -475,25 +475,25 @@
           </div>
           </div>
 
-          <div class="drive-sync-section">
+          <div class="drive-sync-section" id="driveSyncNoticesSection" hidden>
             <div class="sp-label">同步提示与冲突</div>
             <div id="driveSyncNoticesList" class="drive-sync-list"></div>
           </div>
 
-          <div class="drive-sync-section">
-            <div class="sp-label">已知同步设备</div>
-            <div class="sp-desc">跨设备删除的书籍在云端 EPUB 会保留 30 天宽限期，并等待全部在用设备确认后才移入 Drive 回收站（批注与统计分片永久保留）。旧设备永久报废时可在此标记停用。</div>
+          <div class="drive-sync-section" id="driveSyncDevicesSection" hidden>
+            <div class="sp-label">已同步设备</div>
+            <div class="sp-desc">不再使用的旧设备可在此标记停用。</div>
             <div id="driveSyncDevicesList" class="drive-sync-list"></div>
           </div>
 
-          <div class="drive-sync-section">
+          <div class="drive-sync-section" id="driveSyncBackupsSection" hidden>
             <div class="sp-label">同步前备份与回滚</div>
             <div id="driveSyncBackupsList" class="drive-sync-list"></div>
           </div>
 
-          <details class="drive-sync-advanced" id="driveSyncByoDetails">
-            <summary>高级：自定义 Google OAuth Client（BYO）</summary>
-            <p class="sp-desc">可填写自己在 Google Cloud Console 创建的「桌面应用」OAuth Client ID（Client Secret 可选，授权后存入系统钥匙串，不落明文配置）。</p>
+          <details class="drive-sync-advanced" id="driveSyncByoDetails" hidden>
+            <summary>自定义 Google OAuth Client</summary>
+            <p class="sp-desc">填写自己的桌面应用 OAuth Client ID（Client Secret 可选，凭据仅存于系统钥匙串）。</p>
             <div class="drive-sync-byo-grid">
               <input id="driveSyncByoClientId" class="sp-input" placeholder="Google OAuth Client ID（*.apps.googleusercontent.com）" autocomplete="off" spellcheck="false" />
               <input id="driveSyncByoClientSecret" class="sp-input" type="password" placeholder="Client Secret（可选）" autocomplete="off" spellcheck="false" />
@@ -615,10 +615,10 @@
             <div class="about-identity-body">
               <div class="about-identity-top">
                 <span class="about-app-name">TauriView</span>
-                <span class="about-pill about-pill-ver" id="setVersion">v0.1.0</span>
+                <span class="about-pill about-pill-ver" id="setVersion">v0.2.0</span>
                 <span class="about-pill about-pill-meta">MIT 开源</span>
               </div>
-              <p class="about-bio">由独立开发者 phoenine 打造与维护的本地优先 EPUB / PDF 阅读器。无广告、无订阅、无书架上限，阅读、批注与离线词典均在本机完成（可选开启 Google Drive 云同步或接入 AI 服务）。</p>
+              <p class="about-bio">由独立开发者 phoenine 维护的本地优先 EPUB / PDF 阅读器，无广告、无订阅，专注沉浸阅读与批注整理。</p>
             </div>
           </section>
 
@@ -708,13 +708,14 @@
             <div class="about-row">
               <div class="about-row-text">
                 <div class="sp-label">启动时自动检查更新</div>
-                <div class="sp-desc">应用启动后在后台静默检查（每 24 小时最多一次），不会弹窗打断阅读</div>
+                <div class="sp-desc">启动后静默检查（每 24 小时最多一次），不打断阅读</div>
               </div>
               <button class="sp-switch" id="aboutAutoCheckSwitch" type="button" aria-pressed="true" aria-label="启动时自动检查更新"><i></i></button>
             </div>
           </section>
 
-          <!-- 3. 开源与支持合并卡（GitHub 地址 + 上报 Issue + 点亮 Star） -->
+          <!-- 3. 开源与反馈卡（GitHub 地址 + 上报 Issue + 点亮 Star） -->
+          <div class="about-section-label">开源与反馈</div>
           <section class="about-star-card" aria-label="支持作者与开源反馈">
             <div class="about-star-top">
               <div class="about-star-badge" aria-hidden="true">
@@ -722,12 +723,12 @@
               </div>
               <div>
                 <div class="about-star-title">喜欢 TauriView？</div>
-                <div class="about-star-desc">这是一个用业余时间慢慢打磨的个人开源项目。如果它陪你读完了几本好书，欢迎去 GitHub 点一颗 Star 支持作者；遇到问题或有建议也可以直接提交 Issue（自动附带版本号与系统环境，不含书名与隐私数据）。</div>
+                <div class="about-star-desc">个人开源项目，欢迎去 GitHub 点亮 Star 或提交 Issue 反馈建议。</div>
               </div>
             </div>
             <div class="about-star-foot">
               <div class="about-star-actions">
-                <button class="about-repo-link" id="aboutOpenRepoBtn" type="button" title="在浏览器打开 GitHub 仓库">https://github.com/phoenine/TauriView ↗</button>
+                <button class="about-repo-link" id="aboutOpenRepoBtn" type="button" title="在浏览器打开 GitHub 仓库">github.com/phoenine/TauriView ↗</button>
                 <button class="sp-btn" id="aboutCopyRepoBtn" type="button">
                   <span id="aboutCopyRepoLabel">复制链接</span>
                 </button>
@@ -736,7 +737,7 @@
                 <button class="sp-btn" id="aboutOpenIssueBtn" type="button">上报 Issue ↗</button>
                 <button class="sp-btn about-btn-star" id="aboutStarRepoBtn" type="button">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
-                  <span>去 GitHub 点亮 Star ↗</span>
+                  <span>点亮 Star ↗</span>
                 </button>
               </div>
             </div>
@@ -811,7 +812,7 @@
             </div>
           </header>
 
-          <div id="moreMenu" class="more-menu" hidden>
+          <div id="moreMenu" class="more-menu" tabindex="-1" hidden>
             <button data-act="toc">目录</button>
             <button data-act="ann">标注与笔记</button>
             <button data-act="typo">字号与主题</button>
@@ -935,15 +936,16 @@
     </div>
 
     <!-- 目录：浅色纸卡浮层（仿 Aquile） -->
-    <aside id="tocPanel" class="toc-sheet" hidden>
+    <aside id="tocPanel" class="toc-sheet" tabindex="-1" hidden>
+      <header class="toc-head"><span class="toc-title">目录</span></header>
       <div class="toc-scroll">
         <ul id="tocList"></ul>
       </div>
-      <button id="tocClose" class="toc-close" title="关闭目录">✕</button>
+      <button id="tocClose" class="toc-close" type="button" title="关闭目录" aria-label="关闭目录">✕</button>
     </aside>
 
     <!-- 阅读设置 -->
-    <div id="settingsPop" class="settings-pop" hidden>
+    <div id="settingsPop" class="settings-pop" tabindex="-1" hidden>
       <div class="set-row">
         <span class="set-label">字号</span>
         <button class="set-btn" data-act="fs-">A−</button>
@@ -1026,7 +1028,7 @@
     </div>
 
     <!-- 标注 / 书签：和目录同一张浅色纸卡（仿 Aquile） -->
-    <aside id="annPanel" class="marks-sheet" hidden>
+    <aside id="annPanel" class="marks-sheet" tabindex="-1" hidden>
       <header class="marks-head">
         <button class="marks-filter" id="marksFilter" type="button">
           <span id="marksFilterLabel">全部</span>
@@ -1042,7 +1044,7 @@
           <button class="marks-tool" id="marksAdd" title="在当前位置加书签">
             <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
           </button>
-          <button class="marks-tool" id="annClose" title="关闭">✕</button>
+          <button class="marks-tool" id="annClose" type="button" title="关闭" aria-label="关闭">✕</button>
         </div>
       </header>
       <div class="marks-scroll">

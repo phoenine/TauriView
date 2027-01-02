@@ -690,7 +690,7 @@ function buildCard(b: BookMeta): HTMLElement {
   });
   card.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    openCardContextMenu(b, card);
+    openCardContextMenu(b, card, { x: e.clientX, y: e.clientY });
   });
   return card;
 }
@@ -803,7 +803,7 @@ function renderGoal(): void {
       cell.title = `${d.getMonth() + 1}月${d.getDate()}日 · ${sec > 0 ? formatReadingDuration(sec) : "未阅读"}`;
       const dot = document.createElement("span");
       dot.className = "goal-day-dot";
-      dot.textContent = ok ? "✓" : WEEK_LABELS[i];
+      dot.textContent = ok ? "✓" : "";
       const lbl = document.createElement("span");
       lbl.className = "goal-day-lbl";
       lbl.textContent = WEEK_LABELS[i];
@@ -2140,7 +2140,7 @@ async function unlinkComponentLinks(bookId: string): Promise<void> {
   renderShelf();
 }
 
-function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement): void {
+function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?: { x: number; y: number }): void {
   const items = [
     {
       label: "从所有设备删除（保留批注）",
@@ -2192,7 +2192,7 @@ function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement): void {
       },
     },
   ];
-  openLibMenu(anchorEl, items);
+  openLibMenu(anchorEl, items, point ? { point } : undefined);
 }
 
 filePicker.addEventListener("change", async () => {
@@ -2485,12 +2485,42 @@ document.addEventListener(
   true,
 );
 
+/** 同步阅读浮层打开状态：打开时让正文 iframe 透传点击，保证 WKWebView 点正文即可关闭侧栏/浮层 */
+function watchReaderSheets(): void {
+  const sheets = [
+    tocPanel,
+    document.getElementById("annPanel"),
+    settingsPop,
+    searchPanel,
+    moreMenu,
+    footnotePop,
+  ].filter((el): el is HTMLElement => Boolean(el));
+  const sync = () => {
+    const open = sheets.some((el) => !el.hidden);
+    readerView.classList.toggle("reader-sheet-open", open);
+  };
+  sync();
+  const observer = new MutationObserver(sync);
+  for (const el of sheets) {
+    observer.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  // 顶栏空白区域带 data-tauri-drag-region 时 Tauri 会在冒泡阶段拦截 mousedown；在捕获阶段先关闭浮层。
+  document.getElementById("readerBar")?.addEventListener("mousedown", (e) => {
+    if (!readerView.classList.contains("reader-sheet-open")) return;
+    const t = e.target;
+    if (t instanceof Element && t.closest("button, input, select, a, [role='button']")) return;
+    closeReaderSheets();
+    footnotePop.hidden = true;
+  }, true);
+}
+
 /* ---------------- 更多菜单 / 编辑书名 ---------------- */
 
 function toggleMore(): void {
   const next = moreMenu.hidden;
   if (next) closeReaderSheets(moreMenu);
   moreMenu.hidden = !next;
+  if (!moreMenu.hidden) moreMenu.focus?.({ preventScroll: true });
 }
 
 $<HTMLElement>("#moreBtn").addEventListener("click", (e) => {
@@ -2668,6 +2698,7 @@ async function boot(): Promise<void> {
     await flushDriveSyncBeforeClose();
   };
   initWindowChrome({ onBeforeClose: prepareBeforeCloseOrRestart });
+  watchReaderSheets();
   initTocUI({
     bookId: () => currentId,
     handle: () => handle as Partial<EpubHandle> | null,

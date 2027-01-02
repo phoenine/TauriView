@@ -204,6 +204,7 @@ export function annOpen(next?: Filter): void {
   ctx?.onPanelOpen?.();
   panel.hidden = false;
   render();
+  panel.focus?.({ preventScroll: true });
 }
 
 export function annClosePanel(): void {
@@ -425,7 +426,14 @@ function clearSelection(): void {
   try {
     window.getSelection()?.removeAllRanges();
   } catch {
-    /* 选区在 iframe 内时清不掉 */
+    /* ignore */
+  }
+  for (const frame of Array.from(document.querySelectorAll<HTMLIFrameElement>("#viewer iframe"))) {
+    try {
+      frame.contentWindow?.getSelection?.()?.removeAllRanges();
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -487,7 +495,9 @@ function render(): void {
 
 function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
   const li = document.createElement("li");
-  li.className = "mark-row";
+  li.className = `mark-row${h.sync?.conflict ? " has-conflict" : ""}${h.sync?.pending ? " is-pending" : ""}`;
+  li.dataset.color = h.color || "1";
+  li.style.setProperty("--mark-c", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
 
   const badge = document.createElement("span");
   badge.className = "mark-badge";
@@ -522,14 +532,16 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
     box.appendChild(label);
     const versions = h.sync.noteVersions ?? [];
     for (const version of versions) {
+      const hasText = Boolean(version.note && version.note.trim().length > 0);
       const row = document.createElement("div");
-      row.className = "mark-version";
+      row.className = `mark-version${hasText ? "" : " is-empty"}`;
       const content = document.createElement("span");
-      content.textContent = version.note && version.note.length > 0 ? version.note : "（无笔记）";
+      content.textContent = hasText ? version.note! : "无笔记内容";
       row.appendChild(content);
       if (conflict.kind === "note-diverged" && bookId) {
         const pick = document.createElement("button");
         pick.type = "button";
+        pick.className = "mark-btn-primary";
         pick.textContent = "选用此版本";
         pick.addEventListener("click", stop(() => {
           if (!bookId) return;
@@ -550,9 +562,10 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
     }
     const actions = document.createElement("div");
     actions.className = "mark-conflict-actions";
-    const addAction = (labelText: string, fn: () => void) => {
+    const addAction = (labelText: string, fn: () => void, variant?: "primary" | "danger") => {
       const b = document.createElement("button");
       b.type = "button";
+      if (variant) b.className = `mark-btn-${variant}`;
       b.textContent = labelText;
       b.addEventListener("click", stop(fn));
       actions.appendChild(b);
@@ -566,7 +579,7 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
           renderCount();
           if (!panel.hidden) render();
         }).catch(showActionError);
-      });
+      }, "primary");
       addAction("确认删除", () => {
         if (!bookId) return;
         void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
@@ -576,9 +589,9 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
           renderCount();
           if (!panel.hidden) render();
         }).catch(showActionError);
-      });
+      }, "danger");
     } else {
-      addAction("合并编辑", () => openNote(h));
+      addAction("合并编辑", () => openNote(h), "primary");
       addAction("确认删除", () => {
         if (!bookId) return;
         void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
@@ -588,7 +601,7 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
           renderCount();
           if (!panel.hidden) render();
         }).catch(showActionError);
-      });
+      }, "danger");
     }
     box.appendChild(actions);
     body.appendChild(box);
@@ -609,9 +622,10 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
     const actions = document.createElement("div");
     actions.className = "mark-conflict-actions";
     const edition = ctx?.editionFileHash?.() ?? Object.keys(h.sync.placements ?? {})[0] ?? null;
-    const addAction = (labelText: string, fn: () => void) => {
+    const addAction = (labelText: string, fn: () => void, variant?: "primary") => {
       const b = document.createElement("button");
       b.type = "button";
+      if (variant) b.className = `mark-btn-${variant}`;
       b.textContent = labelText;
       b.addEventListener("click", stop(fn));
       actions.appendChild(b);
@@ -625,7 +639,7 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
           renderCount();
           if (!panel.hidden) render();
         }).catch(showActionError);
-      });
+      }, "primary");
       addAction("手动定位", () => {
         if (!bookId || !edition) return;
         let cfi: string | null = null;
@@ -948,8 +962,10 @@ function wireOnce(): void {
     render();
   });
 
-  $<HTMLElement>("#annClose").addEventListener("click", () => {
+  $<HTMLElement>("#annClose").addEventListener("click", (e) => {
+    e.stopPropagation();
     panel.hidden = true;
+    filterMenu.hidden = true;
   });
 
   /* AI 理解：原选区快照独立于之后的选择和翻页。 */

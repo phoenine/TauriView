@@ -202,7 +202,10 @@ export function toggleToc(): void {
   const next = tocPanel.hidden;
   if (next) ctx?.onOpen();
   tocPanel.hidden = !next;
-  if (!tocPanel.hidden) renderToc();
+  if (!tocPanel.hidden) {
+    renderToc();
+    tocPanel.focus?.({ preventScroll: true });
+  }
 }
 
 export function initTocUI(context: TocCtx): void {
@@ -215,7 +218,8 @@ export function initTocUI(context: TocCtx): void {
     toggleToc();
   });
 
-  $<HTMLElement>("#tocClose").addEventListener("click", () => {
+  $<HTMLElement>("#tocClose").addEventListener("click", (e) => {
+    e.stopPropagation();
     tocPanel.hidden = true;
   });
 

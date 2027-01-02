@@ -573,7 +573,7 @@ async function openText(
   };
   stage.addEventListener("wheel", onWheel, { passive: false });
   stage.addEventListener("pointerdown", (e) => {
-    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-note-marker"))) opts.onSurfaceClick?.();
+    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-note-marker, .tv-highlight"))) opts.onSurfaceClick?.();
   });
 
   /** 应用排版：主题 + 字号 + 行距 */
@@ -1044,6 +1044,15 @@ async function openText(
         h.cfi,
         { id: h.id },
         (event: MouseEvent) => {
+          const directSvgClick = event?.target instanceof Element && Boolean(event.target.closest(".tv-highlight"));
+          if (directSvgClick) {
+            event.stopPropagation();
+            for (const c of ((rendition.getContents() as unknown as any[]) ?? [])) {
+              try { c?.window?.getSelection?.()?.removeAllRanges(); } catch { /* ignore */ }
+            }
+            opts.onHighlightClick?.(highlightClickHit(h, annotation.mark, event));
+            return;
+          }
           const hasSelection = ((rendition.getContents() as unknown as any[]) ?? []).some((c) => {
             const sel = c?.window?.getSelection?.();
             return Boolean(sel && !sel.isCollapsed && String(sel).trim());
@@ -1055,11 +1064,27 @@ async function openText(
       ) as any;
       const attach = (mark: any) => {
         removeNoteMarker(h.cfi);
-        if (!h.note?.trim() || !mark?.element) return;
-        noteMarkers.set(h.cfi, attachNoteMarker(mark, h.id, {
-          click: () => opts.onHighlightClick?.({ id: h.id, openNote: true }),
-          hover: rect => opts.onHighlightHover?.(rect ? { id: h.id, rect } : null),
-        }));
+        if (!mark?.element) return;
+        const cleanups: Array<() => void> = [];
+        if (h.note?.trim()) {
+          cleanups.push(attachNoteMarker(mark, h.id, {
+            click: () => opts.onHighlightClick?.({ id: h.id, openNote: true }),
+            hover: rect => opts.onHighlightHover?.(rect ? { id: h.id, rect } : null),
+          }));
+          const onEnter = () => {
+            const rects = Array.from((mark.getClientRects?.() as DOMRectList | undefined) ?? []);
+            const r = rects[0];
+            if (r) opts.onHighlightHover?.({ id: h.id, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
+          };
+          const onLeave = () => opts.onHighlightHover?.(null);
+          mark.element.addEventListener("mouseenter", onEnter);
+          mark.element.addEventListener("mouseleave", onLeave);
+          cleanups.push(() => {
+            mark.element.removeEventListener("mouseenter", onEnter);
+            mark.element.removeEventListener("mouseleave", onLeave);
+          });
+        }
+        if (cleanups.length) noteMarkers.set(h.cfi, () => { for (const fn of cleanups) fn(); });
       };
       annotation.on('attach', attach);
       annotation.on('detach', () => removeNoteMarker(h.cfi));

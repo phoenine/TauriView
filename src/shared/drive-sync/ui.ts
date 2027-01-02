@@ -69,7 +69,9 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   const thresholdSelect = el<HTMLSelectElement>("driveSyncThresholdSelect");
   const builtinHint = el<HTMLElement>("driveSyncBuiltinHint");
   const byoDetails = el<HTMLElement>("driveSyncByoDetails");
+  const noticesSection = el<HTMLElement>("driveSyncNoticesSection");
   const noticesEl = el<HTMLElement>("driveSyncNoticesList");
+  const devicesSection = el<HTMLElement>("driveSyncDevicesSection");
   const devicesEl = el<HTMLElement>("driveSyncDevicesList");
   const byoClientInput = el<HTMLInputElement>("driveSyncByoClientId");
 
@@ -92,18 +94,24 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   } else {
     if (accountEl) {
       accountEl.textContent = isTauri
-        ? "未连接 Google Drive。仅请求单一 drive.file 权限，数据保存在 My Drive/TauriView/。"
-        : "浏览器开发模式下无法连接桌面钥匙串与 Google Drive。请在桌面客户端中使用。";
+        ? "未连接账号，数据仅保存在你的 Google Drive。"
+        : "浏览器预览模式暂不支持连接 Google Drive。";
     }
   }
 
   if (metaEl) {
-    const parts = [
-      `上次同步：${fmtDateTime(snap.lastSyncedAt)}`,
-      `待上传队列：${snap.pendingOutboxCount} 项`,
-    ];
-    if (snap.lastError) parts.push(`错误：${snap.lastError.message}`);
-    metaEl.textContent = parts.join(" · ");
+    const showMeta = snap.auth.connected || Boolean(snap.lastSyncedAt) || Boolean(snap.lastError);
+    metaEl.hidden = !showMeta;
+    if (showMeta) {
+      const parts = [
+        `上次同步：${fmtDateTime(snap.lastSyncedAt)}`,
+        `待上传：${snap.pendingOutboxCount} 项`,
+      ];
+      if (snap.lastError) parts.push(`错误：${snap.lastError.message}`);
+      metaEl.textContent = parts.join(" · ");
+    } else {
+      metaEl.textContent = "";
+    }
   }
 
   if (quotaWrap && quotaText && quotaFill) {
@@ -142,11 +150,14 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
 
   if (builtinHint) {
     if (!isTauri) {
-      builtinHint.textContent = "当前为浏览器开发模式，OAuth 与钥匙串凭据不可用。";
+      builtinHint.hidden = true;
+      builtinHint.textContent = "";
     } else if (builtin?.configured) {
-      builtinHint.textContent = "已启用官方内置 Google OAuth Client，可直接点击「连接 Google Drive」。";
+      builtinHint.hidden = true;
+      builtinHint.textContent = "";
     } else {
-      builtinHint.textContent = "当前构建未内置官方 Google OAuth Client（需构建期配置 TAURIVIEW_GDRIVE_CLIENT_ID）；可在下方「高级：自定义 OAuth Client」中填写自己的 Client ID 启用。";
+      builtinHint.hidden = false;
+      builtinHint.textContent = "请在下方填写自定义 OAuth Client ID 后连接。";
     }
   }
 
@@ -188,12 +199,8 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   if (noticesEl) {
     const visible = snap.notices.filter((n) => !n.dismissed);
     noticesEl.replaceChildren();
-    if (!visible.length) {
-      const empty = document.createElement("div");
-      empty.className = "sp-desc";
-      empty.textContent = "暂无待处理的同步提示或冲突。";
-      noticesEl.appendChild(empty);
-    } else {
+    if (noticesSection) noticesSection.hidden = visible.length === 0;
+    if (visible.length) {
       for (const notice of visible) {
         const row = document.createElement("div");
         row.className = `drive-sync-item drive-sync-notice-${notice.level}`;
@@ -234,11 +241,16 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   if (devicesEl && engine) {
     const { knownDevices } = engine.getKnownDevicesSnapshot();
     devicesEl.replaceChildren();
+    if (devicesSection) {
+      devicesSection.hidden = !snap.auth.connected && knownDevices.every((d) => d.isLocal);
+    }
     if (!knownDevices.length) {
-      const empty = document.createElement("div");
-      empty.className = "sp-desc";
-      empty.textContent = "尚未发现已同步设备。";
-      devicesEl.appendChild(empty);
+      if (snap.auth.connected) {
+        const empty = document.createElement("div");
+        empty.className = "sp-desc";
+        empty.textContent = "尚未发现其他同步设备。";
+        devicesEl.appendChild(empty);
+      }
     } else {
       for (const dev of knownDevices) {
         const row = document.createElement("div");
@@ -279,16 +291,14 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
 }
 
 async function renderBackupsList(): Promise<void> {
+  const backupsSection = el<HTMLElement>("driveSyncBackupsSection");
   const backupsEl = el<HTMLElement>("driveSyncBackupsList");
   const engine = getDriveSyncEngine();
   if (!backupsEl || !engine) return;
   const backups = await engine.listPreSyncBackups();
   backupsEl.replaceChildren();
+  if (backupsSection) backupsSection.hidden = backups.length === 0;
   if (!backups.length) {
-    const empty = document.createElement("div");
-    empty.className = "sp-desc";
-    empty.textContent = "尚无同步前备份（首次同步时将自动创建）。";
-    backupsEl.appendChild(empty);
     return;
   }
   for (const b of backups) {

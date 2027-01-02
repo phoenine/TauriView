@@ -782,3 +782,67 @@ test("annotations accordion defaults to recent read book, toggles exclusively, l
   assert.match(mainTs, /shortChapterLabel\(fullChapter\)/);
   assert.match(mainTs, /if \(initiallyExpanded\) ensureExpandedMounted\(\);/);
 });
+
+test("computeMenuPosition anchors context menus to cursor and flips cleanly near viewport edges", () => {
+  const ctx = vm.createContext({});
+  run(functions("src/shared/lib-menu.ts", ["computeMenuPosition"]), ctx);
+  const { computeMenuPosition } = ctx;
+  const cardRect = { left: 260, top: 320, right: 420, bottom: 580, width: 160, height: 260 };
+
+  // Context menu opens right next to pointer rather than below the tall card bottom
+  const normal = computeMenuPosition({
+    anchorRect: cardRect,
+    menuWidth: 210,
+    menuHeight: 180,
+    viewportWidth: 1280,
+    viewportHeight: 840,
+    point: { x: 340, y: 400 },
+  });
+  assert.deepEqual({ ...normal }, { left: 342, top: 402 });
+
+  // Near bottom-right corner flips left & up inside viewport margin
+  const flipped = computeMenuPosition({
+    anchorRect: cardRect,
+    menuWidth: 210,
+    menuHeight: 180,
+    viewportWidth: 1280,
+    viewportHeight: 840,
+    point: { x: 1200, y: 760 },
+  });
+  assert.equal(flipped.left, 988);
+  assert.equal(flipped.top, 578);
+
+  // Dropdown anchor near bottom flips above the button
+  const above = computeMenuPosition({
+    anchorRect: { left: 120, top: 760, right: 240, bottom: 794, width: 120, height: 34 },
+    menuWidth: 180,
+    menuHeight: 160,
+    viewportWidth: 1280,
+    viewportHeight: 840,
+  });
+  assert.equal(above.left, 120);
+  assert.equal(above.top, 594);
+});
+
+test("macOS UI polish contracts hold for highlight clicks, drawer dismissal, card footer, About palette, and goal strip", () => {
+  const nativeCss = read("src/macos/native.css");
+  const settingsMacCss = read("src/macos/settings-mac.css");
+  const stylesCss = read("src/shared/styles.css");
+  const mainTs = read("src/shared/main.ts");
+
+  // Highlight click hit-testing & drawer iframe click passthrough
+  assert.match(nativeCss, /\.tv-highlight rect[\s\S]*?pointer-events:\s*fill/);
+  assert.match(stylesCss, /#readerView\.reader-sheet-open #viewer iframe[\s\S]*?pointer-events:\s*none/);
+
+  // Annotation excerpt card actions live in static footer (never overlapping quote text)
+  assert.match(nativeCss, /\.ann-actions\s*\{[^}]*position:\s*static/);
+  assert.doesNotMatch(nativeCss, /\.ann-actions\s*\{[^}]*position:\s*absolute/);
+
+  // About page on macOS uses neutral grouped inset palette without legacy teal/amber gradient
+  assert.doesNotMatch(settingsMacCss, /--mac-star-bg/);
+  assert.doesNotMatch(settingsMacCss, /#0d9488|#14b8a6/);
+  assert.match(settingsMacCss, /html\[data-platform="macos"\]\[data-appearance="dark"\] #settingsView/);
+
+  // Goal week strip does not duplicate weekday labels inside the status dot
+  assert.match(mainTs, /dot\.textContent = ok \? "✓" : "";/);
+});
