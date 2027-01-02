@@ -36,6 +36,8 @@ final class Harness: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
 
 let harness = Harness()
 let config = WKWebViewConfiguration()
+// Wry enables playback without another gesture after asynchronous synthesis.
+config.mediaTypesRequiringUserActionForPlayback = []
 config.websiteDataStore = .nonPersistent()
 config.setURLSchemeHandler(harness, forURLScheme: "tauri")
 config.userContentController.add(harness, name: "report")

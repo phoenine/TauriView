@@ -1,6 +1,26 @@
 # 本地听书实现
 
-本文介绍 Windows 的 CUDA 听书组件。macOS 使用系统本地声音，按段落保存进度，不需要安装本文所述模型。
+## macOS
+
+打开「设置 → 听书」。系统语音可直接使用，仍支持语言自动匹配；选择 CosyVoice 或自定义服务后可以检测连接、试听和预加载。CosyVoice 预设专门适配现有的 MLX 轻声女声工程，应用不附带语音权重、参考音频、Python 或 ffmpeg。
+
+首次使用时选择包含以下文件的可信工程根目录。阅读器会使用工程的 `.venv/bin/python` 执行 `outputs/try-soft-voice.py --serve`，音色由工程的 `runtime/soft-voice/轻声女声-参考片段.wav` 和脚本配置决定。脚本变更后需重新选择。首次加载可能需要几十秒。也可以自行启动服务，此时不必授权工程，阅读器不会结束外部启动的进程。
+
+| 项目 | CosyVoice 3 预设 |
+| --- | --- |
+| 基础地址 | `http://127.0.0.1:7861/v1` |
+| 模型与音色 | `cosyvoice3-soft` 和 `soft` |
+| 检测 | `GET /models` |
+| 合成 | `POST /audio/speech`，发送 `model`、`voice`、`input`、`response_format=wav` |
+| 速度 | 1× 沿用服务合成语速，播放器倍速在此基础上调整 |
+
+使用不同端口或其他本机音色时，选择「自定义本机 TTS」，填写基础地址及对应标识。仅支持 localhost、127.0.0.1 或 [::1] 上的无密钥服务。不支持模型列表时可直接输入模型并试听。服务不可用时会提示重试，可以手动切换到系统语音。
+
+朗读时默认提前合成三段。音频缓存单独存放在应用缓存目录的 `local-speech-v1` 中，上限 256 MB，按写入时间淘汰。缓存包含能听到正文的 WAV 文件，关闭「保存在本机」后新的朗读跳过磁盘缓存，已有文件可以点击「清理缓存」移除。试听不写入缓存。系统语音不使用音频缓存。自行更换同名音色后，建议先清理缓存。
+
+## Windows 语音组件
+
+以下内容仅适用于 Windows 的 CUDA 听书组件。
 
 本地语音使用 Faster-Qwen3-TTS 0.5.4 的 Torch / CUDA Graph 后端，Qwen3-TTS 12Hz 0.6B Base 权重，bfloat16、SDPA，24 kHz 单声道 PCM16。Base 没有内置说话人；应用内置三段参考音频，用零样本克隆保留 Serena、Uncle_Fu 两个音色名；童话女声没有参考文本，走 x-vector。Serena/Uncle_Fu 的中文目标走 ICL，英文目标走 x-vector，避免参考音素串到英文里。未启用风格指令。
 

@@ -1,6 +1,10 @@
 mod shared;
 
 #[cfg(target_os = "macos")]
+#[path = "shared/local_speech.rs"]
+mod local_speech;
+
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
@@ -51,6 +55,20 @@ pub fn run() {
             drive_sync::drive_epub_upload,
             drive_sync::drive_epub_download,
             drive_sync::drive_cancel_transfers,
+            #[cfg(target_os = "macos")]
+            local_speech::speech_models,
+            #[cfg(target_os = "macos")]
+            local_speech::speech_wav,
+            #[cfg(target_os = "macos")]
+            local_speech::speech_cache,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_available,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_project,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_start,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_forget,
             platform::list_fonts,
             platform::set_fullscreen_mode,
             #[cfg(not(target_os = "macos"))]

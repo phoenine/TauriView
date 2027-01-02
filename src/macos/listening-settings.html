@@ -1,8 +1,92 @@
-<p class="sp-note">文字 EPUB 可从当前段落或选中位置朗读。进度按段落保存，不缓存音频。</p>
+<p class="sp-note">从当前段落或选中文字开始听，按书保存位置。正文只发往本机所选的语音引擎。</p>
 <div class="sp-row">
   <div class="sp-text">
+    <label class="sp-label" for="macEngine">语音引擎</label>
+    <div class="sp-desc" id="macEngineHint"></div>
+  </div>
+  <select id="macEngine" class="sp-select">
+    <option value="cosy">CosyVoice 3 · MLX</option>
+    <option value="system">macOS 系统语音</option>
+    <option value="custom">自定义本机 TTS</option>
+  </select>
+</div>
+<div id="macSystemVoice" class="sp-row">
+  <div class="sp-text">
     <label class="sp-label" for="setTtsVoice">音色</label>
-    <div class="sp-desc">仅使用本机已安装的系统声音，可在 macOS 系统设置中添加声音。</div>
+    <div class="sp-desc">可在 macOS 系统设置中添加本机声音。</div>
   </div>
   <select id="setTtsVoice" class="sp-select"></select>
+</div>
+<div id="macSpeechService" hidden>
+  <div class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macSpeechBase">接口地址</label>
+      <div class="sp-desc">支持本机的 /audio/speech 接口，返回 WAV 音频。</div>
+    </div>
+    <input class="sp-input" id="macSpeechBase" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7861/v1" />
+  </div>
+  <div class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macSpeechModel">语音模型</label>
+      <div class="sp-desc" id="macSpeechModelHint"></div>
+    </div>
+    <input class="sp-input" id="macSpeechModel" list="macModelOptions" placeholder="输入模型 ID" spellcheck="false" autocomplete="off" />
+    <datalist id="macModelOptions"></datalist>
+  </div>
+  <div class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macSpeechVoice">音色</label>
+      <div class="sp-desc" id="macSpeechVoiceHint"></div>
+    </div>
+    <input class="sp-input" id="macSpeechVoice" placeholder="输入音色 ID" spellcheck="false" autocomplete="off" />
+  </div>
+  <div id="macProjectRow" class="sp-row">
+    <div class="sp-text">
+      <div class="sp-label">本地工程</div>
+      <div class="sp-desc" id="macProjectHint"></div>
+    </div>
+    <div class="mac-speech-actions">
+      <button class="sp-btn" type="button" id="macForget" hidden>取消授权</button>
+      <button class="sp-btn" type="button" id="macProject">选择工程并启动</button>
+    </div>
+  </div>
+</div>
+<div class="sp-row">
+  <div class="sp-text">
+    <label class="sp-label" for="macSpeechRate">朗读速度</label>
+    <div class="sp-desc">1× 保留音色原有的语速。</div>
+  </div>
+  <select id="macSpeechRate" class="sp-select"></select>
+</div>
+<div class="sp-row">
+  <div class="sp-text">
+    <div class="sp-label">试听</div>
+    <div class="sp-desc" role="status" id="macSpeechStatus"></div>
+  </div>
+  <div class="mac-speech-actions">
+    <button class="sp-btn" type="button" id="macSpeechCheck">检测连接</button>
+    <button class="sp-btn" type="button" id="macSpeechPreview">试听</button>
+  </div>
+</div>
+<div id="macQueueSettings" hidden>
+  <div class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macPreload">音频预加载</label>
+      <div class="sp-desc">播放时依次准备后续段落，减少等待。</div>
+    </div>
+    <select id="macPreload" class="sp-select">
+      <option value="0">关闭</option><option value="1">提前 1 段</option>
+      <option value="2">提前 2 段</option><option value="3">提前 3 段</option>
+    </select>
+  </div>
+  <div class="sp-row">
+    <div class="sp-text">
+      <div class="sp-label">音频缓存</div>
+      <div class="sp-desc" id="macCacheSize"></div>
+    </div>
+    <div class="mac-speech-actions">
+      <label><input type="checkbox" id="macPersist" /> 保存在本机</label>
+      <button class="sp-btn" type="button" id="macClear">清理缓存</button>
+    </div>
+  </div>
 </div>
