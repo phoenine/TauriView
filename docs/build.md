@@ -14,6 +14,28 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 
 macOS 与 Windows 打包工作流会在构建时把 GitHub Actions Secrets `TAURIVIEW_GDRIVE_CLIENT_ID` 和 `TAURIVIEW_GDRIVE_CLIENT_SECRET` 透传给 Rust 编译，通过 `option_env!` 写入内置 Google OAuth Client。本地构建可在编译 Tauri 前设置同名环境变量。未设置、为空或仅含空白字符时视为未配置，编译与运行不受影响，云同步设置页会回退到「高级：自定义 OAuth Client」的 BYO 模式。凭据只应保存在 Secrets 或本机构建环境中，不要写入仓库、命令行参数或日志；完整 OAuth 配置见 [Google Drive 同步](google-drive-sync.md)。
 
+## 自动更新签名密钥与 Release 发布
+
+版本发布通过统一工作流 `.github/workflows/release.yml`（推送 `v*` tag 或手动触发）并行构建 macOS 与 Windows 产物，再由 `scripts/build-latest-json.mjs` 合并生成单一双端 `latest.json` 上传至 GitHub Release，避免两个平台工作流互相覆盖清单。
+
+### 一次性生成 minisign 密钥并配置 Secrets
+
+1. 在维护者本机生成一次更新签名密钥对（私钥仅保存在本机或 Secrets，切勿提交到仓库）：
+
+   ```sh
+   npx tauri signer generate -w ~/.tauri/tauriview-updater.key
+   ```
+
+2. 在 GitHub 仓库 `Settings → Secrets and variables → Actions` 配置以下三项 Secrets：
+   - `TAURI_SIGNING_PRIVATE_KEY`：私钥文件完整内容（或 base64 编码）
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：生成密钥时设置的密码（无密码可留空）
+   - `TAURIVIEW_UPDATER_PUBKEY`：对应的 `.pub` 公钥内容（构建期通过 `option_env!` 注入 Rust；也可直接写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`）
+
+3. **未配置密钥时的优雅降级**：
+   - 日常 PR、`main` 分支验证（`build-macos.yml` / `build-windows.yml`）以及本地 `npm run build:mac` / `npm run build:desktop` 无需配置任何更新签名密钥，默认不开启 `createUpdaterArtifacts`，可正常编译通过。
+   - 若发版时未配置 `TAURI_SIGNING_PRIVATE_KEY`，`release.yml` 仍会正常发布 macOS `.dmg` 与 Windows NSIS `-setup.exe`，应用内「设置 → 关于我」会自动降级为 GitHub Releases API 检查版本并一键跳转下载页。
+   - 配置完成后，推送与 `package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` 一致的 `v*` tag 即可自动产出 `.app.tar.gz` + `.sig`、`-setup.exe` + `.sig` 及合并后的 `latest.json`。更多细节见 [「关于我」与自动更新设计方案](about-and-updater.md)。
+
 ## macOS
 
 安装 Xcode 命令行工具并确保可运行 Swift。当前配置的最低系统版本为 macOS 13，实际兼容性还取决于系统 WebKit。默认按当前 Mac 的 CPU 架构构建，Apple Silicon 生成 arm64 版本。

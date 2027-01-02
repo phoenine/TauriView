@@ -210,6 +210,26 @@ html[data-platform="macos"] #settingsBody #dictionaryPacks {
   margin-bottom: 14px;
 }
 
+/* macOS 三引擎听书子区块与操作控件 */
+html[data-platform="macos"] #settingsBody #macSpeechService,
+html[data-platform="macos"] #settingsBody #macQueueSettings {
+  margin: 12px 0;
+}
+html[data-platform="macos"] #settingsBody .mac-speech-actions {
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .mac-speech-actions input {
+  accent-color: var(--mac-accent);
+}
+html[data-platform="macos"] #settingsBody #macSpeechStatus.error {
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody #macSpeechService .sp-input[readonly] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--mac-text-2);
+}
+
 /* 控件：下拉框、输入框、按钮、开关 */
 html[data-platform="macos"] #settingsBody .sp-select,
 html[data-platform="macos"] #settingsBody .sp-input {

@@ -6,6 +6,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
 const ts = require("typescript");
+const { createLoader } = require("./helpers/load-ts-module.cjs");
 
 function loadTs(relPath) {
   const context = vm.createContext({ exports: {}, URL, URLSearchParams });
@@ -152,5 +153,236 @@ test("build-latest-json.mjs skips cleanly when no .sig artifacts exist", () => {
     assert.equal(fs.existsSync(out), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+function createUpdaterHarness({ runtimeInfo, invokeImpl, updaterCheckImpl, relaunchImpl }) {
+  const storage = new Map();
+  const prevStorage = globalThis.localStorage;
+  const prevVersion = globalThis.__APP_VERSION__;
+  globalThis.__APP_VERSION__ = "0.1.0";
+  globalThis.localStorage = {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => { storage.set(k, String(v)); },
+    removeItem: (k) => { storage.delete(k); },
+  };
+
+  const platformAbs = path.resolve(__dirname, "..", "src/platform.ts");
+  const loader = createLoader({
+    mocks: {
+      [platformAbs]: { isTauri: true },
+      "@tauri-apps/api/core": {
+        invoke: async (cmd, args) => {
+          if (cmd === "get_app_runtime_info") return runtimeInfo;
+          return invokeImpl(cmd, args);
+        },
+      },
+      "@tauri-apps/api/app": {
+        getVersion: async () => runtimeInfo.version,
+      },
+      "@tauri-apps/plugin-updater": {
+        check: updaterCheckImpl ?? (async () => null),
+      },
+      "@tauri-apps/plugin-process": {
+        relaunch: relaunchImpl ?? (async () => {}),
+      },
+    },
+  });
+
+  const updater = loader.load("src/shared/about/updater.ts");
+  const cleanup = () => {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+    if (prevVersion === undefined) delete globalThis.__APP_VERSION__;
+    else globalThis.__APP_VERSION__ = prevVersion;
+  };
+  return { updater, storage, cleanup };
+}
+
+test("updater manual/unsigned mode degrades cleanly to GitHub Releases API and external download", async () => {
+  const openedUrls = [];
+  const { updater, cleanup } = createUpdaterHarness({
+    runtimeInfo: {
+      version: "0.1.0",
+      os: "macos",
+      osVersion: "macOS 15.3",
+      arch: "aarch64",
+      osLabel: "macOS 15.3 (Apple Silicon / aarch64)",
+      engine: "WKWebView",
+      assetPlatform: "macos-arm64",
+      repoUrl: "https://github.com/phoenine/TauriView",
+      updaterMode: "manual",
+      updaterReason: "unconfigured_pubkey",
+      updaterHint: "未启用签名自动更新，将跳转 GitHub 下载。",
+    },
+    invokeImpl: async (cmd, args) => {
+      if (cmd === "check_github_release") {
+        return {
+          status: "available",
+          currentVersion: "0.1.0",
+          latestVersion: "0.2.0",
+          publishedAt: "2026-12-28T08:00:00Z",
+          notes: "- 新增关于我与自动更新",
+          releaseUrl: "https://github.com/phoenine/TauriView/releases/tag/v0.2.0",
+          downloadUrl: "https://github.com/phoenine/TauriView/releases/download/v0.2.0/TauriView_0.2.0_aarch64.dmg",
+          assetName: "TauriView_0.2.0_aarch64.dmg",
+          assetSize: 24_200_000,
+          etag: 'W/"abc123"',
+        };
+      }
+      if (cmd === "open_about_url") {
+        openedUrls.push(args.url);
+        return;
+      }
+      throw new Error(`Unexpected command ${cmd}`);
+    },
+  });
+
+  try {
+    const states = [];
+    updater.subscribeUpdater((s) => states.push(s.kind));
+    const result = await updater.checkForUpdates({ force: true });
+    assert.equal(result.kind, "available");
+    assert.equal(result.mode, "manual");
+    assert.equal(result.newVersion, "0.2.0");
+    assert.ok(states.includes("checking"));
+    assert.equal(states.at(-1), "available");
+
+    await updater.startUpdateDownload();
+    assert.deepEqual(openedUrls, [
+      "https://github.com/phoenine/TauriView/releases/download/v0.2.0/TauriView_0.2.0_aarch64.dmg",
+    ]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("updater auto mode streams progress and flushes storage strictly before install and relaunch", async () => {
+  const sequence = [];
+  const { updater, cleanup } = createUpdaterHarness({
+    runtimeInfo: {
+      version: "0.1.0",
+      os: "macos",
+      osVersion: "macOS 15.3",
+      arch: "aarch64",
+      osLabel: "macOS 15.3 (Apple Silicon / aarch64)",
+      engine: "WKWebView",
+      assetPlatform: "macos-arm64",
+      repoUrl: "https://github.com/phoenine/TauriView",
+      updaterMode: "auto",
+      updaterReason: null,
+      updaterHint: null,
+    },
+    invokeImpl: async () => {
+      throw new Error("Should not hit fallback when auto check succeeds");
+    },
+    updaterCheckImpl: async () => ({
+      version: "0.2.0",
+      date: "2026-12-28T08:00:00Z",
+      body: "- 自动更新闭环",
+      async download(onEvent) {
+        onEvent({ event: "Started", data: { contentLength: 1000 } });
+        onEvent({ event: "Progress", data: { chunkLength: 600 } });
+        onEvent({ event: "Progress", data: { chunkLength: 400 } });
+        onEvent({ event: "Finished" });
+      },
+      async install() {
+        sequence.push("updater:install");
+      },
+      async close() {},
+    }),
+    relaunchImpl: async () => {
+      sequence.push("process:relaunch");
+    },
+  });
+
+  try {
+    const snapshots = [];
+    updater.subscribeUpdater((s) => snapshots.push({ kind: s.kind, pct: s.percent, done: s.downloadedBytes }));
+
+    const checked = await updater.checkForUpdates({ force: true });
+    assert.equal(checked.kind, "available");
+    assert.equal(checked.mode, "auto");
+
+    await updater.startUpdateDownload();
+    const afterDownload = updater.getUpdateSnapshot();
+    assert.equal(afterDownload.kind, "ready");
+    assert.equal(afterDownload.percent, 100);
+    assert.ok(snapshots.some((s) => s.kind === "downloading" && s.done === 600));
+    assert.ok(snapshots.some((s) => s.kind === "verifying"));
+
+    await updater.applyReadyUpdate(async () => {
+      sequence.push("prepare:flushStorage");
+    });
+    assert.deepEqual(sequence, ["prepare:flushStorage", "updater:install", "process:relaunch"]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("updater auto mode falls back to GitHub Releases API when latest.json is unavailable", async () => {
+  const { updater, cleanup } = createUpdaterHarness({
+    runtimeInfo: {
+      version: "0.1.0",
+      os: "windows",
+      osVersion: "Windows",
+      arch: "x86_64",
+      osLabel: "Windows (x64 / x86_64)",
+      engine: "WebView2",
+      assetPlatform: "windows-x64",
+      repoUrl: "https://github.com/phoenine/TauriView",
+      updaterMode: "auto",
+      updaterReason: null,
+      updaterHint: null,
+    },
+    updaterCheckImpl: async () => {
+      throw new Error("404 latest.json not found");
+    },
+    invokeImpl: async (cmd) => {
+      assert.equal(cmd, "check_github_release");
+      return {
+        status: "no_releases",
+        currentVersion: "0.1.0",
+        latestVersion: null,
+        publishedAt: null,
+        notes: null,
+        releaseUrl: "https://github.com/phoenine/TauriView/releases",
+        downloadUrl: null,
+        assetName: null,
+        assetSize: null,
+        etag: null,
+      };
+    },
+  });
+
+  try {
+    const snap = await updater.checkForUpdates({ force: true });
+    assert.equal(snap.kind, "up_to_date");
+    assert.equal(snap.noReleases, true);
+  } finally {
+    cleanup();
+  }
+});
+
+test("GitHub workflow YAML files are valid and only release.yml publishes on v* tags", () => {
+  const root = path.resolve(__dirname, "..");
+  const files = [
+    ".github/workflows/build-macos.yml",
+    ".github/workflows/build-windows.yml",
+    ".github/workflows/release.yml",
+  ];
+  for (const rel of files) {
+    const full = path.join(root, rel);
+    assert.ok(fs.existsSync(full), `missing workflow ${rel}`);
+    const content = fs.readFileSync(full, "utf8");
+    assert.match(content, /^name:\s+\S+/m);
+    assert.match(content, /^jobs:\s*$/m);
+    if (rel === ".github/workflows/release.yml") {
+      assert.match(content, /tags:\s*\n\s*-\s*"v\*"/);
+      assert.match(content, /scripts\/build-latest-json\.mjs/);
+      assert.match(content, /softprops\/action-gh-release@v2/);
+    } else {
+      assert.doesNotMatch(content, /softprops\/action-gh-release/, `${rel} should not publish releases directly`);
+    }
   }
 });
