@@ -6,29 +6,78 @@
     <title>TauriView</title>
   </head>
   <body>
+    <button id="macSidebarExpand" class="mac-sidebar-btn" type="button" data-tauri-drag-region="false" title="显示侧边栏（⌘⌥S）" aria-label="显示侧边栏" hidden>
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+    </button>
     <div id="app">
-      <!-- 左侧图标栏 -->
+      <!-- 左侧导航栏（Windows 保持 64px 窄图标轨，macOS 展开为 228px 毛玻璃 Source List） -->
       <nav id="rail">
-        <div class="rail-group">
-          <button class="rail-btn active" id="railHome" title="最近阅读">
-            <svg viewBox="0 0 24 24"><path d="M4.2 11.3 12 4.8l7.8 6.5V19a1 1 0 0 1-1 1h-4.3v-5.9H9.5V20H5.2a1 1 0 0 1-1-1z"/></svg>
-          </button>
-          <button class="rail-btn" id="railBooks" title="全部图书">
-            <svg viewBox="0 0 24 24"><path d="M5.3 5.4v13.2M9.6 5.4v13.2M13.9 5.4v13.2"/><path d="M17.7 6.2l1.9 12.3"/></svg>
-          </button>
-          <button class="rail-btn" id="railNotes" title="批注">
-            <svg viewBox="0 0 24 24"><path d="M5.2 4.8h8.4l4.9 4.9v9.5H5.2z"/><path d="M13.4 5v4.7h4.8"/><path d="M8.6 12.9h6.2M8.6 16h4.2"/></svg>
-          </button>
-          <button class="rail-btn" id="railStats" title="阅读见解">
-            <svg viewBox="0 0 24 24"><path d="M5.6 19.2v-7.1M12 19.2V6.4M18.4 19.2v-4.6"/></svg>
+        <div id="macRailTop" class="rail-top-drag">
+          <button id="macSidebarToggle" class="mac-sidebar-btn" type="button" title="隐藏侧边栏（⌘⌥S）" aria-label="隐藏侧边栏" aria-expanded="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
           </button>
         </div>
+        <div class="rail-scroll">
+          <div class="rail-section-label">书库</div>
+          <div class="rail-group">
+            <button class="rail-btn active" id="railHome" title="最近阅读">
+              <svg viewBox="0 0 24 24"><path d="M4.2 11.3 12 4.8l7.8 6.5V19a1 1 0 0 1-1 1h-4.3v-5.9H9.5V20H5.2a1 1 0 0 1-1-1z"/></svg>
+              <span class="rail-label">首页</span>
+            </button>
+            <button class="rail-btn" id="railBooks" title="全部图书">
+              <svg viewBox="0 0 24 24"><path d="M5.3 5.4v13.2M9.6 5.4v13.2M13.9 5.4v13.2"/><path d="M17.7 6.2l1.9 12.3"/></svg>
+              <span class="rail-label">全部图书</span>
+              <span class="rail-badge" id="railBooksCount">0</span>
+            </button>
+            <button class="rail-btn" id="railNotes" title="批注">
+              <svg viewBox="0 0 24 24"><path d="M5.2 4.8h8.4l4.9 4.9v9.5H5.2z"/><path d="M13.4 5v4.7h4.8"/><path d="M8.6 12.9h6.2M8.6 16h4.2"/></svg>
+              <span class="rail-label">批注与书签</span>
+            </button>
+            <button class="rail-btn" id="railStats" title="阅读见解">
+              <svg viewBox="0 0 24 24"><path d="M5.6 19.2v-7.1M12 19.2V6.4M18.4 19.2v-4.6"/></svg>
+              <span class="rail-label">阅读统计</span>
+            </button>
+          </div>
+          <div class="rail-section-label">智能集合</div>
+          <div class="rail-smart-group">
+            <button class="rail-btn" data-smart-filter="reading" type="button" title="正在阅读">
+              <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+              <span class="rail-label">正在阅读</span>
+              <span class="rail-badge" id="smartReadingCount">0</span>
+            </button>
+            <button class="rail-btn" data-smart-filter="fav" type="button" title="收藏">
+              <svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.6-5 2.6 1-5.6-4.1-4 5.6-.8z"/></svg>
+              <span class="rail-label">收藏</span>
+              <span class="rail-badge" id="smartFavCount">0</span>
+            </button>
+            <button class="rail-btn" data-smart-filter="cloud" type="button" title="云端书库">
+              <svg viewBox="0 0 24 24"><path d="M7.5 18h9.2a4.3 4.3 0 0 0 .8-8.5A5.8 5.8 0 0 0 6.3 8.2 4.5 4.5 0 0 0 7.5 18z"/></svg>
+              <span class="rail-label">云端书库</span>
+              <span class="rail-badge" id="smartCloudCount">0</span>
+            </button>
+            <button class="rail-btn" data-smart-filter="done" type="button" title="已读完">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/></svg>
+              <span class="rail-label">已读完</span>
+              <span class="rail-badge" id="smartDoneCount">0</span>
+            </button>
+          </div>
+        </div>
         <div class="rail-group bottom">
+          <button class="rail-sync-pill" id="railSyncPill" data-state="signed_out" type="button" title="查看 Google Drive 云同步设置">
+            <span class="rail-sync-dot" aria-hidden="true"></span>
+            <span class="rail-sync-copy">
+              <span class="rail-sync-title" id="railSyncTitle">云同步未连接</span>
+              <span class="rail-sync-sub" id="railSyncSub">点击配置 Google Drive</span>
+            </span>
+          </button>
           <button class="rail-btn" id="railSettings" title="阅读设置">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+            <span class="rail-label">设置</span>
+            <span class="rail-badge">⌘,</span>
           </button>
           <button class="rail-btn" id="railAbout" title="关于我">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.4"/><circle cx="12" cy="8" r=".9" fill="currentColor" stroke="none"/></svg>
+            <span class="rail-label">关于</span>
             <span class="rail-update-dot" id="railAboutDot" hidden></span>
           </button>
         </div>
@@ -38,6 +87,13 @@
       <main id="main">
         <header id="topbar">
           <h1 id="viewTitle">最近阅读</h1>
+          <div class="lib-filter-seg" id="libFilterSeg" hidden>
+            <button class="lib-seg-btn on" data-filter="all" type="button">全部</button>
+            <button class="lib-seg-btn" data-filter="reading" type="button">正在阅读</button>
+            <button class="lib-seg-btn" data-filter="fav" type="button">收藏</button>
+            <button class="lib-seg-btn" data-filter="downloaded" type="button">已下载</button>
+            <button class="lib-seg-btn" data-filter="cloud" type="button">云端</button>
+          </div>
           <div class="topbar-actions">
             <div id="annExportAction" class="ann-export-action">
               <button class="tb-btn" id="annExport" type="button" aria-label="导出批注到 Obsidian" aria-describedby="annExportTip">
@@ -196,17 +252,11 @@
     <section id="settingsView" hidden>
       <aside id="settingsNav">
         <h2 class="sn-title">设置</h2>
-        <button class="sn-item on" data-pane="reading" type="button">
-          <svg viewBox="0 0 24 24"><path d="M4 5h6v14H4zm10 0h6v14h-6z"/></svg>阅读
-        </button>
-        <button class="sn-item" data-pane="general" type="button">
+        <button class="sn-item on" data-pane="general" type="button">
           <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>常规
         </button>
-        <button class="sn-item" data-pane="sync" type="button">
-          <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>云同步
-        </button>
-        <button class="sn-item" data-pane="export" type="button">
-          <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 17l-5.4-5.6L8 10l3 3zM4 15h2v4h12v-4h2v6H4z"/></svg>导出
+        <button class="sn-item" data-pane="reading" type="button">
+          <svg viewBox="0 0 24 24"><path d="M4 5h6v14H4zm10 0h6v14h-6z"/></svg>阅读
         </button>
         <button class="sn-item" data-pane="ai" type="button">
           <svg viewBox="0 0 24 24"><path d="M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15.4l-1.6-4.6L6 9.2l4.4-1.6zM18.5 14l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>AI 理解
@@ -217,15 +267,22 @@
         <button class="sn-item" data-pane="listening" type="button">
           <svg class="listen-icon" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3"/><path d="M2.5 20v-2a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v2zM15 5a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg>听书
         </button>
+        <button class="sn-item" data-pane="sync" type="button">
+          <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>云同步
+        </button>
+        <button class="sn-item" data-pane="export" type="button">
+          <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 17l-5.4-5.6L8 10l3 3zM4 15h2v4h12v-4h2v6H4z"/></svg>导出
+        </button>
         <button class="sn-item" data-pane="about" type="button">
           <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg><span>关于我</span><span class="sn-update-dot" id="settingsAboutDot" hidden></span>
         </button>
       </aside>
 
       <div id="settingsBody">
-        <div class="sp-pane" data-pane="reading">
+        <div class="sp-pane" data-pane="reading" hidden>
           <h3 class="sp-heading">阅读器设置</h3>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">字号</div>
@@ -258,10 +315,13 @@
             <select id="setTheme" class="sp-select">
               <option value="light">浅色</option>
               <option value="sepia">羊皮纸</option>
+              <option value="sage">护眼绿</option>
               <option value="dark">深色</option>
             </select>
           </div>
+          </div>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">页面过渡样式</div>
@@ -292,10 +352,24 @@
             </div>
             <button class="sp-switch" id="setMargin" data-pref="unifiedMargin" type="button"><i></i></button>
           </div>
+          </div>
         </div>
 
-        <div class="sp-pane" data-pane="general" hidden>
+        <div class="sp-pane" data-pane="general">
           <h3 class="sp-heading">常规</h3>
+
+          <div class="sp-group">
+          <div class="sp-row" id="setAppearanceRow" hidden>
+            <div class="sp-text">
+              <label class="sp-label" for="setAppearance">应用外观</label>
+              <div class="sp-desc">默认跟随系统浅色或深色外观，也可在此手动锁定</div>
+            </div>
+            <select id="setAppearance" class="sp-select">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
 
           <div class="sp-row">
             <div class="sp-text">
@@ -330,13 +404,16 @@
             </div>
             <button class="sp-switch" id="setConfirmRemove" data-pref="confirmRemove" type="button"><i></i></button>
           </div>
+          </div>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">设备标识</div>
               <div class="sp-desc" id="setDeviceIdValue">同步分片按设备标识分区；整机拷贝到另一台机器后可在此重置</div>
             </div>
             <button class="sp-btn" id="setResetDevice" type="button">重置设备标识</button>
+          </div>
           </div>
         </div>
 
@@ -353,6 +430,13 @@
               <span class="drive-sync-badge" id="driveSyncStateBadge" data-state="signed_out">未连接账号</span>
             </div>
             <div class="sp-desc" id="driveSyncMetaDesc">上次同步：尚未同步 · 待上传队列：0 项</div>
+            <div class="drive-sync-quota" id="driveSyncQuotaWrap" hidden>
+              <div class="drive-sync-quota-head">
+                <span>Google Drive 存储空间</span>
+                <span id="driveSyncQuotaText"></span>
+              </div>
+              <div class="drive-sync-quota-bar"><i id="driveSyncQuotaFill"></i></div>
+            </div>
             <div class="sp-desc" id="driveSyncBuiltinHint"></div>
             <div class="drive-sync-transfer" id="driveSyncTransferWrap" hidden>
               <div class="sp-desc" id="driveSyncTransferText"></div>
@@ -367,6 +451,7 @@
             </div>
           </div>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">启用云同步</div>
@@ -388,6 +473,7 @@
               <option value="200">200 MB</option>
             </select>
           </div>
+          </div>
 
           <div class="drive-sync-section">
             <div class="sp-label">同步提示与冲突</div>
@@ -405,7 +491,7 @@
             <div id="driveSyncBackupsList" class="drive-sync-list"></div>
           </div>
 
-          <details class="drive-sync-advanced">
+          <details class="drive-sync-advanced" id="driveSyncByoDetails">
             <summary>高级：自定义 Google OAuth Client（BYO）</summary>
             <p class="sp-desc">可填写自己在 Google Cloud Console 创建的「桌面应用」OAuth Client ID（Client Secret 可选，授权后存入系统钥匙串，不落明文配置）。</p>
             <div class="drive-sync-byo-grid">
@@ -688,6 +774,7 @@
             <div class="rb-group rb-left">
               <button id="backToShelf" class="icon-btn back" title="返回书架（Esc）">
                 <svg viewBox="0 0 24 24"><path d="M15.5 4.5 8 12l7.5 7.5 1.4-1.4L10.8 12l6.1-6.1z"/></svg>
+                <span class="mac-back-label">书架</span>
               </button>
               <button id="tocBtn" class="icon-btn" title="目录">
                 <svg viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z"/></svg>
@@ -875,9 +962,10 @@
       </div>
       <div class="set-row">
         <span class="set-label">主题</span>
-        <button class="theme-dot" data-theme="light" style="--c:#fbf9f4"></button>
-        <button class="theme-dot" data-theme="sepia" style="--c:#f4ecd8"></button>
-        <button class="theme-dot" data-theme="dark" style="--c:#1b1d22"></button>
+        <button class="theme-dot" data-theme="light" style="--c:#fbf9f4" title="暖白纸面" aria-label="暖白纸面"></button>
+        <button class="theme-dot" data-theme="sepia" style="--c:#f4ecd8" title="羊皮纸" aria-label="羊皮纸"></button>
+        <button class="theme-dot" data-theme="sage" style="--c:#e8f0e6" title="护眼绿" aria-label="护眼绿"></button>
+        <button class="theme-dot" data-theme="dark" style="--c:#1b1d22" title="深色" aria-label="深色"></button>
       </div>
     </div>
 

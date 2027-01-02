@@ -43,6 +43,7 @@ function fmtDateTime(ms: number | undefined): string {
 let wired = false;
 let unsubStatus: (() => void) | null = null;
 let authInProgress = false;
+let byoAuthInProgress = false;
 
 function el<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -53,6 +54,9 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   const statusEl = el<HTMLElement>("driveSyncStateBadge");
   const accountEl = el<HTMLElement>("driveSyncAccountDesc");
   const metaEl = el<HTMLElement>("driveSyncMetaDesc");
+  const quotaWrap = el<HTMLElement>("driveSyncQuotaWrap");
+  const quotaText = el<HTMLElement>("driveSyncQuotaText");
+  const quotaFill = el<HTMLElement>("driveSyncQuotaFill");
   const transferWrap = el<HTMLElement>("driveSyncTransferWrap");
   const transferText = el<HTMLElement>("driveSyncTransferText");
   const transferBar = el<HTMLElement>("driveSyncTransferBar");
@@ -64,6 +68,7 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   const enabledSwitch = el<HTMLButtonElement>("driveSyncEnabledSwitch");
   const thresholdSelect = el<HTMLSelectElement>("driveSyncThresholdSelect");
   const builtinHint = el<HTMLElement>("driveSyncBuiltinHint");
+  const byoDetails = el<HTMLElement>("driveSyncByoDetails");
   const noticesEl = el<HTMLElement>("driveSyncNoticesList");
   const devicesEl = el<HTMLElement>("driveSyncDevicesList");
   const byoClientInput = el<HTMLInputElement>("driveSyncByoClientId");
@@ -101,6 +106,17 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
     metaEl.textContent = parts.join(" · ");
   }
 
+  if (quotaWrap && quotaText && quotaFill) {
+    if (snap.auth.connected && snap.auth.quotaUsageBytes !== undefined && snap.auth.quotaLimitBytes) {
+      const pct = Math.min(100, Math.max(1, (snap.auth.quotaUsageBytes / snap.auth.quotaLimitBytes) * 100));
+      quotaWrap.hidden = false;
+      quotaText.textContent = `已用 ${fmtBytes(snap.auth.quotaUsageBytes)} / ${fmtBytes(snap.auth.quotaLimitBytes)} (${pct.toFixed(pct < 10 ? 1 : 0)}%)`;
+      quotaFill.style.width = `${pct.toFixed(1)}%`;
+    } else {
+      quotaWrap.hidden = true;
+    }
+  }
+
   if (transferWrap && transferText && transferBar) {
     if (snap.activeTransfer) {
       transferWrap.hidden = false;
@@ -118,6 +134,11 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
 
   const cfg = engine?.getConfig();
   const builtin = engine?.getBuiltinClientInfo();
+  const usingByoClient = Boolean(cfg?.customClientId) || byoAuthInProgress;
+
+  if (byoDetails) {
+    byoDetails.hidden = Boolean(builtin?.configured) && !usingByoClient;
+  }
 
   if (builtinHint) {
     if (!isTauri) {
@@ -329,6 +350,7 @@ export function initDriveSyncSettings(): void {
       custom = { clientId: byoId, ...(byoSecret ? { clientSecret: byoSecret } : {}) };
     }
 
+    byoAuthInProgress = custom !== null;
     authInProgress = true;
     renderSnapshot(engine.getSnapshot());
     try {
@@ -341,6 +363,7 @@ export function initDriveSyncSettings(): void {
       if (!msg.includes("取消")) alert(`连接 Google Drive 失败：${msg}`);
     } finally {
       authInProgress = false;
+      byoAuthInProgress = false;
       renderSnapshot(engine.getSnapshot());
     }
   };

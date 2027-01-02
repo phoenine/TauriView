@@ -8,5 +8,10 @@ declare module "*.css?inline" {
   export default styles;
 }
 
+declare module "*.css?raw" {
+  const styles: string;
+  export default styles;
+}
+
 declare const __DESKTOP_TARGET__: "macos" | "windows" | "browser";
 declare const __APP_VERSION__: string;

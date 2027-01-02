@@ -4,16 +4,16 @@ import type { ReadingAnchor } from "../ai/context";
 import type { SpeechChapter } from "../listening/types";
 
 /** 阅读主题 */
-export type ReaderTheme = "light" | "sepia" | "dark";
+export type ReaderTheme = "light" | "sepia" | "sage" | "dark";
 
 export type FontKey = "system" | "serif" | "sans" | "kai";
 
 /** 字体族：中英文各给几个能落地的选择，避免依赖没装的花体 */
 export const FONT_STACKS: Record<FontKey, string> = {
-  system: '"Segoe UI", "Microsoft YaHei", "PingFang SC", Georgia, serif',
-  serif: 'Georgia, "Source Han Serif SC", "Noto Serif SC", "Songti SC", SimSun, serif',
-  sans: '"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif',
-  kai: 'KaiTi, STKaiti, "Kaiti SC", "Microsoft YaHei", serif',
+  system: '-apple-system, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", Georgia, serif',
+  serif: '"New York", "Iowan Old Style", Georgia, "Songti SC", "Source Han Serif SC", "Noto Serif SC", SimSun, serif',
+  sans: '-apple-system, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif',
+  kai: '"Kaiti SC", STKaiti, KaiTi, "Microsoft YaHei", serif',
 };
 
 export interface Typography {
@@ -42,6 +42,7 @@ export function resolveFont(font?: string): string {
 export const READER_THEMES: Record<ReaderTheme, { bg: string; fg: string; link: string }> = {
   light: { bg: "#fbf9f4", fg: "#1d1d1f", link: "#2b6cb0" },
   sepia: { bg: "#f4ecd8", fg: "#4a3f2f", link: "#8a5a2b" },
+  sage: { bg: "#e8f0e6", fg: "#223024", link: "#1e6f50" },
   dark: { bg: "#1b1d22", fg: "#d7dbe3", link: "#6aa9ff" },
 };
 

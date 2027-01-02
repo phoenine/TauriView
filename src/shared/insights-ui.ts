@@ -288,6 +288,8 @@ export function showInsightView(): void {
   $<HTMLElement>("#libActions").hidden = true;
   $<HTMLElement>("#homeActions").hidden = true;
   $<HTMLElement>("#libFilterBar").hidden = true;
+  const seg = document.getElementById("libFilterSeg");
+  if (seg) seg.hidden = true;
   const viewTitle = $<HTMLElement>("#viewTitle");
   viewTitle.hidden = false;
   viewTitle.textContent = "阅读见解";

@@ -11,10 +11,19 @@ import {
   scheduleStartupUpdateCheck,
   triggerManualUpdateCheck,
 } from "./about/ui";
+import type { BookSyncStatus, SyncStatusSnapshot } from "./drive-sync/types";
 import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive, stopListening } from "./listening/ui";
 import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
 import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
+import {
+  ANN_BATCH_SIZE,
+  resolveExpandedAnnBook,
+  toggleExpandedAnnBook,
+  pickShortestColumn,
+  nextAnnBatch,
+  shortChapterLabel,
+} from "./ann-layout";
 import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
 import { initSearchUI, toggleSearch } from "./search-ui";
 import {
@@ -361,7 +370,7 @@ async function backfillCovers(): Promise<void> {
 /* ---------------- 全部图书：筛选 / 分组 / 分类 / 多选 ---------------- */
 
 type ShelfView = "home" | "books";
-type ShelfFilter = "all" | "fav" | "downloaded" | "reading" | "unstarted" | "done";
+type ShelfFilter = "all" | "fav" | "downloaded" | "cloud" | "reading" | "unstarted" | "done";
 type GroupMode = "none" | "author" | "status" | "folder";
 type SortMode = "recent" | "added" | "title" | "author" | "size";
 
@@ -369,6 +378,7 @@ const FILTER_LABEL: Record<ShelfFilter, string> = {
   all: "所有图书",
   fav: "收藏",
   downloaded: "下载",
+  cloud: "云端书库",
   reading: "正在阅读",
   unstarted: "未开始",
   done: "完成",
@@ -396,6 +406,7 @@ const fileOk = new Map<string, boolean>();
 const filterBar = $<HTMLElement>("#libFilterBar");
 const filterBtn = $<HTMLButtonElement>("#filterBtn");
 const filterLabel = $<HTMLElement>("#filterLabel");
+const libFilterSeg = document.getElementById("libFilterSeg");
 const shelfHead = $<HTMLElement>("#shelfHeading").parentElement as HTMLElement;
 const libActions = $<HTMLElement>("#libActions");
 const homeActions = $<HTMLElement>("#homeActions");
@@ -405,6 +416,85 @@ const multiBar = $<HTMLElement>("#multiBar");
 const multiCount = $<HTMLElement>("#multiCount");
 const shelfHeading = $<HTMLElement>("#shelfHeading");
 const moreBooks = $<HTMLButtonElement>("#moreBooks");
+
+let latestSyncSnap: SyncStatusSnapshot | null = null;
+
+function bookSyncStatusOf(b: BookMeta): BookSyncStatus | "pending_fingerprint" | null {
+  const fromEngine = latestSyncSnap?.bookStatuses[b.id];
+  if (fromEngine) return fromEngine;
+  if (b.syncable) {
+    if (!b.content && (b.editions?.length ?? 0) > 0) return "pending_fingerprint";
+    if (fileOk.get(b.id) === false) return "cloud_only";
+  }
+  return null;
+}
+
+function isCloudBook(b: BookMeta): boolean {
+  const st = bookSyncStatusOf(b);
+  return st === "cloud_only" || st === "downloading" || fileOk.get(b.id) === false;
+}
+
+function syncRailCounts(): void {
+  const all = listBooks();
+  const setBadge = (id: string, count: number) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = String(count);
+  };
+  setBadge("railBooksCount", all.length);
+  setBadge("smartReadingCount", all.filter((b) => statusOf(percentOf(b.id)) === "reading").length);
+  setBadge("smartFavCount", all.filter((b) => b.fav).length);
+  setBadge("smartCloudCount", all.filter((b) => isCloudBook(b)).length);
+  setBadge("smartDoneCount", all.filter((b) => statusOf(percentOf(b.id)) === "done").length);
+}
+
+function syncFilterSegments(): void {
+  if (!libFilterSeg) return;
+  libFilterSeg.hidden = shelfView !== "books";
+  for (const btn of Array.from(libFilterSeg.querySelectorAll<HTMLElement>("[data-filter]"))) {
+    btn.classList.toggle("on", btn.dataset.filter === shelfFilter);
+  }
+}
+
+function updateSidebarSyncPill(snap: SyncStatusSnapshot): void {
+  const pill = document.getElementById("railSyncPill");
+  const title = document.getElementById("railSyncTitle");
+  const sub = document.getElementById("railSyncSub");
+  if (!pill || !title || !sub) return;
+  pill.dataset.state = snap.state;
+  if (!snap.auth.connected) {
+    title.textContent = "云同步未连接";
+    sub.textContent = "点击配置 Google Drive";
+    return;
+  }
+  if (snap.activeTransfer) {
+    const pct = snap.activeTransfer.totalBytes > 0
+      ? Math.min(100, Math.round((snap.activeTransfer.loadedBytes / snap.activeTransfer.totalBytes) * 100))
+      : 0;
+    const dir = snap.activeTransfer.direction === "upload" ? "上传中" : "下载中";
+    title.textContent = `${dir} ${pct}%`;
+    sub.textContent = snap.activeTransfer.title;
+    return;
+  }
+  const labels: Record<SyncStatusSnapshot["state"], string> = {
+    disabled: "云同步已关闭",
+    signed_out: "云同步未连接",
+    idle: "Google Drive 已同步",
+    syncing: "正在同步…",
+    paused_offline: "离线等待重连",
+    paused_manual: "云同步已暂停",
+    auth_expired: "授权已失效",
+    quota_exceeded: "云端空间不足",
+    disk_full: "本机磁盘不足",
+    error: "同步异常",
+  };
+  title.textContent = labels[snap.state] ?? "Google Drive";
+  if (snap.lastSyncedAt) {
+    const mins = Math.max(0, Math.floor((Date.now() - snap.lastSyncedAt) / 60000));
+    sub.textContent = mins < 1 ? "刚刚更新" : mins < 60 ? `${mins} 分钟前` : new Date(snap.lastSyncedAt).toLocaleTimeString();
+  } else {
+    sub.textContent = snap.auth.email ?? "已连接";
+  }
+}
 
 function percentOf(id: string): number {
   return getProgress(id).percent ?? 0;
@@ -444,6 +534,7 @@ function filterBooks(): BookMeta[] {
   if (shelfView === "books") {
     if (shelfFilter === "fav") list = list.filter((b) => b.fav);
     else if (shelfFilter === "downloaded") list = list.filter((b) => fileOk.get(b.id) !== false);
+    else if (shelfFilter === "cloud") list = list.filter((b) => isCloudBook(b));
     else if (shelfFilter !== "all") list = list.filter((b) => statusOf(percentOf(b.id)) === shelfFilter);
 
     const q = libQuery.trim().toLowerCase();
@@ -499,6 +590,43 @@ function buildCard(b: BookMeta): HTMLElement {
   badge.className = "cover-badge";
   badge.textContent = b.kind.toUpperCase();
   frame.appendChild(badge);
+
+  const syncSt = bookSyncStatusOf(b);
+  const transfer = latestSyncSnap?.activeTransfer;
+  if (transfer && transfer.bookId === b.id) {
+    const pct = transfer.totalBytes > 0
+      ? Math.min(100, Math.round((transfer.loadedBytes / transfer.totalBytes) * 100))
+      : 0;
+    const prog = document.createElement("div");
+    prog.className = "cover-sync-progress";
+    prog.textContent = `${transfer.direction === "upload" ? "上传中" : "下载中"} ${pct}%`;
+    const track = document.createElement("div");
+    track.className = "cover-sync-progress-track";
+    const barEl = document.createElement("i");
+    barEl.style.width = `${pct}%`;
+    track.appendChild(barEl);
+    prog.appendChild(track);
+    frame.appendChild(prog);
+  } else if (syncSt === "cloud_only") {
+    const syncBadge = document.createElement("span");
+    syncBadge.className = "cover-sync-badge is-cloud";
+    syncBadge.title = "云端仅元数据 · 点击按需下载";
+    const mb = b.size > 0 ? `${(b.size / (1024 * 1024)).toFixed(b.size >= 10 * 1024 * 1024 ? 0 : 1)}M` : "云端";
+    syncBadge.textContent = `☁ ${mb}`;
+    frame.appendChild(syncBadge);
+  } else if (syncSt === "pending_fingerprint") {
+    const syncBadge = document.createElement("span");
+    syncBadge.className = "cover-sync-badge is-warn";
+    syncBadge.title = "待重试指纹";
+    syncBadge.textContent = "待补指纹";
+    frame.appendChild(syncBadge);
+  } else if (syncSt === "error") {
+    const syncBadge = document.createElement("span");
+    syncBadge.className = "cover-sync-badge is-err";
+    syncBadge.title = "同步异常，请在设置中查看";
+    syncBadge.textContent = "同步异常";
+    frame.appendChild(syncBadge);
+  }
 
   if (multiMode) {
     const check = document.createElement("span");
@@ -777,6 +905,8 @@ function renderShelf(): void {
   }
 
   syncMultiBar();
+  syncRailCounts();
+  syncFilterSegments();
 }
 
 /* ---------------- 批注视图（仿 Aquile 的批注列表） ---------------- */
@@ -821,16 +951,32 @@ $("#annExportSettings").addEventListener("click", () => showSettings("export"));
 let annFilterBook = "";
 let annFilterKind: "all" | "hl" | "note" = "all";
 let annOnlyFav = false;
-/** 收起状态的书记下来，重绘时保持 */
-const annCollapsed = new Set<string>();
+/** 手风琴展开态：undefined 表示首次进入按默认规则展开最近读的书，null 表示全部折叠 */
+let annExpandedBookId: string | null | undefined = undefined;
+/** 当前批注视图挂载的 IntersectionObserver / ResizeObserver 清理回调 */
+let annCleanupFns: Array<() => void> = [];
 /** 从批注列表进的书，退出阅读时回批注列表 */
 let lastListView: "library" | "ann" = "library";
+
+function cleanupAnnObservers(): void {
+  for (const fn of annCleanupFns) {
+    try { fn(); } catch { /* ignore */ }
+  }
+  annCleanupFns = [];
+}
 
 function fmtTime(ts?: number): string {
   if (!ts) return "—";
   const d = new Date(ts);
   const two = (n: number): string => String(n).padStart(2, "0");
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+function fmtDate(ts?: number): string {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())}`;
 }
 
 interface AnnGroup {
@@ -926,7 +1072,114 @@ function annIcon(color: string, isNote: boolean): HTMLElement {
   return ico;
 }
 
+function buildAnnRow(book: BookMeta, a: Highlight): HTMLElement {
+  const hasNote = Boolean(a.note?.trim()) || Boolean(a.sync?.conflict);
+  const row = document.createElement("div");
+  row.className = `ann-row${hasNote ? " has-note" : " no-note"}`;
+  row.dataset.color = a.color || "1";
+  row.style.setProperty("--dot-c", HIGHLIGHT_COLORS[a.color] ?? HIGHLIGHT_COLORS["1"]);
+  row.appendChild(annIcon(a.color, !!a.note));
+
+  const content = document.createElement("div");
+  content.className = "ann-content";
+
+  const rowHead = document.createElement("div");
+  rowHead.className = "ann-row-head";
+
+  const path = document.createElement("div");
+  path.className = "ann-path";
+  const badges: string[] = [];
+  if (a.sync?.pending) badges.push(`待定位·${pendingReasonLabel(a.sync.pendingReason)}`);
+  if (a.sync?.conflict) badges.push(a.sync.conflict.kind === "delete-vs-edit" ? "删除冲突" : "笔记冲突");
+  else if ((a.sync?.noteVersions?.length ?? 0) > 1) badges.push(`${a.sync!.noteVersions!.length} 个版本`);
+  const fullChapter = chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`;
+  const leafChapter = shortChapterLabel(fullChapter) || fullChapter;
+  const suffix = badges.length ? ` · ${badges.join(" / ")}` : "";
+  path.textContent = `${leafChapter}${suffix}`;
+  path.title = `${fullChapter}${suffix}`;
+
+  const rowMeta = document.createElement("div");
+  rowMeta.className = "ann-row-meta";
+
+  const ts = a.updatedAt ?? a.createdAt;
+  const time = document.createElement("span");
+  time.className = "ann-time";
+  time.textContent = fmtDate(ts);
+  time.title = fmtTime(ts);
+
+  const actions = document.createElement("div");
+  actions.className = "ann-actions";
+
+  const star = document.createElement("button");
+  star.className = `ann-star${a.fav ? " on" : ""}`;
+  star.type = "button";
+  star.title = a.fav ? "取消收藏" : "收藏这条批注";
+  star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
+  star.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void toggleAnnFav(book, a);
+  });
+
+  const del = document.createElement("button");
+  del.className = "ann-del";
+  del.type = "button";
+  del.title = "删除这条批注";
+  del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z"/></svg>';
+  del.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void deleteAnnotation(book, a);
+  });
+
+  actions.append(star, del);
+  rowMeta.append(time, actions);
+  rowHead.append(path, rowMeta);
+
+  const text = document.createElement("div");
+  text.className = "ann-text";
+  text.textContent = a.text;
+  content.append(rowHead, text);
+
+  if (a.sync?.conflict) {
+    const conflictBox = document.createElement("div");
+    conflictBox.className = "ann-note ann-note-conflict";
+    const label = document.createElement("b");
+    label.textContent = a.sync.conflict.kind === "delete-vs-edit" ? "冲突：另一端已删除，仍保留本端修改" : "冲突：笔记存在多个版本";
+    conflictBox.appendChild(label);
+    for (const v of a.sync.noteVersions ?? []) {
+      const line = document.createElement("div");
+      line.textContent = v.note && v.note.trim() ? v.note : "（无笔记）";
+      conflictBox.appendChild(line);
+    }
+    content.appendChild(conflictBox);
+  } else if (a.note?.trim()) {
+    const note = document.createElement("div");
+    note.className = "ann-note";
+    const label = document.createElement("b");
+    label.textContent = "批注笔记";
+    const md = document.createElement("div");
+    renderNoteMarkdown(md, a.note.trim());
+    note.append(label, md);
+    content.appendChild(note);
+  }
+
+  row.appendChild(content);
+
+  row.addEventListener("click", () => {
+    lastListView = "ann";
+    if (a.sync?.pending) void openBook(book.id);
+    else void openBook(book.id, a.cfi);
+  });
+  return row;
+}
+
+function targetAnnMasonryCols(bodyEl: HTMLElement): number {
+  const raw = parseInt(getComputedStyle(bodyEl).getPropertyValue("--ann-masonry-cols").trim(), 10);
+  if (raw >= 2 && (bodyEl.clientWidth === 0 || bodyEl.clientWidth >= 700)) return 2;
+  return 1;
+}
+
 async function renderAnnView(): Promise<void> {
+  cleanupAnnObservers();
   const groups = await collectAnnGroups();
   syncAnnBookSelect(groups);
 
@@ -943,13 +1196,34 @@ async function renderAnnView(): Promise<void> {
     return;
   }
 
-  for (const { book, items } of groups) {
-    const card = document.createElement("div");
-    card.className = `ann-book${annCollapsed.has(book.id) ? " collapsed" : ""}`;
+  const activeBookId = resolveExpandedAnnBook({
+    groupIds: groups.map((g) => g.book.id),
+    filterBookId: annFilterBook,
+    recentReadBookId: lastRead()?.id ?? null,
+    selectedBookId: annExpandedBookId,
+  });
+  annExpandedBookId = activeBookId;
 
-    const head = document.createElement("button");
+  const controllers: Array<{ bookId: string; setExpanded: (expanded: boolean) => void }> = [];
+  const activateGroup = (bookId: string) => {
+    const next = toggleExpandedAnnBook(annExpandedBookId ?? null, bookId);
+    annExpandedBookId = next;
+    for (const ctrl of controllers) {
+      ctrl.setExpanded(ctrl.bookId === next);
+    }
+  };
+
+  for (const { book, items } of groups) {
+    const initiallyExpanded = book.id === activeBookId;
+    const card = document.createElement("div");
+    card.className = `ann-book${initiallyExpanded ? "" : " collapsed"}`;
+    card.dataset.bookId = book.id;
+
+    const head = document.createElement("div");
     head.className = "ann-book-head";
-    head.type = "button";
+    head.setAttribute("role", "button");
+    head.tabIndex = 0;
+    head.setAttribute("aria-expanded", String(initiallyExpanded));
 
     const cover = document.createElement("div");
     cover.className = "ab-cover";
@@ -986,119 +1260,149 @@ async function renderAnnView(): Promise<void> {
     dates.textContent = `${items.length} 条批注 · 最近更新 ${fmtTime(latestAt)}`;
     meta.append(titleRow, dates);
 
-    const toggle = document.createElement("button");
+    const toggle = document.createElement("span");
     toggle.className = "ab-toggle";
-    toggle.type = "button";
-    toggle.title = "展开 / 收起";
+    toggle.setAttribute("aria-hidden", "true");
     toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 14.6 12 10l4.6 4.6 1.4-1.4-6-6-6 6z"/></svg>';
-    toggle.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (annCollapsed.has(book.id)) annCollapsed.delete(book.id);
-      else annCollapsed.add(book.id);
-      card.classList.toggle("collapsed", annCollapsed.has(book.id));
-    });
 
     head.append(cover, meta, toggle);
-    head.addEventListener("click", () => {
-      lastListView = "ann";
-      void openBook(book.id);
+    head.addEventListener("click", () => activateGroup(book.id));
+    head.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activateGroup(book.id);
+      }
     });
 
     const body = document.createElement("div");
     body.className = "ab-body";
-    for (const a of items) {
-      const row = document.createElement("div");
-      row.className = "ann-row";
-      row.appendChild(annIcon(a.color, !!a.note));
 
-      const content = document.createElement("div");
-      content.className = "ann-content";
+    let renderedCount = 0;
+    const renderedRows: HTMLElement[] = [];
+    let colsWrap: HTMLElement | null = null;
+    let colEls: HTMLElement[] = [];
+    let currentCols = 0;
+    let moreWrap: HTMLElement | null = null;
+    let io: IntersectionObserver | null = null;
+    let ro: ResizeObserver | null = null;
 
-      const rowHead = document.createElement("div");
-      rowHead.className = "ann-row-head";
+    const disconnectGroupObservers = () => {
+      io?.disconnect();
+      io = null;
+      ro?.disconnect();
+      ro = null;
+    };
 
-      const path = document.createElement("div");
-      path.className = "ann-path";
-      const badges: string[] = [];
-      if (a.sync?.pending) badges.push(`待定位·${pendingReasonLabel(a.sync.pendingReason)}`);
-      if (a.sync?.conflict) badges.push(a.sync.conflict.kind === "delete-vs-edit" ? "删除冲突" : "笔记冲突");
-      else if ((a.sync?.noteVersions?.length ?? 0) > 1) badges.push(`${a.sync!.noteVersions!.length} 个版本`);
-      path.textContent = `${chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`}${badges.length ? ` · ${badges.join(" / ")}` : ""}`;
+    const appendRowToShortestCol = (row: HTMLElement) => {
+      const idx = pickShortestColumn(colEls.map((c) => c.offsetHeight));
+      colEls[idx].appendChild(row);
+    };
 
-      const rowMeta = document.createElement("div");
-      rowMeta.className = "ann-row-meta";
-
-      const time = document.createElement("span");
-      time.className = "ann-time";
-      time.textContent = fmtTime(a.updatedAt ?? a.createdAt);
-
-      const actions = document.createElement("div");
-      actions.className = "ann-actions";
-
-      const star = document.createElement("button");
-      star.className = `ann-star${a.fav ? " on" : ""}`;
-      star.type = "button";
-      star.title = a.fav ? "取消收藏" : "收藏这条批注";
-      star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
-      star.addEventListener("click", (e) => {
-        e.stopPropagation();
-        void toggleAnnFav(book, a);
-      });
-
-      const del = document.createElement("button");
-      del.className = "ann-del";
-      del.type = "button";
-      del.title = "删除这条批注";
-      del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z"/></svg>';
-      del.addEventListener("click", (e) => {
-        e.stopPropagation();
-        void deleteAnnotation(book, a);
-      });
-
-      actions.append(star, del);
-      rowMeta.append(time, actions);
-      rowHead.append(path, rowMeta);
-
-      const text = document.createElement("div");
-      text.className = "ann-text";
-      text.textContent = a.text;
-      content.append(rowHead, text);
-
-      if (a.sync?.conflict) {
-        const conflictBox = document.createElement("div");
-        conflictBox.className = "ann-note";
-        const label = document.createElement("b");
-        label.textContent = a.sync.conflict.kind === "delete-vs-edit" ? "冲突：另一端已删除，仍保留本端修改" : "冲突：笔记存在多个版本";
-        conflictBox.appendChild(label);
-        for (const v of a.sync.noteVersions ?? []) {
-          const line = document.createElement("div");
-          line.textContent = v.note && v.note.trim() ? v.note : "（无笔记）";
-          conflictBox.appendChild(line);
-        }
-        content.appendChild(conflictBox);
-      } else if (a.note?.trim()) {
-        const note = document.createElement("div");
-        note.className = "ann-note";
-        const label = document.createElement("b");
-        label.textContent = "批注笔记";
-        const md = document.createElement("div");
-        renderNoteMarkdown(md, a.note.trim());
-        note.append(label, md);
-        content.appendChild(note);
+    const rebuildColumns = (colsCount: number) => {
+      currentCols = colsCount;
+      if (!colsWrap) {
+        colsWrap = document.createElement("div");
+        colsWrap.className = "ann-masonry-cols";
+        body.prepend(colsWrap);
       }
-
-      row.appendChild(content);
-
-      row.addEventListener("click", () => {
-        lastListView = "ann";
-        if (a.sync?.pending) void openBook(book.id);
-        else void openBook(book.id, a.cfi);
+      colsWrap.dataset.cols = String(colsCount);
+      colEls = Array.from({ length: colsCount }, () => {
+        const col = document.createElement("div");
+        col.className = "ann-masonry-col";
+        return col;
       });
-      body.appendChild(row);
-    }
+      colsWrap.replaceChildren(...colEls);
+      for (const row of renderedRows) {
+        appendRowToShortestCol(row);
+      }
+    };
+
+    const updateMoreControl = () => {
+      const remaining = items.length - renderedCount;
+      if (remaining <= 0) {
+        io?.disconnect();
+        io = null;
+        moreWrap?.remove();
+        moreWrap = null;
+        return;
+      }
+      if (!moreWrap) {
+        moreWrap = document.createElement("div");
+        moreWrap.className = "ann-load-more";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ann-more-btn";
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          appendNextBatch();
+        });
+        moreWrap.appendChild(btn);
+        body.appendChild(moreWrap);
+      }
+      const btn = moreWrap.querySelector<HTMLButtonElement>(".ann-more-btn");
+      if (btn) btn.textContent = `加载更多（剩余 ${remaining} 条）`;
+      if (!io && typeof IntersectionObserver !== "undefined") {
+        io = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+              appendNextBatch();
+            }
+          },
+          { root: annView, rootMargin: "260px 0px" },
+        );
+        io.observe(moreWrap);
+      }
+    };
+
+    const appendNextBatch = () => {
+      const { batch, nextRendered } = nextAnnBatch(items, renderedCount, ANN_BATCH_SIZE);
+      if (!batch.length) {
+        updateMoreControl();
+        return;
+      }
+      for (const item of batch) {
+        const row = buildAnnRow(book, item);
+        renderedRows.push(row);
+        appendRowToShortestCol(row);
+      }
+      renderedCount = nextRendered;
+      updateMoreControl();
+    };
+
+    const ensureExpandedMounted = () => {
+      const wantCols = targetAnnMasonryCols(body);
+      if (!colsWrap) {
+        rebuildColumns(wantCols);
+        appendNextBatch();
+      } else if (wantCols !== currentCols) {
+        rebuildColumns(wantCols);
+        updateMoreControl();
+      } else {
+        updateMoreControl();
+      }
+      if (!ro && typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(() => {
+          if (card.classList.contains("collapsed") || !colsWrap) return;
+          const nextCols = targetAnnMasonryCols(body);
+          if (nextCols !== currentCols) rebuildColumns(nextCols);
+        });
+        ro.observe(body);
+      }
+    };
+
+    const setExpanded = (expanded: boolean) => {
+      card.classList.toggle("collapsed", !expanded);
+      head.setAttribute("aria-expanded", String(expanded));
+      if (expanded) ensureExpandedMounted();
+      else disconnectGroupObservers();
+    };
+
+    annCleanupFns.push(disconnectGroupObservers);
+    controllers.push({ bookId: book.id, setExpanded });
 
     card.append(head, body);
     annBulkList.appendChild(card);
+    if (initiallyExpanded) ensureExpandedMounted();
   }
 }
 
@@ -1114,6 +1418,7 @@ function showAnnView(): void {
   libActions.hidden = true;
   homeActions.hidden = true;
   filterBar.hidden = true;
+  if (libFilterSeg) libFilterSeg.hidden = true;
   viewTitle.hidden = false;
   viewTitle.textContent = "批注";
   void setWindowTitle("TauriView");
@@ -1169,6 +1474,7 @@ function showShelfView(view: ShelfView): void {
   libActions.hidden = view !== "books";
   homeActions.hidden = view !== "home";
   filterBar.hidden = view !== "books";
+  if (libFilterSeg) libFilterSeg.hidden = view !== "books";
   if (view !== "books") {
     libSearchWrap.hidden = true;
     libQuery = "";
@@ -1906,8 +2212,33 @@ moreBooks.addEventListener("click", () => showShelfView("books"));
 /* ---------------- 全部图书：接线 ---------------- */
 
 $<HTMLElement>("#railHome").addEventListener("click", () => showShelfView("home"));
-$<HTMLElement>("#railBooks").addEventListener("click", () => showShelfView("books"));
+$<HTMLElement>("#railBooks").addEventListener("click", () => {
+  shelfFilter = "all";
+  filterLabel.textContent = FILTER_LABEL.all;
+  showShelfView("books");
+});
 $<HTMLElement>("#railAbout").addEventListener("click", () => showSettings("about"));
+document.getElementById("railSyncPill")?.addEventListener("click", () => showSettings("sync"));
+
+for (const btn of Array.from(document.querySelectorAll<HTMLElement>("#rail [data-smart-filter]"))) {
+  btn.addEventListener("click", () => {
+    const target = (btn.dataset.smartFilter ?? "all") as ShelfFilter;
+    shelfFilter = target;
+    filterLabel.textContent = FILTER_LABEL[target] ?? FILTER_LABEL.all;
+    showShelfView("books");
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
+    btn.classList.add("active");
+  });
+}
+
+if (libFilterSeg) {
+  for (const btn of Array.from(libFilterSeg.querySelectorAll<HTMLElement>("[data-filter]"))) {
+    btn.addEventListener("click", () => {
+      const target = (btn.dataset.filter ?? "all") as ShelfFilter;
+      setFilter(target);
+    });
+  }
+}
 
 filterBtn.addEventListener("click", () => {
   openLibMenu(
@@ -2454,6 +2785,19 @@ async function boot(): Promise<void> {
         void backfillCovers();
         if (currentId) void annLoadFor(currentId).catch(() => {});
       },
+    }).then((engine) => {
+      if (!engine) return;
+      let shelfRefreshTimer: number | undefined;
+      engine.subscribeStatus((snap) => {
+        latestSyncSnap = snap;
+        updateSidebarSyncPill(snap);
+        if (!libraryView.hidden) {
+          window.clearTimeout(shelfRefreshTimer);
+          shelfRefreshTimer = window.setTimeout(() => {
+            if (!libraryView.hidden) renderShelf();
+          }, snap.activeTransfer ? 180 : 30);
+        }
+      });
     }).catch((err) => {
       console.warn("初始化 Google Drive 同步失败", err);
     });
@@ -2476,6 +2820,11 @@ async function boot(): Promise<void> {
     await listen("open-file", drain);
     await platform.bindMenu?.({
       open: pickNative,
+      exportObsidian() {
+        if (!readerView.hidden) closeReader();
+        showAnnView();
+        annExport.click();
+      },
       settings() {
         if (!readerView.hidden) closeReader();
         showSettings();
@@ -2498,6 +2847,41 @@ async function boot(): Promise<void> {
           libSearchWrap.hidden = false;
           libSearchInput.focus();
           libSearchInput.select();
+        }
+      },
+      toggleSidebar() {
+        if (readerView.hidden) platform.toggleSidebar?.();
+      },
+      toggleAppearance() {
+        platform.appearance?.toggle();
+      },
+      backToShelf() {
+        if (!readerView.hidden) closeReader();
+      },
+      toggleToc() {
+        if (!readerView.hidden) toggleToc();
+      },
+      toggleAnnotations() {
+        if (!readerView.hidden) $<HTMLElement>("#annBtn").click();
+      },
+      toggleTypography() {
+        if (!readerView.hidden) toggleSettings($<HTMLElement>("#readerSettings"));
+      },
+      adjustFontSize(delta) {
+        if (readerView.hidden) return;
+        const btn = settingsPop.querySelector<HTMLButtonElement>(delta > 0 ? '[data-act="fs+"]' : '[data-act="fs-"]');
+        btn?.click();
+      },
+      toggleListening() {
+        if (!readerView.hidden) $<HTMLElement>("#listenBtn").click();
+      },
+      toggleBookmark() {
+        if (!readerView.hidden) {
+          if (annPanelVisible() && annCurrentFilter() === "bm") {
+            $<HTMLElement>("#marksAdd").click();
+          } else {
+            annOpen("bm");
+          }
         }
       },
     });
