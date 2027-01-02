@@ -29,6 +29,9 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run test:mac
       - run: npm run build:mac -- --ci
+        env:
+          TAURIVIEW_GDRIVE_CLIENT_ID: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_ID }}
+          TAURIVIEW_GDRIVE_CLIENT_SECRET: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_SECRET }}
       - name: Verify application and disk image
         run: |
           codesign --verify --deep --strict src-tauri/target/release/bundle/macos/TauriView.app
