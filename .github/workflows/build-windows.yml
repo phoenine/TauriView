@@ -49,6 +49,10 @@ jobs:
           TAURIVIEW_GDRIVE_CLIENT_SECRET: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_SECRET }}
         run: npx tauri build --bundles nsis
 
+      - name: Verify NSIS installer integrity
+        shell: pwsh
+        run: npm run fix:installer
+
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
