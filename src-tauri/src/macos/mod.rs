@@ -3,16 +3,47 @@ pub mod drive_sync_bridge;
 use std::ffi::c_void;
 use std::sync::Arc;
 use tauri::{
-    menu::{Menu, MenuItem},
-    AppHandle, Emitter, Url,
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    window::{Effect, EffectState, EffectsBuilder},
+    AppHandle, Emitter, Manager, Url,
 };
+
+pub const READER_MENU_EVENT: &str = "reader-menu";
+
+pub const READER_MENU_IDS: &[&str] = &[
+    "open-book",
+    "export-obsidian",
+    "find-book",
+    "settings",
+    "toggle-sidebar",
+    "toggle-appearance",
+    "back-to-shelf",
+    "toggle-toc",
+    "toggle-annotations",
+    "toggle-typography",
+    "font-size-up",
+    "font-size-down",
+    "toggle-listening",
+    "toggle-bookmark",
+];
 
 pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::PlatformDriveBridge> {
     Arc::new(drive_sync_bridge::MacOsDriveBridge::new())
 }
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.menu(menu)
+    builder.menu(menu).setup(|app| {
+        if let Some(window) = app.get_webview_window("main") {
+            let effects = EffectsBuilder::new()
+                .effect(Effect::Sidebar)
+                .state(EffectState::FollowsWindowActiveState)
+                .radius(12.0)
+                .build();
+            // Best-effort native NSVisualEffectView vibrancy; frontend keeps CSS glass fallback.
+            let _ = window.set_effects(effects);
+        }
+        Ok(())
+    })
 }
 
 pub fn on_event(app: &AppHandle, event: tauri::RunEvent) {
@@ -30,31 +61,127 @@ pub fn set_fullscreen_mode(window: tauri::WebviewWindow, fullscreen: bool) -> Re
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    // Retain the native Edit, Services, Window and View menu actions.
+    // Retain native Edit, Services, Window and View menu actions while adding
+    // localized macOS reading shortcuts and chrome toggles.
     let menu = Menu::default(app)?;
     let items = menu.items()?;
+
     let settings = MenuItem::with_id(app, "settings", "设置…", true, Some("Cmd+Comma"))?;
     let open = MenuItem::with_id(app, "open-book", "打开电子书…", true, Some("Cmd+O"))?;
-    let find = MenuItem::with_id(app, "find-book", "在书中查找…", true, Some("Cmd+F"))?;
+    let export_obsidian = MenuItem::with_id(
+        app,
+        "export-obsidian",
+        "导出批注到 Obsidian",
+        true,
+        Some("Cmd+Shift+E"),
+    )?;
+    let find = MenuItem::with_id(app, "find-book", "查找…", true, Some("Cmd+F"))?;
+    let toggle_sidebar = MenuItem::with_id(
+        app,
+        "toggle-sidebar",
+        "显示/隐藏侧边栏",
+        true,
+        Some("Cmd+Alt+S"),
+    )?;
+    let toggle_appearance = MenuItem::with_id(
+        app,
+        "toggle-appearance",
+        "切换浅色 / 深色外观",
+        true,
+        Some("Cmd+Shift+D"),
+    )?;
+
     if let Some(sub) = items.first().and_then(|i| i.as_submenu()) {
         sub.insert(&settings, 2)?;
     }
-    for item in &items {
+
+    let mut view_idx: Option<usize> = None;
+    for (idx, item) in items.iter().enumerate() {
         if let Some(sub) = item.as_submenu() {
             match sub.text()?.as_str() {
-                "File" => sub.prepend(&open)?,
-                "Edit" => sub.append(&find)?,
+                "File" => {
+                    let _ = sub.set_text("文件");
+                    sub.prepend(&PredefinedMenuItem::separator(app)?)?;
+                    sub.prepend(&export_obsidian)?;
+                    sub.prepend(&open)?;
+                }
+                "Edit" => {
+                    let _ = sub.set_text("编辑");
+                    sub.append(&PredefinedMenuItem::separator(app)?)?;
+                    sub.append(&find)?;
+                }
+                "View" => {
+                    let _ = sub.set_text("显示");
+                    view_idx = Some(idx);
+                    sub.prepend(&PredefinedMenuItem::separator(app)?)?;
+                    sub.prepend(&toggle_appearance)?;
+                    sub.prepend(&toggle_sidebar)?;
+                }
+                "Window" => {
+                    let _ = sub.set_text("窗口");
+                }
+                "Help" => {
+                    let _ = sub.set_text("帮助");
+                }
                 _ => {}
             }
         }
     }
+
+    let back_to_shelf = MenuItem::with_id(app, "back-to-shelf", "返回书架", true, Some("Cmd+["))?;
+    let toggle_toc = MenuItem::with_id(app, "toggle-toc", "目录", true, Some("Cmd+Shift+T"))?;
+    let toggle_annotations = MenuItem::with_id(
+        app,
+        "toggle-annotations",
+        "标注与笔记",
+        true,
+        Some("Cmd+Shift+A"),
+    )?;
+    let toggle_typography =
+        MenuItem::with_id(app, "toggle-typography", "排版与纸张主题", true, Some("Cmd+T"))?;
+    let font_up = MenuItem::with_id(app, "font-size-up", "增大字号", true, Some("Cmd+="))?;
+    let font_down = MenuItem::with_id(app, "font-size-down", "减小字号", true, Some("Cmd+-"))?;
+    let toggle_listening =
+        MenuItem::with_id(app, "toggle-listening", "朗读听书", true, Some("Cmd+Shift+L"))?;
+    let toggle_bookmark =
+        MenuItem::with_id(app, "toggle-bookmark", "添加/取消书签", true, Some("Cmd+D"))?;
+
+    let reading_menu = Submenu::with_items(
+        app,
+        "阅读",
+        true,
+        &[
+            &back_to_shelf,
+            &PredefinedMenuItem::separator(app)?,
+            &toggle_toc,
+            &toggle_annotations,
+            &toggle_bookmark,
+            &PredefinedMenuItem::separator(app)?,
+            &toggle_typography,
+            &font_up,
+            &font_down,
+            &PredefinedMenuItem::separator(app)?,
+            &toggle_listening,
+        ],
+    )?;
+
+    if let Some(pos) = view_idx {
+        menu.insert(&reading_menu, pos + 1)?;
+    } else {
+        menu.append(&reading_menu)?;
+    }
+
     app.on_menu_event(|app, event| {
         let id = event.id().as_ref();
-        if matches!(id, "open-book" | "find-book" | "settings") {
-            let _ = app.emit("reader-menu", id);
+        if is_reader_menu_id(id) {
+            let _ = app.emit(READER_MENU_EVENT, id);
         }
     });
     Ok(menu)
+}
+
+fn is_reader_menu_id(id: &str) -> bool {
+    READER_MENU_IDS.contains(&id)
 }
 
 fn local_path(url: Url) -> Option<String> {
@@ -129,5 +256,25 @@ mod tests {
         let fonts = list_fonts();
         assert!(!fonts.is_empty());
         assert!(fonts.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn reader_menu_ids_cover_core_and_reading_actions() {
+        for id in [
+            "open-book",
+            "settings",
+            "find-book",
+            "toggle-sidebar",
+            "toggle-appearance",
+            "back-to-shelf",
+            "toggle-toc",
+            "toggle-annotations",
+            "toggle-typography",
+            "toggle-listening",
+            "toggle-bookmark",
+        ] {
+            assert!(is_reader_menu_id(id), "missing menu id {id}");
+        }
+        assert!(!is_reader_menu_id("unknown-menu-action"));
     }
 }

@@ -1,5 +1,7 @@
 import type { DesktopPlatform } from "../contracts";
+import { initMacChrome, macAppearance, toggleMacSidebar } from "./chrome";
 import { createListening } from "./listening";
+import "./native.css";
 
 // 大小写、空格和反斜杠都可能区分不同文件。
 function sourceKey(path: string): string {
@@ -7,12 +9,15 @@ function sourceKey(path: string): string {
 }
 
 export const macos: DesktopPlatform = {
-  fallbackFonts: ["PingFang SC", "Songti SC", "Kaiti SC", "Georgia", "Helvetica Neue"],
+  fallbackFonts: ["PingFang SC", "Songti SC", "Kaiti SC", "New York", "Georgia", "Helvetica Neue"],
   fullscreenShortcut: "⌃⌘F",
+  appearance: macAppearance,
+  toggleSidebar: toggleMacSidebar,
   createListening,
   sourceKey,
 
   bindWindow({ getWindow, beforeClose, fullscreenChanged }) {
+    initMacChrome();
     const hint = document.getElementById("noteMarkdownHint");
     if (hint) hint.textContent = hint.textContent?.replace("Ctrl+Enter", "⌘Enter") ?? "";
     void getWindow().then(async win => {
@@ -34,8 +39,19 @@ export const macos: DesktopPlatform = {
     await listen<string>("reader-menu", ({ payload }) => {
       switch (payload) {
         case "open-book": void actions.open(); break;
+        case "export-obsidian": actions.exportObsidian?.(); break;
         case "settings": actions.settings(); break;
         case "find-book": actions.find(); break;
+        case "toggle-sidebar": actions.toggleSidebar ? actions.toggleSidebar() : toggleMacSidebar(); break;
+        case "toggle-appearance": actions.toggleAppearance ? actions.toggleAppearance() : macAppearance.toggle(); break;
+        case "back-to-shelf": actions.backToShelf?.(); break;
+        case "toggle-toc": actions.toggleToc?.(); break;
+        case "toggle-annotations": actions.toggleAnnotations?.(); break;
+        case "toggle-typography": actions.toggleTypography?.(); break;
+        case "font-size-up": actions.adjustFontSize?.(10); break;
+        case "font-size-down": actions.adjustFontSize?.(-10); break;
+        case "toggle-listening": actions.toggleListening?.(); break;
+        case "toggle-bookmark": actions.toggleBookmark?.(); break;
       }
     });
   },
