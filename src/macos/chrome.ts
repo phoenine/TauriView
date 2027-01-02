@@ -1,4 +1,6 @@
 import type { AppearanceController, AppearanceMode } from "../contracts";
+import { isTauri } from "../runtime";
+import nativeCss from "./native.css?raw";
 
 const APPEARANCE_KEY = "tauriview.mac.appearance";
 const SIDEBAR_KEY = "tauriview.mac.sidebarCollapsed";
@@ -80,10 +82,14 @@ export const macAppearance: AppearanceController = {
   },
 };
 
-function attachDragRegions(): void {
+export function attachDragRegions(doc: Document = document): void {
   for (const id of ["topbar", "readerBar", "macRailTop"]) {
-    const el = document.getElementById(id);
-    if (el) el.setAttribute("data-tauri-drag-region", "");
+    const el = doc.getElementById(id);
+    if (el) el.setAttribute("data-tauri-drag-region", "deep");
+  }
+  for (const id of ["libSearchWrap", "libFilterSeg"]) {
+    const el = doc.getElementById(id);
+    if (el) el.setAttribute("data-tauri-drag-region", "false");
   }
 }
 
@@ -108,6 +114,12 @@ export function initMacChrome(): void {
   if (initialized) return;
   initialized = true;
 
+  if (!document.getElementById("macNativeCss")) {
+    const style = document.createElement("style");
+    style.id = "macNativeCss";
+    style.textContent = nativeCss;
+    document.head.appendChild(style);
+  }
   document.documentElement.dataset.desktopChrome = "macos";
   mediaQuery = typeof window.matchMedia === "function"
     ? window.matchMedia("(prefers-color-scheme: dark)")
@@ -131,10 +143,14 @@ export function initMacChrome(): void {
     toggleMacSidebar();
   });
 
-  window.addEventListener("keydown", (e) => {
-    if (e.metaKey && e.altKey && e.code === "KeyS" && !document.body.classList.contains("reading")) {
-      e.preventDefault();
-      toggleMacSidebar();
-    }
-  });
+  if (!isTauri) {
+    // In Tauri desktop builds, the native macOS View menu accelerator (Cmd+Alt+S)
+    // dispatches "toggle-sidebar" directly; keep keydown fallback only for browser dev.
+    window.addEventListener("keydown", (e) => {
+      if (e.metaKey && e.altKey && e.code === "KeyS" && !document.body.classList.contains("reading")) {
+        e.preventDefault();
+        toggleMacSidebar();
+      }
+    });
+  }
 }

@@ -1,7 +1,6 @@
 import type { DesktopPlatform } from "../contracts";
 import { initMacChrome, macAppearance, toggleMacSidebar } from "./chrome";
 import { createListening } from "./listening";
-import "./native.css";
 
 // 大小写、空格和反斜杠都可能区分不同文件。
 function sourceKey(path: string): string {

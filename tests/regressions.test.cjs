@@ -572,6 +572,7 @@ test("Windows installer keeps all voice assets and Mac package only shares dicti
   assert.deepEqual(mac.bundle.targets, ["app", "dmg"]);
   assert.ok(mac.bundle.icon.includes("icons/icon.icns"));
   assert.equal(mac.app.windows[0].decorations, true);
+  assert.equal(mac.app.windows[0].transparent, true);
   assert.equal(mac.app.windows[0].titleBarStyle, "Overlay");
   assert.equal(mac.app.windows[0].hiddenTitle, true);
   assert.deepEqual(mac.app.windows[0].trafficLightPosition, { x: 18, y: 20 });
@@ -580,16 +581,38 @@ test("Windows installer keeps all voice assets and Mac package only shares dicti
   assert.deepEqual(Object.values({ ...base.bundle.resources, ...mac.bundle.resources }), ["dictionaries/"]);
 });
 
-test("macOS appearance resolver and sage reader theme stay consistent", () => {
+test("macOS appearance resolver, drag regions, fullscreen layering and sage theme stay consistent", () => {
   const themeCtx = vm.createContext({ exports: {} });
   run(read("src/shared/reader/theme.ts"), themeCtx);
   assert.ok(themeCtx.exports.READER_THEMES.sage);
   assert.equal(themeCtx.exports.READER_THEMES.sage.bg, "#e8f0e6");
 
-  const chromeCtx = vm.createContext({});
-  run(functions("src/macos/chrome.ts", ["resolveAppearance"]), chromeCtx);
+  const attrs = new Map();
+  const mockDoc = {
+    getElementById: (id) => ({
+      setAttribute: (k, v) => attrs.set(`${id}:${k}`, v),
+    }),
+  };
+  const chromeCtx = vm.createContext({ document: mockDoc });
+  run(functions("src/macos/chrome.ts", ["resolveAppearance", "attachDragRegions"]), chromeCtx);
   assert.equal(chromeCtx.resolveAppearance("system", true), "dark");
   assert.equal(chromeCtx.resolveAppearance("system", false), "light");
   assert.equal(chromeCtx.resolveAppearance("light", true), "light");
   assert.equal(chromeCtx.resolveAppearance("dark", false), "dark");
+
+  chromeCtx.attachDragRegions(mockDoc);
+  assert.equal(attrs.get("topbar:data-tauri-drag-region"), "deep");
+  assert.equal(attrs.get("readerBar:data-tauri-drag-region"), "deep");
+  assert.equal(attrs.get("macRailTop:data-tauri-drag-region"), "deep");
+  assert.equal(attrs.get("libSearchWrap:data-tauri-drag-region"), "false");
+  assert.equal(attrs.get("libFilterSeg:data-tauri-drag-region"), "false");
+
+  const nativeCss = read("src/macos/native.css");
+  assert.match(nativeCss, /body\.fullscreen #readerBar[\s\S]*?z-index:\s*64/);
+  assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.toc-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
+  assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.marks-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
+  assert.match(nativeCss, /#annView > #annBulkList[\s\S]*?max-width:\s*1352px/);
+  for (const sel of [".empty-title", ".export-template-info h4", ".export-feedback-copy strong", ".back-to-text", "#macSpeechStatus.error"]) {
+    assert.ok(nativeCss.includes(sel), `missing light-mode contrast override for ${sel}`);
+  }
 });
