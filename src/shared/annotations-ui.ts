@@ -26,6 +26,7 @@ import { renderNoteMarkdown } from "./note-markdown";
 import type { ReadingAnchor } from "./ai/context";
 import { initReadingAi, openReadingAi, closeReadingAi } from "./ai/ui";
 import { initDictionary, openDictionary, closeDictionary, type DictionarySnapshot } from "./dictionary/ui";
+import { bindOutsideDismiss, closestTarget } from "./reader/overlay-dismiss";
 
 export interface AnnHandle {
   addHighlight(h: Highlight): void;
@@ -1040,21 +1041,32 @@ function wireOnce(): void {
     hideBar(); clearSelection();
   });
 
-  document.addEventListener("mousedown", (e) => {
-    const t = e.target as Node | null;
-    if (t && !notePreview.contains(t)) hidePreview();
-    if (!hlBar.hidden && t && !hlBar.contains(t)) hideBar();
-    if (!noteBox.hidden && t && !noteBox.contains(t)) {
-      hideNote();
-      editing = null;
-    }
-    if (!filterMenu.hidden && t && !filterMenu.contains(t) && !(t instanceof Element && t.closest("#marksFilter"))) {
-      filterMenu.hidden = true;
-    }
-    if (!panel.hidden && t && !panel.contains(t) && !(t instanceof Element && t.closest("#annBtn, #bmBtn, #moreMenu"))) {
-      panel.hidden = true;
-      filterMenu.hidden = true;
-    }
+  bindOutsideDismiss({
+    isOpen: () => !notePreview.hidden,
+    contains: (target) => notePreview.contains(target),
+    close: hidePreview,
+  });
+  bindOutsideDismiss({
+    isOpen: () => !hlBar.hidden,
+    contains: (target) => hlBar.contains(target),
+    close: hideBar,
+  });
+  bindOutsideDismiss({
+    isOpen: () => !noteBox.hidden,
+    contains: (target) => noteBox.contains(target),
+    close: () => { hideNote(); editing = null; },
+  });
+  bindOutsideDismiss({
+    isOpen: () => !filterMenu.hidden,
+    contains: (target) => filterMenu.contains(target),
+    ignore: (target) => Boolean(closestTarget(target, "#marksFilter")),
+    close: () => { filterMenu.hidden = true; },
+  });
+  bindOutsideDismiss({
+    isOpen: () => !panel.hidden,
+    contains: (target) => panel.contains(target),
+    ignore: (target) => Boolean(closestTarget(target, "#annBtn, #bmBtn, #moreMenu")),
+    close: () => { panel.hidden = true; filterMenu.hidden = true; },
   });
 
   document.addEventListener(

@@ -1,5 +1,6 @@
 import { listBooks, upsertBook } from "./storage";
 import type { EpubHandle, TocEntry } from "./reader/theme";
+import { bindOutsideDismiss, closestTarget } from "./reader/overlay-dismiss";
 
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -224,11 +225,10 @@ export function initTocUI(context: TocCtx): void {
   });
 
   // 点目录外面关闭（Aquile 没有关闭按钮，靠这个）
-  document.addEventListener("mousedown", (e) => {
-    const t = e.target as Node | null;
-    if (tocPanel.hidden || !t) return;
-    if (tocPanel.contains(t)) return;
-    if (t instanceof Element && t.closest("#tocBtn, #moreMenu")) return;
-    tocPanel.hidden = true;
+  bindOutsideDismiss({
+    isOpen: () => !tocPanel.hidden,
+    contains: (target) => tocPanel.contains(target),
+    ignore: (target) => Boolean(closestTarget(target, "#tocBtn, #moreMenu")),
+    close: () => { tocPanel.hidden = true; },
   });
 }

@@ -8,6 +8,7 @@ import { refreshListeningSettings } from "./listening/ui";
 import { initObsidianSettings } from "./obsidian-settings";
 import { DEFAULT_TYPO, READER_THEMES, type EpubHandle, type Typography } from "./reader/theme";
 import { placeUnder, setWindowTitle } from "./window-chrome";
+import { bindOutsideDismiss, closestTarget } from "./reader/overlay-dismiss";
 
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -410,9 +411,10 @@ export function initSettingsUI(context: SettingsCtx): void {
     else if (t.dataset.theme) applyTypo({ ...typo, theme: t.dataset.theme as Typography["theme"] });
   });
 
-  document.addEventListener("mousedown", (e) => {
-    const t = e.target as Node | null;
-    const settingsBtn = t instanceof Element ? t.closest("#railSettings, #readerSettings") : null;
-    if (!settingsPop.hidden && t && !settingsPop.contains(t) && !settingsBtn) settingsPop.hidden = true;
+  bindOutsideDismiss({
+    isOpen: () => !settingsPop.hidden,
+    contains: (target) => settingsPop.contains(target),
+    ignore: (target) => Boolean(closestTarget(target, "#railSettings, #readerSettings")),
+    close: () => { settingsPop.hidden = true; },
   });
 }

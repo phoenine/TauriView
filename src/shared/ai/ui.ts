@@ -1,6 +1,7 @@
 import { buildReadingMessages, readingQuestions, type ChatMessage, type ReadingAnchor, type ReadingContext, type ReadingTask } from "./context";
 import { loadAiConfig, validateAiConfig, requestReadingAi } from "./client";
 import { renderNoteMarkdown } from "../note-markdown";
+import { bindEscapeDismiss, bindOutsideDismiss, closestTarget } from "../reader/overlay-dismiss";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const box = $("aiBox"), body = $("aiBody");
@@ -140,15 +141,11 @@ export function initReadingAi(save: (selection: ReadingAnchor, output: string) =
       if (current === anchor) { saving = false; busy(); }
     }
   });
-  document.addEventListener("mousedown", (event) => {
-    const target = event.target as Node | null;
-    if (!box.hidden && target && !box.contains(target) && !(target instanceof Element && target.closest("#hlAi, #dictionaryAi"))) {
-      closeReadingAi();
-    }
+  bindOutsideDismiss({
+    isOpen: () => !box.hidden,
+    close: closeReadingAi,
+    contains: (target) => box.contains(target),
+    ignore: (target) => Boolean(closestTarget(target, "#hlAi, #dictionaryAi")),
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !box.hidden) {
-      event.preventDefault(); event.stopImmediatePropagation(); closeReadingAi();
-    }
-  }, true);
+  bindEscapeDismiss(() => !box.hidden, closeReadingAi);
 }

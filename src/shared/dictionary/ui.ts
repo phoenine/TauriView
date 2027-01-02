@@ -3,6 +3,7 @@ import { normalizeQuery, sectionText, type DictionarySnapshot } from "./stardict
 import { pinyinFromBopomofo } from "./pinyin";
 import type { ReadingAnchor } from "../ai/context";
 import { closeReadingAi, openReadingAi } from "../ai/ui";
+import { bindEscapeDismiss, bindOutsideDismiss, closestTarget } from "../reader/overlay-dismiss";
 
 export type { DictionarySnapshot } from "./stardict";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -105,13 +106,11 @@ export function initDictionary(saveNote: (selection: ReadingAnchor, snapshot: Di
       }
     } finally { if (token === revision) { saving = false; sources.disabled = false; save.disabled = saved.has(index); save.textContent = saved.has(index) ? "已补充" : "补充到批注"; } }
   });
-  document.addEventListener("mousedown", (event) => {
-    const target = event.target as Node | null;
-    if (!box.hidden && target && !box.contains(target) && !(target instanceof Element && target.closest("#hlDictionary"))) {
-      closeDictionary();
-    }
+  bindOutsideDismiss({
+    isOpen: () => !box.hidden,
+    close: closeDictionary,
+    contains: (target) => box.contains(target),
+    ignore: (target) => Boolean(closestTarget(target, "#hlDictionary")),
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !box.hidden) { event.preventDefault(); event.stopImmediatePropagation(); closeDictionary(); }
-  }, true);
+  bindEscapeDismiss(() => !box.hidden, closeDictionary);
 }

@@ -302,20 +302,6 @@ export function createListening(context: ListeningContext): ListeningController 
     else { wantsPlay = false; await persist(false); finished = true; render(); }
   }));
   audio.addEventListener('error', () => { if (loaded) { wantsPlay = false; report(new Error('音频播放失败，请重试这一段。')); } });
-  document.addEventListener('mousedown', event => {
-    const menu = $('listenMenu');
-    const target = event.target as Node | null;
-    if (!menu.hidden && target && !menu.contains(target) && !(target instanceof Element && target.closest('#listenMore'))) {
-      menu.hidden = true;
-    }
-  });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !$('listenMenu').hidden) {
-      event.preventDefault();
-      event.stopPropagation();
-      $('listenMenu').hidden = true;
-    }
-  }, true);
   window.addEventListener('pagehide', () => {
     audio.pause();
     void persist(false).catch(() => {});

@@ -26,6 +26,7 @@ import {
 } from "./ann-layout";
 import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
 import { initSearchUI, toggleSearch } from "./search-ui";
+import { bindOutsideDismiss, closestTarget } from "./reader/overlay-dismiss";
 import {
   initSettingsUI,
   showSettings,
@@ -2441,18 +2442,22 @@ function closeReaderPopups(): void {
   annDismissPopups();
 }
 
-document.addEventListener("mousedown", (e) => {
-  const t = e.target as Node | null;
-  if (!t) return;
-  if (!searchPanel.hidden && !searchPanel.contains(t) && !(t instanceof Element && t.closest("#searchBtn"))) {
-    searchPanel.hidden = true;
-  }
-  if (!footnotePop.hidden && !footnotePop.contains(t)) {
-    footnotePop.hidden = true;
-  }
-  if (!moreMenu.hidden && !moreMenu.contains(t) && !(t instanceof Element && t.closest("#moreBtn"))) {
-    moreMenu.hidden = true;
-  }
+bindOutsideDismiss({
+  isOpen: () => !searchPanel.hidden,
+  contains: (target) => searchPanel.contains(target),
+  ignore: (target) => Boolean(closestTarget(target, "#searchBtn")),
+  close: () => { searchPanel.hidden = true; },
+});
+bindOutsideDismiss({
+  isOpen: () => !footnotePop.hidden,
+  contains: (target) => footnotePop.contains(target),
+  close: () => { footnotePop.hidden = true; },
+});
+bindOutsideDismiss({
+  isOpen: () => !moreMenu.hidden,
+  contains: (target) => moreMenu.contains(target),
+  ignore: (target) => Boolean(closestTarget(target, "#moreBtn")),
+  close: () => { moreMenu.hidden = true; },
 });
 
 // 阅读态按 Esc 优先逐层收起打开的浮层/菜单，全部收起后再退回书架
@@ -2494,6 +2499,10 @@ function watchReaderSheets(): void {
     searchPanel,
     moreMenu,
     footnotePop,
+    document.getElementById("aiBox"),
+    document.getElementById("dictionaryBox"),
+    document.getElementById("noteBox"),
+    document.getElementById("listenMenu"),
   ].filter((el): el is HTMLElement => Boolean(el));
   const sync = () => {
     const open = sheets.some((el) => !el.hidden);
@@ -2506,11 +2515,9 @@ function watchReaderSheets(): void {
   }
   // 顶栏空白区域带 data-tauri-drag-region 时 Tauri 会在冒泡阶段拦截 mousedown；在捕获阶段先关闭浮层。
   document.getElementById("readerBar")?.addEventListener("mousedown", (e) => {
-    if (!readerView.classList.contains("reader-sheet-open")) return;
     const t = e.target;
     if (t instanceof Element && t.closest("button, input, select, a, [role='button']")) return;
-    closeReaderSheets();
-    footnotePop.hidden = true;
+    closeReaderPopups();
   }, true);
 }
 

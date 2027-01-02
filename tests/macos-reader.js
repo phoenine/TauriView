@@ -248,6 +248,115 @@ window.addEventListener("load", async () => {
     await until(() => !annPanel.hidden, "annotations reopen for toggle failed");
     document.getElementById("annBtn").click();
     await until(() => annPanel.hidden, "annotations toolbar button toggle did not close");
+    // Regression: AI, dictionary and note popups close on outside clicks (including over the book iframe),
+    // keep open for inside clicks, close on Escape, and do not alter reading progress or start new AI requests.
+    const aiBox = document.getElementById("aiBox");
+    const aiBody = document.getElementById("aiBody");
+    const dictionaryBox = document.getElementById("dictionaryBox");
+    const dictionaryBody = document.getElementById("dictionaryBody");
+    const noteBox = document.getElementById("noteBox");
+    let selectionStep = 0;
+    const selectPassage = () => {
+      const doc = readerFrame().contentDocument;
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) if (node.textContent.trim().length >= 20) break;
+      const range = doc.createRange();
+      const start = (selectionStep++ % 3) * 2;
+      range.setStart(node, start);
+      range.setEnd(node, Math.min(node.length, start + 12));
+      doc.getSelection().removeAllRanges();
+      doc.getSelection().addRange(range);
+      doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    };
+    const mouseDown = (target, types = ["pointerdown", "mousedown"]) => {
+      for (const type of types) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    };
+    const openAiFromSelection = async () => {
+      selectPassage();
+      await until(() => !document.getElementById("hlBar").hidden, "selection toolbar missing for popup regression");
+      document.getElementById("hlAi").click();
+      await until(() => !aiBox.hidden, "AI popup did not open");
+    };
+    const aiRequests = [];
+    try {
+      window.fetch = async (url, options) => {
+        if (url !== "http://127.0.0.1:1234/v1/chat/completions") return originalFetch(url, options);
+        aiRequests.push(JSON.parse(options.body).messages);
+        return Response.json({ choices: [{ message: { content: "外部点击测试回答" } }] });
+      };
+      await openAiFromSelection();
+      await until(() => btn("Body").textContent.includes("外部点击测试回答"), "AI popup did not finish for outside click test");
+      await until(
+        () => readerViewEl.classList.contains("reader-sheet-open") && getComputedStyle(readerFrame()).pointerEvents === "none",
+        "AI popup must disable iframe pointer events so book clicks reach the reader surface",
+      );
+      const progressBefore = document.getElementById("footLeft").textContent;
+      const requestCountBefore = aiRequests.length;
+      const frame = readerFrame();
+      const frameBox = frame.getBoundingClientRect();
+      const hit = document.elementFromPoint(frameBox.left + 4, frameBox.top + 4);
+      if (!hit || hit === frame || hit.closest("#aiBox")) throw Error("book outside click target was blocked by iframe or popup");
+      mouseDown(hit);
+      await until(() => aiBox.hidden, "AI popup did not close on book-area outside click");
+      if (document.getElementById("footLeft").textContent !== progressBefore) throw Error("outside click changed reading progress");
+      if (aiRequests.length !== requestCountBefore) throw Error("outside click started a new AI request");
+
+      await openAiFromSelection();
+      await until(() => btn("Body").textContent.includes("外部点击测试回答"), "AI popup did not reopen");
+      mouseDown(aiBody);
+      mouseDown(document.getElementById("aiTerm"));
+      mouseDown(document.getElementById("aiExample"), ["pointerdown"]);
+      if (aiBox.hidden) throw Error("clicking inside AI popup closed it");
+      const progress = document.getElementById("footLeft").textContent;
+      const bar = document.getElementById("readerBar");
+      const swallow = event => event.stopPropagation();
+      bar.addEventListener("mousedown", swallow);
+      try { mouseDown(bar, ["mousedown"]); } finally { bar.removeEventListener("mousedown", swallow); }
+      await until(() => aiBox.hidden, "AI popup did not close on reader bar outside click");
+      if (document.getElementById("footLeft").textContent !== progress) throw Error("topbar click changed reading progress");
+
+      await openAiFromSelection();
+      await until(() => !aiBox.hidden, "AI popup did not open for button test");
+      const tocBtn = document.getElementById("tocBtn");
+      mouseDown(tocBtn, ["mousedown"]);
+      tocBtn.click();
+      await until(() => aiBox.hidden, "AI popup did not close when clicking another toolbar button");
+      if (!tocPanel.hidden) document.getElementById("tocClose").click();
+      await until(() => tocPanel.hidden, "TOC cleanup failed");
+
+      await openAiFromSelection();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await until(() => aiBox.hidden, "Escape did not close AI popup");
+
+      selectPassage();
+      await until(() => !document.getElementById("hlBar").hidden, "selection toolbar missing for dictionary regression");
+      document.getElementById("hlDictionary").click();
+      await until(() => !dictionaryBox.hidden, "dictionary popup did not open");
+      await until(
+        () => readerViewEl.classList.contains("reader-sheet-open") && getComputedStyle(readerFrame()).pointerEvents === "none",
+        "dictionary popup must disable iframe pointer events",
+      );
+      mouseDown(dictionaryBody);
+      if (dictionaryBox.hidden) throw Error("clicking inside dictionary popup closed it");
+      mouseDown(viewerEl);
+      await until(() => dictionaryBox.hidden, "dictionary popup did not close on outside click");
+      selectPassage();
+      await until(() => !document.getElementById("hlBar").hidden, "selection toolbar missing for dictionary Escape");
+      document.getElementById("hlDictionary").click();
+      await until(() => !dictionaryBox.hidden, "dictionary popup did not reopen");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await until(() => dictionaryBox.hidden, "Escape did not close dictionary popup");
+
+      selectPassage();
+      await until(() => !document.getElementById("hlBar").hidden, "selection toolbar missing for note regression");
+      document.getElementById("hlNote").click();
+      await until(() => !noteBox.hidden, "note editor did not open");
+      mouseDown(noteBox.querySelector("#noteInput"));
+      if (noteBox.hidden) throw Error("clicking inside note editor closed it");
+      mouseDown(viewerEl);
+      await until(() => noteBox.hidden, "note editor did not close on outside click");
+    } finally { window.fetch = originalFetch; }
     // Regression: in a real text chapter, creating a highlight and clicking its SVG mark opens #hlBar with delete and removes it.
     const bookId = window.__tauriview.listBooks()[0].id;
     await window.__tauriview.openBook(bookId, target);
