@@ -3297,13 +3297,24 @@ button, input, select, textarea {
               </div>
             </div>
 
-            <!-- Pane: Listening -->
+            <!-- Pane: Listening (3-Engine macOS Local Speech) -->
             <div class="settings-pane" data-pane="listening" hidden>
-              <h2 class="sp-title">听书朗读（macOS 系统语音）</h2>
-              <p class="sp-subtitle">使用 macOS 原生系统声音离线朗读 EPUB 段落，进度按段自动保存，不产生额外音频缓存。</p>
+              <h2 class="sp-title">听书朗读</h2>
+              <p class="sp-subtitle">从当前段落或选中文字开始听，按书保存位置。正文只发往本机所选的语音引擎。</p>
               <div class="mac-group">
                 <div class="mac-row">
-                  <div class="mac-row-text"><div class="mac-row-label">系统音色</div><div class="mac-row-desc">可在「系统设置 → 辅助功能 → 朗读内容」下载增强版语音</div></div>
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">语音引擎</div>
+                    <div class="mac-row-desc" id="protoMacEngineHint">使用本机 MLX 服务与已调好的轻声女声。</div>
+                  </div>
+                  <select class="mac-select" id="protoMacEngine">
+                    <option value="cosy" selected>CosyVoice 3 · MLX</option>
+                    <option value="system">macOS 系统语音</option>
+                    <option value="custom">自定义本机 TTS</option>
+                  </select>
+                </div>
+                <div class="mac-row" id="protoSystemVoiceRow" hidden>
+                  <div class="mac-row-text"><div class="mac-row-label">系统音色</div><div class="mac-row-desc">可在 macOS 系统设置中添加本机声音。</div></div>
                   <select class="mac-select" id="ttsVoiceSelect">
                     <option>Tingting（中文普通话 · 增强版）</option>
                     <option>Meijia（中文台湾 · 增强版）</option>
@@ -3311,13 +3322,64 @@ button, input, select, textarea {
                     <option>Samantha（English · Enhanced）</option>
                   </select>
                 </div>
+              </div>
+
+              <div class="mac-group" id="protoSpeechServiceGroup">
                 <div class="mac-row">
-                  <div class="mac-row-text"><div class="mac-row-label">默认语速</div><div class="mac-row-desc">阅读器听书控制条中可随时微调</div></div>
-                  <div class="mac-segmented">
-                    <button class="mac-seg-btn" type="button">0.8×</button>
-                    <button class="mac-seg-btn active" type="button">1.0×</button>
-                    <button class="mac-seg-btn" type="button">1.25×</button>
-                    <button class="mac-seg-btn" type="button">1.5×</button>
+                  <div class="mac-row-text"><div class="mac-row-label">接口地址</div><div class="mac-row-desc">支持本机的 /audio/speech 接口，返回 WAV 音频。</div></div>
+                  <input class="mac-input" id="protoSpeechBase" value="http://127.0.0.1:7861/v1" readonly style="text-align:right;background:transparent;border-color:transparent;" />
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">语音模型</div><div class="mac-row-desc" id="protoSpeechModelHint">使用工程内的 CosyVoice3 模型。</div></div>
+                  <input class="mac-input" id="protoSpeechModel" value="cosyvoice3-soft" readonly style="text-align:right;background:transparent;border-color:transparent;" />
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">音色</div><div class="mac-row-desc" id="protoSpeechVoiceHint">沿用本地工程的参考录音与语速。</div></div>
+                  <input class="mac-input" id="protoSpeechVoice" value="轻声女声 · soft" readonly style="text-align:right;background:transparent;border-color:transparent;" />
+                </div>
+                <div class="mac-row" id="protoProjectRow">
+                  <div class="mac-row-text"><div class="mac-row-label">本地工程</div><div class="mac-row-desc" id="protoProjectHint">已授权按需启动 · ~/mlx-audio-plus</div></div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="mac-tb-btn" id="protoForgetBtn" type="button">取消授权</button>
+                    <button class="mac-tb-btn" id="protoProjectBtn" type="button">更换工程</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">朗读速度</div><div class="mac-row-desc">1× 保留音色原有的语速，与阅读器播放条双向同步。</div></div>
+                  <select class="mac-select" id="protoSpeechRate">
+                    <option value="0.8×">0.8×</option>
+                    <option value="1.0×" selected>1.0×</option>
+                    <option value="1.25×">1.25×</option>
+                    <option value="1.5×">1.5×</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">试听</div><div class="mac-row-desc" id="protoSpeechStatus">已连接 · 轻声女声，可点击试听验证音色。</div></div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="mac-tb-btn" id="protoSpeechCheckBtn" type="button">检测连接</button>
+                    <button class="mac-tb-btn primary" id="protoSpeechPreviewBtn" type="button">试听</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mac-group" id="protoQueueGroup">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">音频预加载</div><div class="mac-row-desc">播放时依次准备后续段落，减少等待。</div></div>
+                  <select class="mac-select" id="protoPreload">
+                    <option value="0">关闭</option>
+                    <option value="1">提前 1 段</option>
+                    <option value="2">提前 2 段</option>
+                    <option value="3" selected>提前 3 段</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">音频缓存</div><div class="mac-row-desc" id="protoCacheSize">已用 18.4 MB，最多 256 MB，自动清理较早的音频。</div></div>
+                  <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                    <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="protoPersist" checked /> 保存在本机</label>
+                    <button class="mac-tb-btn" id="protoClearCacheBtn" type="button">清理缓存</button>
                   </div>
                 </div>
               </div>
@@ -3548,12 +3610,12 @@ button, input, select, textarea {
             </div>
           </div>
 
-          <!-- macOS System Speech Mini Player -->
+          <!-- macOS 3-Engine Local Speech Mini Player -->
           <div class="listen-dock" id="listenDock" hidden>
             <div class="ld-top">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                <strong style="font-size:12.5px;">系统朗读听书</strong>
-                <span class="ld-voice" id="ldVoiceTag">Tingting · 增强版</span>
+                <strong style="font-size:12.5px;" id="ldTitle">本机听书</strong>
+                <span class="ld-voice" id="ldVoiceTag">CosyVoice 3 · 轻声女声</span>
               </div>
               <button class="mac-icon-btn" id="listenCloseBtn" type="button" title="关闭听书">×</button>
             </div>
@@ -4606,8 +4668,12 @@ button, input, select, textarea {
     $("readerListenBtn").classList.toggle("active", readerState.listenOpen);
     if (readerState.listenOpen) {
       const plain = ch.paragraphs[readerState.listenParaIdx]?.replace(/<[^>]+>/g, "") || "";
+      const eng = $("protoMacEngine")?.value || "cosy";
+      $("ldTitle").textContent = eng === "system" ? "系统朗读" : "本机听书";
+      $("ldVoiceTag").textContent = eng === "system"
+        ? $("ttsVoiceSelect").value.split("（")[0] + " · 增强版"
+        : eng === "cosy" ? "CosyVoice 3 · 轻声女声" : "自定义本机 TTS";
       $("ldQuote").textContent = `正在朗读第 ${readerState.listenParaIdx + 1} / ${ch.paragraphs.length} 段：${plain}`;
-      $("ldVoiceTag").textContent = $("ttsVoiceSelect").value.split("（")[0] + " · 增强版";
     }
 
     renderToc();
@@ -5031,10 +5097,74 @@ button, input, select, textarea {
     }
   });
 
+  /* ---------------- 3-Engine Mac Listening Settings Demo ---------------- */
+  function syncProtoListeningEngine() {
+    const eng = $("protoMacEngine").value;
+    const isSys = eng === "system";
+    const isCosy = eng === "cosy";
+    $("protoSystemVoiceRow").hidden = !isSys;
+    $("protoSpeechServiceGroup").hidden = isSys;
+    $("protoQueueGroup").hidden = isSys;
+    $("protoProjectRow").hidden = !isCosy;
+    $("protoSpeechCheckBtn").hidden = isSys;
+    $("protoMacEngineHint").textContent = isSys
+      ? "使用已安装的系统声音，无需运行模型。"
+      : isCosy ? "使用本机 MLX 服务与已调好的轻声女声。" : "连接兼容 OpenAI 语音合成格式的本机服务。";
+    $("protoSpeechModelHint").textContent = isCosy ? "使用工程内的 CosyVoice3 模型。" : "可手动输入，或检测连接后从列表选择。";
+    $("protoSpeechVoiceHint").textContent = isCosy ? "沿用本地工程的参考录音与语速。" : "填写服务支持的音色 ID。";
+    for (const [id, cosyVal, customVal] of [
+      ["protoSpeechBase", "http://127.0.0.1:7861/v1", "http://127.0.0.1:8880/v1"],
+      ["protoSpeechModel", "cosyvoice3-soft", "kokoro-v1"],
+      ["protoSpeechVoice", "轻声女声 · soft", "zf_xiaobei"]
+    ]) {
+      const inp = $(id);
+      inp.readOnly = isCosy;
+      inp.value = isCosy ? cosyVal : customVal;
+      inp.style.textAlign = isCosy ? "right" : "left";
+      inp.style.background = isCosy ? "transparent" : "";
+      inp.style.borderColor = isCosy ? "transparent" : "";
+    }
+    $("protoSpeechStatus").textContent = isSys ? "用一段短句试听当前系统声音。" : isCosy ? "已连接 · 轻声女声" : "可检测连接或直接试听。";
+  }
+  $("protoMacEngine").addEventListener("change", syncProtoListeningEngine);
+  $("protoSpeechRate").addEventListener("change", () => { $("ldSpeed").value = $("protoSpeechRate").value; });
+  $("ldSpeed").addEventListener("change", () => { $("protoSpeechRate").value = $("ldSpeed").value; });
+  $("protoSpeechCheckBtn").addEventListener("click", () => {
+    $("protoSpeechStatus").textContent = "正在检测本机服务…";
+    setTimeout(() => {
+      $("protoSpeechStatus").textContent = $("protoMacEngine").value === "cosy"
+        ? "已连接 · 轻声女声（cosyvoice3-soft）"
+        : "已连接，找到 3 个本机模型。请试听确认音色。";
+    }, 450);
+  });
+  let protoPreviewing = false;
+  $("protoSpeechPreviewBtn").addEventListener("click", () => {
+    protoPreviewing = !protoPreviewing;
+    $("protoSpeechPreviewBtn").textContent = protoPreviewing ? "停止试听" : "试听";
+    $("protoSpeechStatus").textContent = protoPreviewing ? "正在试听：傍晚，雨刚停，巷口的石板还泛着水光…" : "已停止试听。";
+  });
+  $("protoForgetBtn").addEventListener("click", () => {
+    $("protoForgetBtn").hidden = true;
+    $("protoProjectBtn").textContent = "选择工程并启动";
+    $("protoProjectHint").textContent = "选择可信的 mlx-audio-plus 目录，授权运行语音脚本。";
+    showToast("已取消按需启动授权");
+  });
+  $("protoProjectBtn").addEventListener("click", () => {
+    $("protoForgetBtn").hidden = false;
+    $("protoProjectBtn").textContent = "更换工程";
+    $("protoProjectHint").textContent = "已授权按需启动 · ~/mlx-audio-plus";
+    showToast("已授权并启动 CosyVoice 3 · MLX 服务");
+  });
+  $("protoClearCacheBtn").addEventListener("click", () => {
+    $("protoCacheSize").textContent = "已用 0.0 MB，最多 256 MB，自动清理较早的音频。";
+    showToast("已清理 local-speech-v1 音频缓存");
+  });
+
   /* ---------------- Boot ---------------- */
   renderShelf();
   renderStatsChart();
   updateDriveSyncUi();
+  syncProtoListeningEngine();
 
   // Optional hash deep-link for quick previewing specific screens
   const h = (location.hash || "").replace("#", "");
