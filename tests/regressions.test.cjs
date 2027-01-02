@@ -847,6 +847,111 @@ test("macOS UI polish contracts hold for highlight clicks, drawer dismissal, car
   assert.match(mainTs, /dot\.textContent = ok \? "✓" : "";/);
 });
 
+test("annotation redesign keeps pure underline, full-text sidebar, inline editor and zero body overlays", () => {
+  const stylesCss = read("src/shared/styles.css");
+  const nativeCss = read("src/macos/native.css");
+  const indexHtml = read("index.html");
+  const annotationsTs = read("src/shared/annotations-ui.ts");
+  const mainTs = read("src/shared/main.ts");
+  const epubTs = read("src/shared/reader/epub.ts");
+  const noteMarkerTs = read("src/shared/reader/note-marker.ts");
+
+  // No floating note preview, centered modal editor or note-marker bubble survives.
+  for (const marker of ['id="notePreview"', 'id="noteBox"', 'id="noteInput"', 'id="noteSave"', 'id="noteMarkdownHint"']) {
+    assert.ok(!indexHtml.includes(marker), `removed overlay still present in index.html: ${marker}`);
+  }
+  assert.ok(!stylesCss.includes(".note-preview"), "styles.css must not style note preview popover");
+  assert.ok(!stylesCss.includes(".note-box"), "styles.css must not style modal note editor");
+  assert.ok(!stylesCss.includes(".tv-note-marker"), "styles.css must not style note marker bubble");
+  assert.ok(!annotationsTs.includes("notePreview"), "annotations-ui must not reference note preview");
+  assert.ok(!annotationsTs.includes("noteBox"), "annotations-ui must not reference modal note editor");
+  assert.ok(!annotationsTs.includes("openNote("), "annotations-ui must not open a modal editor");
+  assert.ok(!noteMarkerTs.includes(".tv-note-marker"), "note-marker must not create the old bubble");
+  assert.ok(!epubTs.includes("attachNoteMarker"), "epub must not attach the old note marker");
+
+  // Pure highlight + 1.85px same-color underline; conflicts use amber dashed underline.
+  assert.match(stylesCss, /\.tv-highlight \.tv-hl-underline\s*\{[^}]*stroke:\s*var\(--tv-hl-bar[^}]*stroke-width:\s*1\.85px[^}]*stroke-linecap:\s*round[^}]*pointer-events:\s*none/s);
+  assert.match(stylesCss, /\.tv-highlight\.has-conflict \.tv-hl-underline\s*\{[^}]*stroke:\s*var\(--tv-hl-conflict[^}]*stroke-width:\s*2px[^}]*stroke-dasharray:\s*4 3/s);
+  assert.match(stylesCss, /\.tv-highlight\.is-hovered \.tv-hl-underline\s*\{[^}]*stroke-width:\s*2\.3px/s);
+  assert.ok(epubTs.includes("attachHighlightUnderline"), "epub paints underline inside highlight SVG");
+  assert.ok(epubTs.includes("highlightHasNote"), "epub decides underline from note/conflict state");
+  assert.ok(epubTs.includes("highlightConflictColor"), "epub resolves amber conflict color");
+  assert.ok(epubTs.includes("onHighlightDoubleClick"), "epub reports double-click on highlight");
+
+  // Click highlight => #hlBar; edit note / double click => sidebar inline editor; no body obstruction.
+  assert.ok(indexHtml.includes('id="hlNoteLabel"') && indexHtml.includes('id="hlNoteDot"'), "highlight bar shows edit-note label/dot");
+  assert.ok(mainTs.includes("onHighlightDoubleClick") && mainTs.includes("annEditInline"), "double click opens inline edit");
+  assert.ok(annotationsTs.includes("export function annEditInline"), "inline edit entry exported");
+  assert.ok(annotationsTs.includes('editor.className = "inline-editor"'), "inline editor rendered inside card");
+  assert.ok(annotationsTs.includes('textarea.className = "ie-textarea"'), "inline editor textarea");
+  assert.ok(annotationsTs.includes("mark-edit"), "card footer edit action");
+  assert.ok(annotationsTs.includes("is-hover-linked"), "hover sync highlights sidebar card without popover");
+  assert.ok(annotationsTs.includes("saveInlineEdit"), "inline editor saves through existing storage APIs");
+  assert.ok(annotationsTs.includes("mergeAnnotationVersions"), "conflict merge remains available");
+  assert.ok(annotationsTs.includes("deleteAnnotation"), "delete remains available");
+  assert.ok(annotationsTs.includes("showActionError"), "errors still surface");
+
+  // Six truncation points audited: excerpt, note, chapter path, TOC, editor quote, listening excerpt.
+  const block = (css, selector) => {
+    let start = css.indexOf(`${selector} {`);
+    if (start < 0) start = css.indexOf(selector);
+    assert.ok(start >= 0, `missing selector ${selector}`);
+    const open = css.indexOf("{", start);
+    const close = css.indexOf("}", open);
+    return css.slice(open + 1, close);
+  };
+  for (const [css, selector] of [[stylesCss, ".mark-text"], [nativeCss, "html[data-desktop-chrome=\"macos\"] .mark-text"]]) {
+    const body = block(css, selector);
+    assert.ok(!/-webkit-line-clamp/.test(body), `${selector} must not clamp lines`);
+    assert.ok(!/text-overflow:\s*ellipsis/.test(body), `${selector} must not ellipsis`);
+    assert.ok(!/overflow:\s*hidden/.test(body), `${selector} must not hide overflow`);
+    assert.match(body, /white-space:\s*normal/);
+  }
+  const nativeSub = block(nativeCss, 'html[data-desktop-chrome="macos"] .mark-sub');
+  assert.match(nativeSub, /white-space:\s*normal/);
+  assert.ok(!/text-overflow:\s*ellipsis/.test(nativeSub));
+  assert.ok(!/overflow:\s*hidden/.test(nativeSub));
+  const nativeText = block(nativeCss, 'html[data-desktop-chrome="macos"] .mark-text');
+  assert.ok(!/padding-right:\s*48px/.test(nativeText), "quote no longer squeezed by absolute buttons");
+  const tocBlock = block(stylesCss, ".toc-label");
+  assert.match(tocBlock, /white-space:\s*normal/);
+  assert.ok(!/text-overflow:\s*ellipsis/.test(tocBlock) && !/overflow:\s*hidden/.test(tocBlock));
+  const listenBlock = block(stylesCss, ".listen-quote");
+  assert.match(listenBlock, /white-space:\s*normal/);
+  assert.ok(!/text-overflow:\s*ellipsis/.test(listenBlock) && !/white-space:\s*nowrap/.test(listenBlock));
+  assert.ok(!stylesCss.includes(".note-quote"), "fixed-height editor quote box removed");
+  assert.ok(!/-webkit-line-clamp/.test(block(nativeCss, 'html[data-desktop-chrome="macos"] .mark-note')), "note content is never clamped");
+
+  // 376px sidebar (min(376px, 88vw) narrow adaptation) and bottom-aligned card actions.
+  assert.match(nativeCss, /\.marks-sheet\s*\{[^}]*width:\s*min\(376px,\s*88vw\)/s);
+  assert.match(stylesCss, /\.marks-sheet\s*\{[^}]*width:\s*min\(376px,\s*88vw\)/s);
+  for (const css of [stylesCss, nativeCss]) {
+    const foot = block(css, css === stylesCss ? ".mark-foot" : 'html[data-desktop-chrome="macos"] .mark-foot');
+    assert.match(foot, /align-items:\s*flex-end/);
+  }
+  assert.match(block(stylesCss, ".mark-actions"), /align-self:\s*flex-end/);
+  assert.match(block(nativeCss, 'html[data-desktop-chrome="macos"] .mark-actions'), /align-self:\s*flex-end/);
+  assert.ok(!nativeCss.includes("right: 33px"), "star is no longer absolutely positioned over quote");
+  assert.match(block(stylesCss, ".inline-editor"), /display:\s*flex/);
+  assert.match(block(stylesCss, ".ie-textarea"), /max-height:\s*45vh/);
+
+  // Underline palettes follow the approved light/dark color-matched values.
+  const themeCtx = vm.createContext({ exports: {} });
+  run(read("src/shared/reader/theme.ts"), themeCtx);
+  const { highlightUnderlineColor, highlightConflictColor, highlightHasNote } = themeCtx.exports;
+  assert.equal(highlightUnderlineColor("1", "light"), "#C6922B");
+  assert.equal(highlightUnderlineColor("5", "light"), "#7D5FA8");
+  assert.equal(highlightUnderlineColor("1", "dark"), "#D8A846");
+  assert.equal(highlightUnderlineColor("5", "dark"), "#9F82C8");
+  assert.equal(highlightUnderlineColor("1", "sepia"), "#C6922B");
+  assert.equal(highlightConflictColor("light"), "#D97706");
+  assert.equal(highlightConflictColor("dark"), "#FF9F0A");
+  assert.equal(highlightHasNote({ note: "memo" }), true);
+  assert.equal(highlightHasNote({}), false);
+  assert.equal(highlightHasNote({ sync: { conflict: { kind: "note-diverged" } } }), true);
+  assert.equal(highlightHasNote({ sync: { noteVersions: [{ note: "AI 理解：\n回答" }] } }), true);
+});
+
 test("openBook does not debounce explicit startCfi jumps within 500ms", async () => {
   const startCfis = [];
   const context = mainContext({

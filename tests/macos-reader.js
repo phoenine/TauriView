@@ -309,6 +309,42 @@ window.addEventListener("load", async () => {
     }));
     await until(() => !document.getElementById("hlBar").hidden && !document.getElementById("hlDelete").hidden,
       "clicking existing highlight did not open delete toolbar");
+    if (document.querySelector(".tv-note-marker") || document.getElementById("notePreview") || document.getElementById("noteBox")) {
+      throw Error("removed note-marker/preview/modal still present");
+    }
+    // Inline note editing opens in the docked sidebar without any body overlay; note adds underline.
+    document.getElementById("hlNote").click();
+    await until(() => !annPanel.hidden && annPanel.querySelector(".inline-editor .ie-textarea"),
+      "hlBar edit-note did not open sidebar inline editor");
+    const panelWidth = annPanel.getBoundingClientRect().width;
+    if (Math.abs(panelWidth - Math.min(376, innerWidth * 0.88)) > 1) throw Error("sidebar width " + panelWidth);
+    const quote = annPanel.querySelector(".mark-row .mark-text");
+    if (!quote || getComputedStyle(quote).whiteSpace !== "normal" || quote.scrollHeight > quote.clientHeight + 1) {
+      throw Error("sidebar quote is truncated");
+    }
+    const textarea = annPanel.querySelector(".inline-editor .ie-textarea");
+    textarea.value = "WKWebView 内联批注";
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    annPanel.querySelector('.inline-editor [data-act="save"]').click();
+    await until(() => document.querySelector("#viewer .tv-highlight.has-note .tv-hl-underline"),
+      "saving inline note did not add highlight underline");
+    const underline = document.querySelector("#viewer .tv-highlight.has-note .tv-hl-underline");
+    if (getComputedStyle(underline).strokeWidth !== "1.85px") throw Error("underline width " + getComputedStyle(underline).strokeWidth);
+    const lines = document.querySelectorAll("#viewer .tv-highlight.has-note .tv-hl-underline").length;
+    const rects = document.querySelectorAll("#viewer .tv-highlight.has-note rect").length;
+    if (!lines || lines !== rects) throw Error("underline lines mismatch " + lines + "/" + rects);
+    document.getElementById("annClose").click();
+    await until(() => annPanel.hidden, "annotations close after inline save failed");
+    const notedRect = document.querySelector("#viewer .tv-highlight rect");
+    const notedBox = notedRect.getBoundingClientRect();
+    notedRect.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true,
+      clientX: notedBox.left + notedBox.width / 2,
+      clientY: notedBox.top + notedBox.height / 2,
+    }));
+    await until(() => !document.getElementById("hlBar").hidden && !document.getElementById("hlDelete").hidden
+      && document.getElementById("hlNoteLabel").textContent === "编辑批注" && !document.getElementById("hlNoteDot").hidden,
+      "noted highlight toolbar state invalid");
     document.getElementById("hlDelete").click();
     await until(() => document.getElementById("hlBar").hidden && !document.querySelector("#viewer .tv-highlight rect"),
       "deleting highlight from toolbar failed");
