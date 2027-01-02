@@ -3072,14 +3072,12 @@ async function openBatchCleanupSheet(opts: {
   const eligibleAll = includeManual
     ? summary.all.filter((x) => x.book.isLocal && x.evaluation.manualEligible)
     : summary.evictable.slice();
-  const eligibleSet = new Set(eligibleAll.map((x) => x.book.bookId));
   const preselected = opts.preselectedIds ? new Set(opts.preselectedIds) : null;
   const checkedIds = new Set(
     eligibleAll
       .filter((x) => !preselected || preselected.has(x.book.bookId) || preselected.has(x.book.canonicalBookId))
       .map((x) => x.book.bookId),
   );
-  const skipped = summary.all.filter((x) => x.book.isLocal && !eligibleSet.has(x.book.bookId));
   const itemById = new Map(summary.all.map((x) => [x.book.bookId, x]));
 
   const render = (): void => {
@@ -3129,36 +3127,9 @@ async function openBatchCleanupSheet(opts: {
       }
       content.push(list);
     }
-    if (skipped.length) {
-      const skipHead = document.createElement("div");
-      skipHead.className = "cleanup-section-title";
-      skipHead.textContent = `自动跳过保护（${skipped.length} 本）`;
-      content.push(skipHead);
-      const skipList = document.createElement("div");
-      skipList.className = "cleanup-list";
-      for (const item of skipped) {
-        const row = document.createElement("div");
-        row.className = "cleanup-row skipped";
-        const info = document.createElement("div");
-        info.className = "cleanup-row-info";
-        const title = document.createElement("div");
-        title.className = "cleanup-row-title";
-        title.textContent = item.book.title;
-        const reason = document.createElement("div");
-        reason.className = "cleanup-row-reason";
-        reason.textContent = item.evaluation.reasonLabel;
-        info.append(title, reason);
-        const size = document.createElement("span");
-        size.className = "cleanup-row-size";
-        size.textContent = formatBytesCompact(item.book.size);
-        row.append(info, size);
-        skipList.appendChild(row);
-      }
-      content.push(skipList);
-    }
     const buttons = [
       sheetActionButton("取消", { run: () => closeCloudSheet() }),
-      sheetActionButton(`释放 ${checkedIds.size} 本（${formatBytesCompact(selectedBytes)}）`, {
+      sheetActionButton("释放", {
         primary: true,
         disabled: checkedIds.size === 0,
         run: () => {

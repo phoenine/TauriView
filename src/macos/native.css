@@ -2426,6 +2426,12 @@ html[data-desktop-chrome="macos"] .cloud-btn.primary {
 html[data-desktop-chrome="macos"] .cloud-btn.primary:hover:not(:disabled) {
   background: var(--accent-soft);
 }
+html[data-desktop-chrome="macos"] .cloud-btn.primary:disabled {
+  background: var(--mac-seg-bg);
+  border-color: transparent;
+  color: var(--muted);
+  opacity: 1;
+}
 html[data-desktop-chrome="macos"] .cloud-btn.danger {
   color: var(--mac-red);
   border-color: rgba(255, 59, 48, 0.32);

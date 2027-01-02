@@ -2002,6 +2002,7 @@ button, input, select {
   .cloud-guide-title { font-size: 13px; font-weight: 600; color: var(--fg-primary); }
   .cloud-guide-desc { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--fg-secondary); }
   .cloud-guide-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .mac-tb-btn.primary:disabled { background: var(--seg-bg); color: var(--fg-tertiary); border-color: transparent; opacity: 1; }
 </style>
 </head>
 <body>
@@ -3713,21 +3714,10 @@ function openBatchCleanupSheet() {
               </label>`).join("")}
           </div>
         `}
-        <div style="font-size:12px;font-weight:600;color:var(--fg-secondary);margin-top:14px;">自动跳过保护（${protectedList.length} 本）</div>
-        <div class="cleanup-list">
-          ${protectedList.map(({ book, ev }) => `
-            <div class="cleanup-row skipped">
-              <div class="cleanup-row-info">
-                <div class="cleanup-row-title">${book.title}</div>
-                <div class="cleanup-row-reason">${ev.reason}</div>
-              </div>
-              <span class="cleanup-row-size">${fmtMb(book.sizeMb)}</span>
-            </div>`).join("")}
-        </div>
       </div>
       <div class="sheet-foot">
         <button class="mac-tb-btn" id="shBatchCancel" type="button">取消</button>
-        <button class="mac-tb-btn primary" id="shBatchGo" type="button" ${checkedIds.size === 0 ? "disabled" : ""}>释放 ${checkedIds.size} 本（${fmtMb(selMb)}）</button>
+        <button class="mac-tb-btn primary" id="shBatchGo" type="button" ${checkedIds.size === 0 ? "disabled" : ""}>释放</button>
       </div>`, true);
 
     document.querySelectorAll("[data-cid]").forEach(chk => {

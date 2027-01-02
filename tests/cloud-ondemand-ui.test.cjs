@@ -360,6 +360,9 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.ok(mainTs.includes("仅保存在云端"));
   assert.ok(mainTs.includes("前往重新登录"));
   assert.ok(mainTs.includes("清理本机非在读书籍"));
+  assert.ok(!mainTs.includes("自动跳过保护"), "cleanup preview must not render the verbose protected-books list");
+  assert.ok(mainTs.includes('sheetActionButton("释放"'), "cleanup confirm button label is 释放");
+  assert.match(styles, /\.cloud-btn\.primary:disabled\s*\{[^}]*color:\s*var\(--muted\)/);
   assert.ok(mainTs.includes("已自动释放"));
   assert.ok(mainTs.includes("仅云端 · 批注离线可用"));
   assert.ok(mainTs.includes("下载并继续阅读"));

@@ -3480,6 +3480,12 @@ svg.listen-icon { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-l
   font-weight: 600;
 }
 .cloud-btn.primary:hover:not(:disabled) { background: var(--accent-soft); }
+.cloud-btn.primary:disabled {
+  background: var(--surface-2);
+  border-color: var(--card-border);
+  color: var(--muted);
+  opacity: 1;
+}
 .cloud-btn.danger {
   color: #fca5a5;
   border-color: rgba(248, 113, 113, .38);
