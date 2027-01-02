@@ -2486,11 +2486,14 @@ svg.listen-icon { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-l
 #insightView > .in-toolbar,
 #insightView > .in-heading,
 #insightView > .in-cards,
+#insightView > .in-streaks-grid,
 #insightView > .in-chart {
   max-width: 1152px;
   margin-left: auto;
   margin-right: auto;
 }
+.in-streaks-grid,
+.in-streak-group { display: contents; }
 
 .in-toolbar { display: flex; gap: 12px; margin-top: 2px; margin-bottom: 22px; }
 .in-pick { min-width: 148px; height: 36px; font-size: 13.5px; }

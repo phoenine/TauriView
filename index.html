@@ -228,20 +228,25 @@
         </button>
       </div>
 
-      <h3 class="in-heading">汇总的阅读统计数据</h3>
+      <h3 class="in-heading">阅读概览</h3>
       <div class="in-cards" id="inSummary"></div>
 
-      <h3 class="in-heading">当前的阅读条纹</h3>
-      <div class="in-cards two" id="inStreaks"></div>
+      <div class="in-streaks-grid">
+        <div class="in-streak-group">
+          <h3 class="in-heading">当前连续</h3>
+          <div class="in-cards two" id="inStreaks"></div>
+        </div>
+        <div class="in-streak-group">
+          <h3 class="in-heading">最佳记录</h3>
+          <div class="in-cards two" id="inRecords"></div>
+        </div>
+      </div>
 
-      <h3 class="in-heading">记录阅读条纹</h3>
-      <div class="in-cards two" id="inRecords"></div>
-
-      <h3 class="in-heading">阅读趋势数月</h3>
+      <h3 class="in-heading">月度趋势</h3>
       <div class="in-chart">
         <div class="in-chart-head">
           <button class="filter-pick in-pick" id="inMetricBtn" type="button">
-            <span id="inMetricLabel">几天阅读</span>
+            <span id="inMetricLabel">阅读天数</span>
             <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
           </button>
         </div>

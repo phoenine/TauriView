@@ -27,9 +27,9 @@ const inMetricLabel = $<HTMLElement>("#inMetricLabel");
 type InsightMetric = "days" | "books" | "hours";
 
 const METRIC_LABEL: Record<InsightMetric, string> = {
-  days: "几天阅读",
-  books: "读书",
-  hours: "阅读时间（HRS）",
+  days: "阅读天数",
+  books: "已读书籍",
+  hours: "阅读时长（小时）",
 };
 
 let insightYear = new Date().getFullYear();
@@ -195,19 +195,19 @@ function renderInsight(): void {
   const perDay = days.size ? (seconds / 60 / days.size).toFixed(1) : "0";
 
   inSummary.replaceChildren(
-    card("读书", String(active.length)),
-    card("几天阅读", String(days.size)),
-    card("阅读时间（HRS）", hours),
-    card("每日平均阅读时间（分钟）", perDay),
+    card("已读书籍", String(active.length)),
+    card("阅读天数", String(days.size)),
+    card("阅读时长（小时）", hours),
+    card("日均阅读（分钟）", perDay),
   );
 
-  inStreaks.replaceChildren(card("连续几天", String(streakDays(all))), card("连续几周", String(streakWeeks(all))));
+  inStreaks.replaceChildren(card("连续天数", String(streakDays(all))), card("连续周数", String(streakWeeks(all))));
 
   const dayBest = maxStreakRange(all);
   const weekBest = maxWeekStreakRange(all);
   inRecords.replaceChildren(
-    card("每日连胜记录", String(dayBest.length), fmtRange(dayBest.start, dayBest.end)),
-    card("每周连胜记录", String(weekBest.length), fmtRange(weekBest.start, weekBest.end)),
+    card("最长连续天数", String(dayBest.length), fmtRange(dayBest.start, dayBest.end)),
+    card("最长连续周数", String(weekBest.length), fmtRange(weekBest.start, weekBest.end)),
   );
 
   renderInsightChart(days);
@@ -292,7 +292,7 @@ export function showInsightView(): void {
   if (seg) seg.hidden = true;
   const viewTitle = $<HTMLElement>("#viewTitle");
   viewTitle.hidden = false;
-  viewTitle.textContent = "阅读见解";
+  viewTitle.textContent = "阅读统计";
   void setWindowTitle("TauriView");
   for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
   $<HTMLElement>("#railStats").classList.add("active");

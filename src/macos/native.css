@@ -43,8 +43,8 @@ html[data-desktop-chrome="macos"] {
   --mac-popover-bg: rgba(252, 252, 254, 0.90);
   --mac-popover-shadow: 0 18px 46px rgba(0, 0, 0, 0.16), 0 3px 10px rgba(0, 0, 0, 0.07), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
   --mac-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.045), 0 0 0 0.5px rgba(0, 0, 0, 0.065);
-  --mac-book-shadow: 0 2px 5px rgba(0, 0, 0, 0.12), 0 10px 22px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
-  --mac-book-shadow-hover: 0 5px 10px rgba(0, 0, 0, 0.15), 0 16px 32px rgba(0, 0, 0, 0.20), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --mac-book-shadow: 0 2px 4px rgba(0, 0, 0, 0.09), 0 8px 18px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --mac-book-shadow-hover: 0 4px 10px rgba(0, 0, 0, 0.13), 0 14px 26px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
   --mac-hero-bg: linear-gradient(135deg, #fbfbfd 0%, #f3f5fa 100%);
   --mac-green: #34c759;
   --mac-green-soft: rgba(52, 199, 89, 0.14);
@@ -368,7 +368,7 @@ html[data-desktop-chrome="macos"] #topbar {
   min-height: var(--mac-titlebar-h);
   max-width: none !important;
   margin: 0;
-  padding: 0 clamp(32px, 4vw, 56px);
+  padding: 0 clamp(38px, 4.8vw, 68px);
   gap: 12px;
   background: var(--titlebar);
   backdrop-filter: blur(20px) saturate(180%);
@@ -538,7 +538,10 @@ html[data-desktop-chrome="macos"] .lib-search input::placeholder {
 /* ---------------- Library, Hero, Goal & Book Cards ---------------- */
 
 html[data-desktop-chrome="macos"] #libraryView {
-  padding: 14px clamp(32px, 4vw, 56px) 52px;
+  padding: 18px clamp(38px, 4.8vw, 68px) 60px;
+}
+html[data-desktop-chrome="macos"] #libraryView:has(#continueSection[hidden]) {
+  padding-top: 26px;
 }
 
 html[data-desktop-chrome="macos"] #libraryView #continueSection {
@@ -756,19 +759,19 @@ html[data-desktop-chrome="macos"] .goal-link {
   color: var(--accent);
 }
 
-/* Book Cards (Airy Apple Books proportions at 1100-1440px) */
+/* Book Cards (Airy Apple Books proportions & generous gutters at 1100-1440px) */
 html[data-desktop-chrome="macos"] #grid {
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-  gap: 28px 24px;
+  grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+  gap: 38px 34px;
 }
 @media (max-width: 960px) {
   html[data-desktop-chrome="macos"] #grid {
-    grid-template-columns: repeat(auto-fill, minmax(114px, 1fr));
-    gap: 22px 18px;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 28px 24px;
   }
 }
 html[data-desktop-chrome="macos"] .cover-frame {
-  border-radius: 6px;
+  border-radius: 7px;
   box-shadow: var(--mac-book-shadow);
   transition: transform 200ms var(--mac-ease-out), box-shadow 200ms ease;
 }
@@ -782,14 +785,21 @@ html[data-desktop-chrome="macos"] .book-card:active .cover-frame {
   transform: scale(0.975);
 }
 html[data-desktop-chrome="macos"] .card-meta {
-  margin-top: 10px;
+  margin-top: 11px;
 }
 html[data-desktop-chrome="macos"] .card-title {
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 2.8em;
   font-weight: 600;
 }
+html[data-desktop-chrome="macos"] .card-sub {
+  margin-top: 4px;
+  font-size: 11.5px;
+}
 html[data-desktop-chrome="macos"] .card-progress {
+  padding-top: 8px;
   background: var(--mac-sep);
 }
 html[data-desktop-chrome="macos"] .group-row {
@@ -869,16 +879,22 @@ html[data-desktop-chrome="macos"] #annView {
   padding: 16px clamp(32px, 4vw, 56px) 52px;
 }
 html[data-desktop-chrome="macos"] #insightView {
-  padding: 14px clamp(32px, 4vw, 56px) 52px;
+  background: var(--mac-canvas);
+  padding: 14px clamp(32px, 4vw, 56px) 44px;
 }
 html[data-desktop-chrome="macos"] #annView > #annExportStatus,
 html[data-desktop-chrome="macos"] #annView > .ann-toolbar,
-html[data-desktop-chrome="macos"] #annView > #annBulkList,
+html[data-desktop-chrome="macos"] #annView > #annBulkList {
+  max-width: 1352px;
+  margin-left: auto;
+  margin-right: auto;
+}
 html[data-desktop-chrome="macos"] #insightView > .in-toolbar,
 html[data-desktop-chrome="macos"] #insightView > .in-heading,
 html[data-desktop-chrome="macos"] #insightView > .in-cards,
+html[data-desktop-chrome="macos"] #insightView > .in-streaks-grid,
 html[data-desktop-chrome="macos"] #insightView > .in-chart {
-  max-width: 1352px;
+  max-width: 1080px;
   margin-left: auto;
   margin-right: auto;
 }
@@ -1299,28 +1315,135 @@ html[data-desktop-chrome="macos"] .ann-note.ann-note-conflict > div + div {
   border-top: 0.5px dashed var(--mac-ann-note-div);
 }
 
-/* Reading Insights Cards */
-html[data-desktop-chrome="macos"] .in-card,
-html[data-desktop-chrome="macos"] .in-chart {
+/* Reading Insights Cards (Compact Apple Grouped Density — Fits Cleanly in One Viewport) */
+html[data-desktop-chrome="macos"] .in-toolbar {
+  gap: 10px;
+  margin: 0 0 16px;
+}
+html[data-desktop-chrome="macos"] .in-heading {
+  margin: 18px 0 8px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .in-toolbar + .in-heading {
+  margin-top: 0;
+}
+html[data-desktop-chrome="macos"] .in-cards {
+  gap: 12px;
+}
+html[data-desktop-chrome="macos"] .in-streaks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+@media (max-width: 820px) {
+  html[data-desktop-chrome="macos"] .in-streaks-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
+html[data-desktop-chrome="macos"] .in-streak-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+html[data-desktop-chrome="macos"] .in-streak-group > .in-heading {
+  margin-top: 0;
+}
+html[data-desktop-chrome="macos"] .in-streak-group > .in-cards {
+  flex: 1 1 auto;
+}
+html[data-desktop-chrome="macos"] .in-card {
+  min-height: 78px;
+  padding: 13px 16px;
   background: var(--card-bg);
   border: 0.5px solid var(--card-border);
-  border-radius: 12px;
+  border-radius: 11px;
+  box-shadow: var(--mac-card-shadow);
+  justify-content: flex-start;
+  gap: 0;
+}
+html[data-desktop-chrome="macos"] .in-card:hover {
+  border-color: var(--mac-control-border);
+  background: var(--card-bg-hover);
+}
+html[data-desktop-chrome="macos"] .in-card-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .in-card-value {
+  margin: 6px 0 0;
+  font-family: var(--mac-font-display);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .in-card-foot {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+html[data-desktop-chrome="macos"] .in-chart {
+  padding: 16px 18px 14px;
+  background: var(--card-bg);
+  border: 0.5px solid var(--card-border);
+  border-radius: 11px;
   box-shadow: var(--mac-card-shadow);
 }
-html[data-desktop-chrome="macos"] .filter-pick {
+html[data-desktop-chrome="macos"] .in-chart-head {
+  margin-bottom: 14px;
+}
+html[data-desktop-chrome="macos"] .in-plot {
+  height: 184px;
+  padding-left: 38px;
+}
+html[data-desktop-chrome="macos"] .in-grid {
+  left: 38px;
+}
+html[data-desktop-chrome="macos"] .in-plot-y {
+  width: 30px;
+  font-size: 11px;
+}
+html[data-desktop-chrome="macos"] .in-xaxis {
+  padding-left: 38px;
+  margin-top: 6px;
+}
+html[data-desktop-chrome="macos"] .filter-pick,
+html[data-desktop-chrome="macos"] .in-pick {
+  height: 30px;
+  min-width: 102px;
+  padding: 0 9px 0 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
   background: var(--card-bg);
   border: 0.5px solid var(--mac-control-border);
   color: var(--text);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 html[data-desktop-chrome="macos"] .in-grid i {
   background: var(--mac-sep);
 }
 html[data-desktop-chrome="macos"] .in-bar {
+  max-width: 34px;
+  border-radius: 5px 5px 0 0;
   background: var(--accent-bg);
 }
+html[data-desktop-chrome="macos"] .in-bar:hover,
 html[data-desktop-chrome="macos"] .in-bar.on {
   background: var(--accent);
+}
+html[data-desktop-chrome="macos"] .in-bar-val {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 /* ---------------- Immersive Reader Chrome & Native Drawers ---------------- */
