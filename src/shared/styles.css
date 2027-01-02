@@ -101,6 +101,24 @@ body.reading .settings-pop { left: auto; bottom: auto; }
   padding: 10px 0 12px;
 }
 
+.rail-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.rail-top-drag,
+.rail-section-label,
+.rail-smart-group,
+.rail-label,
+.rail-badge,
+.rail-sync-pill,
+.mac-sidebar-btn,
+.lib-filter-seg {
+  display: none;
+}
+
 .rail-group { display: flex; flex-direction: column; gap: 2px; }
 
 .rail-btn {
@@ -392,6 +410,58 @@ body.reading .settings-pop { left: auto; bottom: auto; }
   background: rgba(0, 0, 0, .55);
   color: #fff;
   backdrop-filter: blur(3px);
+}
+
+/* 云同步状态角标（云端仅元数据 / 下载中 / 待补指纹 / 同步异常） */
+.cover-sync-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(16, 20, 28, .74);
+  border: 1px solid rgba(255, 255, 255, .18);
+  backdrop-filter: blur(8px);
+  font-variant-numeric: tabular-nums;
+}
+.cover-sync-badge.is-cloud { background: rgba(0, 122, 255, .86); }
+.cover-sync-badge.is-warn { background: rgba(217, 119, 6, .88); }
+.cover-sync-badge.is-err { background: rgba(220, 38, 38, .88); }
+.cover-sync-progress {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  z-index: 4;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(16, 20, 28, .82);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+  font-variant-numeric: tabular-nums;
+}
+.cover-sync-progress-track {
+  margin-top: 4px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .24);
+  overflow: hidden;
+}
+.cover-sync-progress-track > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 160ms linear;
 }
 
 .cover-del {

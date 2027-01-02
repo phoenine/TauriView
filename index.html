@@ -7,28 +7,74 @@
   </head>
   <body>
     <div id="app">
-      <!-- 左侧图标栏 -->
+      <!-- 左侧导航栏（Windows 保持 64px 窄图标轨，macOS 展开为 228px 毛玻璃 Source List） -->
       <nav id="rail">
-        <div class="rail-group">
-          <button class="rail-btn active" id="railHome" title="最近阅读">
-            <svg viewBox="0 0 24 24"><path d="M4.2 11.3 12 4.8l7.8 6.5V19a1 1 0 0 1-1 1h-4.3v-5.9H9.5V20H5.2a1 1 0 0 1-1-1z"/></svg>
-          </button>
-          <button class="rail-btn" id="railBooks" title="全部图书">
-            <svg viewBox="0 0 24 24"><path d="M5.3 5.4v13.2M9.6 5.4v13.2M13.9 5.4v13.2"/><path d="M17.7 6.2l1.9 12.3"/></svg>
-          </button>
-          <button class="rail-btn" id="railNotes" title="批注">
-            <svg viewBox="0 0 24 24"><path d="M5.2 4.8h8.4l4.9 4.9v9.5H5.2z"/><path d="M13.4 5v4.7h4.8"/><path d="M8.6 12.9h6.2M8.6 16h4.2"/></svg>
-          </button>
-          <button class="rail-btn" id="railStats" title="阅读见解">
-            <svg viewBox="0 0 24 24"><path d="M5.6 19.2v-7.1M12 19.2V6.4M18.4 19.2v-4.6"/></svg>
+        <div id="macRailTop" class="rail-top-drag">
+          <button id="macSidebarToggle" class="mac-sidebar-btn" type="button" title="隐藏侧边栏（⌘⌥S）" aria-label="隐藏侧边栏" aria-expanded="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
           </button>
         </div>
+        <div class="rail-scroll">
+          <div class="rail-section-label">书库</div>
+          <div class="rail-group">
+            <button class="rail-btn active" id="railHome" title="最近阅读">
+              <svg viewBox="0 0 24 24"><path d="M4.2 11.3 12 4.8l7.8 6.5V19a1 1 0 0 1-1 1h-4.3v-5.9H9.5V20H5.2a1 1 0 0 1-1-1z"/></svg>
+              <span class="rail-label">首页</span>
+            </button>
+            <button class="rail-btn" id="railBooks" title="全部图书">
+              <svg viewBox="0 0 24 24"><path d="M5.3 5.4v13.2M9.6 5.4v13.2M13.9 5.4v13.2"/><path d="M17.7 6.2l1.9 12.3"/></svg>
+              <span class="rail-label">全部图书</span>
+              <span class="rail-badge" id="railBooksCount">0</span>
+            </button>
+            <button class="rail-btn" id="railNotes" title="批注">
+              <svg viewBox="0 0 24 24"><path d="M5.2 4.8h8.4l4.9 4.9v9.5H5.2z"/><path d="M13.4 5v4.7h4.8"/><path d="M8.6 12.9h6.2M8.6 16h4.2"/></svg>
+              <span class="rail-label">批注与书签</span>
+            </button>
+            <button class="rail-btn" id="railStats" title="阅读见解">
+              <svg viewBox="0 0 24 24"><path d="M5.6 19.2v-7.1M12 19.2V6.4M18.4 19.2v-4.6"/></svg>
+              <span class="rail-label">阅读统计</span>
+            </button>
+          </div>
+          <div class="rail-section-label">智能集合</div>
+          <div class="rail-smart-group">
+            <button class="rail-btn" data-smart-filter="reading" type="button" title="正在阅读">
+              <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+              <span class="rail-label">正在阅读</span>
+              <span class="rail-badge" id="smartReadingCount">0</span>
+            </button>
+            <button class="rail-btn" data-smart-filter="fav" type="button" title="收藏">
+              <svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.6-5 2.6 1-5.6-4.1-4 5.6-.8z"/></svg>
+              <span class="rail-label">收藏</span>
+              <span class="rail-badge" id="smartFavCount">0</span>
+            </button>
+            <button class="rail-btn" data-smart-filter="cloud" type="button" title="云端书库">
+              <svg viewBox="0 0 24 24"><path d="M7.5 18h9.2a4.3 4.3 0 0 0 .8-8.5A5.8 5.8 0 0 0 6.3 8.2 4.5 4.5 0 0 0 7.5 18z"/></svg>
+              <span class="rail-label">云端书库</span>
+              <span class="rail-badge" id="smartCloudCount">0</span>
+            </button>
+            <button class="rail-btn" data-smart-filter="done" type="button" title="已读完">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/></svg>
+              <span class="rail-label">已读完</span>
+              <span class="rail-badge" id="smartDoneCount">0</span>
+            </button>
+          </div>
+        </div>
         <div class="rail-group bottom">
+          <button class="rail-sync-pill" id="railSyncPill" data-state="signed_out" type="button" title="查看 Google Drive 云同步设置">
+            <span class="rail-sync-dot" aria-hidden="true"></span>
+            <span class="rail-sync-copy">
+              <span class="rail-sync-title" id="railSyncTitle">云同步未连接</span>
+              <span class="rail-sync-sub" id="railSyncSub">点击配置 Google Drive</span>
+            </span>
+          </button>
           <button class="rail-btn" id="railSettings" title="阅读设置">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+            <span class="rail-label">设置</span>
+            <span class="rail-badge">⌘,</span>
           </button>
           <button class="rail-btn" id="railAbout" title="关于">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.4"/><circle cx="12" cy="8" r=".9" fill="currentColor" stroke="none"/></svg>
+            <span class="rail-label">关于</span>
           </button>
         </div>
       </nav>
@@ -36,7 +82,17 @@
       <!-- 主区域 -->
       <main id="main">
         <header id="topbar">
+          <button id="macSidebarExpand" class="mac-sidebar-btn" type="button" title="显示侧边栏（⌘⌥S）" aria-label="显示侧边栏" hidden>
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+          </button>
           <h1 id="viewTitle">最近阅读</h1>
+          <div class="lib-filter-seg" id="libFilterSeg" hidden>
+            <button class="lib-seg-btn on" data-filter="all" type="button">全部</button>
+            <button class="lib-seg-btn" data-filter="reading" type="button">正在阅读</button>
+            <button class="lib-seg-btn" data-filter="fav" type="button">收藏</button>
+            <button class="lib-seg-btn" data-filter="downloaded" type="button">已下载</button>
+            <button class="lib-seg-btn" data-filter="cloud" type="button">云端</button>
+          </div>
           <div class="topbar-actions">
             <div id="annExportAction" class="ann-export-action">
               <button class="tb-btn" id="annExport" type="button" aria-label="导出批注到 Obsidian" aria-describedby="annExportTip">

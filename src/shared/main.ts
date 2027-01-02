@@ -7,6 +7,7 @@ import {
   getDriveSyncEngine,
   initDriveSync,
 } from "./drive-sync";
+import type { BookSyncStatus, SyncStatusSnapshot } from "./drive-sync/types";
 import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive } from "./listening/ui";
 import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
@@ -357,7 +358,7 @@ async function backfillCovers(): Promise<void> {
 /* ---------------- 全部图书：筛选 / 分组 / 分类 / 多选 ---------------- */
 
 type ShelfView = "home" | "books";
-type ShelfFilter = "all" | "fav" | "downloaded" | "reading" | "unstarted" | "done";
+type ShelfFilter = "all" | "fav" | "downloaded" | "cloud" | "reading" | "unstarted" | "done";
 type GroupMode = "none" | "author" | "status" | "folder";
 type SortMode = "recent" | "added" | "title" | "author" | "size";
 
@@ -365,6 +366,7 @@ const FILTER_LABEL: Record<ShelfFilter, string> = {
   all: "所有图书",
   fav: "收藏",
   downloaded: "下载",
+  cloud: "云端书库",
   reading: "正在阅读",
   unstarted: "未开始",
   done: "完成",
@@ -392,6 +394,7 @@ const fileOk = new Map<string, boolean>();
 const filterBar = $<HTMLElement>("#libFilterBar");
 const filterBtn = $<HTMLButtonElement>("#filterBtn");
 const filterLabel = $<HTMLElement>("#filterLabel");
+const libFilterSeg = document.getElementById("libFilterSeg");
 const shelfHead = $<HTMLElement>("#shelfHeading").parentElement as HTMLElement;
 const libActions = $<HTMLElement>("#libActions");
 const homeActions = $<HTMLElement>("#homeActions");
@@ -401,6 +404,85 @@ const multiBar = $<HTMLElement>("#multiBar");
 const multiCount = $<HTMLElement>("#multiCount");
 const shelfHeading = $<HTMLElement>("#shelfHeading");
 const moreBooks = $<HTMLButtonElement>("#moreBooks");
+
+let latestSyncSnap: SyncStatusSnapshot | null = null;
+
+function bookSyncStatusOf(b: BookMeta): BookSyncStatus | "pending_fingerprint" | null {
+  const fromEngine = latestSyncSnap?.bookStatuses[b.id];
+  if (fromEngine) return fromEngine;
+  if (b.syncable) {
+    if (!b.content && (b.editions?.length ?? 0) > 0) return "pending_fingerprint";
+    if (fileOk.get(b.id) === false) return "cloud_only";
+  }
+  return null;
+}
+
+function isCloudBook(b: BookMeta): boolean {
+  const st = bookSyncStatusOf(b);
+  return st === "cloud_only" || st === "downloading" || fileOk.get(b.id) === false;
+}
+
+function syncRailCounts(): void {
+  const all = listBooks();
+  const setBadge = (id: string, count: number) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = String(count);
+  };
+  setBadge("railBooksCount", all.length);
+  setBadge("smartReadingCount", all.filter((b) => statusOf(percentOf(b.id)) === "reading").length);
+  setBadge("smartFavCount", all.filter((b) => b.fav).length);
+  setBadge("smartCloudCount", all.filter((b) => isCloudBook(b)).length);
+  setBadge("smartDoneCount", all.filter((b) => statusOf(percentOf(b.id)) === "done").length);
+}
+
+function syncFilterSegments(): void {
+  if (!libFilterSeg) return;
+  libFilterSeg.hidden = shelfView !== "books";
+  for (const btn of Array.from(libFilterSeg.querySelectorAll<HTMLElement>("[data-filter]"))) {
+    btn.classList.toggle("on", btn.dataset.filter === shelfFilter);
+  }
+}
+
+function updateSidebarSyncPill(snap: SyncStatusSnapshot): void {
+  const pill = document.getElementById("railSyncPill");
+  const title = document.getElementById("railSyncTitle");
+  const sub = document.getElementById("railSyncSub");
+  if (!pill || !title || !sub) return;
+  pill.dataset.state = snap.state;
+  if (!snap.auth.connected) {
+    title.textContent = "云同步未连接";
+    sub.textContent = "点击配置 Google Drive";
+    return;
+  }
+  if (snap.activeTransfer) {
+    const pct = snap.activeTransfer.totalBytes > 0
+      ? Math.min(100, Math.round((snap.activeTransfer.loadedBytes / snap.activeTransfer.totalBytes) * 100))
+      : 0;
+    const dir = snap.activeTransfer.direction === "upload" ? "上传中" : "下载中";
+    title.textContent = `${dir} ${pct}%`;
+    sub.textContent = snap.activeTransfer.title;
+    return;
+  }
+  const labels: Record<SyncStatusSnapshot["state"], string> = {
+    disabled: "云同步已关闭",
+    signed_out: "云同步未连接",
+    idle: "Google Drive 已同步",
+    syncing: "正在同步…",
+    paused_offline: "离线等待重连",
+    paused_manual: "云同步已暂停",
+    auth_expired: "授权已失效",
+    quota_exceeded: "云端空间不足",
+    disk_full: "本机磁盘不足",
+    error: "同步异常",
+  };
+  title.textContent = labels[snap.state] ?? "Google Drive";
+  if (snap.lastSyncedAt) {
+    const mins = Math.max(0, Math.floor((Date.now() - snap.lastSyncedAt) / 60000));
+    sub.textContent = mins < 1 ? "刚刚更新" : mins < 60 ? `${mins} 分钟前` : new Date(snap.lastSyncedAt).toLocaleTimeString();
+  } else {
+    sub.textContent = snap.auth.email ?? "已连接";
+  }
+}
 
 function percentOf(id: string): number {
   return getProgress(id).percent ?? 0;
@@ -440,6 +522,7 @@ function filterBooks(): BookMeta[] {
   if (shelfView === "books") {
     if (shelfFilter === "fav") list = list.filter((b) => b.fav);
     else if (shelfFilter === "downloaded") list = list.filter((b) => fileOk.get(b.id) !== false);
+    else if (shelfFilter === "cloud") list = list.filter((b) => isCloudBook(b));
     else if (shelfFilter !== "all") list = list.filter((b) => statusOf(percentOf(b.id)) === shelfFilter);
 
     const q = libQuery.trim().toLowerCase();
@@ -495,6 +578,43 @@ function buildCard(b: BookMeta): HTMLElement {
   badge.className = "cover-badge";
   badge.textContent = b.kind.toUpperCase();
   frame.appendChild(badge);
+
+  const syncSt = bookSyncStatusOf(b);
+  const transfer = latestSyncSnap?.activeTransfer;
+  if (transfer && transfer.bookId === b.id) {
+    const pct = transfer.totalBytes > 0
+      ? Math.min(100, Math.round((transfer.loadedBytes / transfer.totalBytes) * 100))
+      : 0;
+    const prog = document.createElement("div");
+    prog.className = "cover-sync-progress";
+    prog.textContent = `${transfer.direction === "upload" ? "上传中" : "下载中"} ${pct}%`;
+    const track = document.createElement("div");
+    track.className = "cover-sync-progress-track";
+    const barEl = document.createElement("i");
+    barEl.style.width = `${pct}%`;
+    track.appendChild(barEl);
+    prog.appendChild(track);
+    frame.appendChild(prog);
+  } else if (syncSt === "cloud_only") {
+    const syncBadge = document.createElement("span");
+    syncBadge.className = "cover-sync-badge is-cloud";
+    syncBadge.title = "云端仅元数据 · 点击按需下载";
+    const mb = b.size > 0 ? `${(b.size / (1024 * 1024)).toFixed(b.size >= 10 * 1024 * 1024 ? 0 : 1)}M` : "云端";
+    syncBadge.textContent = `☁ ${mb}`;
+    frame.appendChild(syncBadge);
+  } else if (syncSt === "pending_fingerprint") {
+    const syncBadge = document.createElement("span");
+    syncBadge.className = "cover-sync-badge is-warn";
+    syncBadge.title = "待重试指纹";
+    syncBadge.textContent = "待补指纹";
+    frame.appendChild(syncBadge);
+  } else if (syncSt === "error") {
+    const syncBadge = document.createElement("span");
+    syncBadge.className = "cover-sync-badge is-err";
+    syncBadge.title = "同步异常，请在设置中查看";
+    syncBadge.textContent = "同步异常";
+    frame.appendChild(syncBadge);
+  }
 
   if (multiMode) {
     const check = document.createElement("span");
@@ -773,6 +893,8 @@ function renderShelf(): void {
   }
 
   syncMultiBar();
+  syncRailCounts();
+  syncFilterSegments();
 }
 
 /* ---------------- 批注视图（仿 Aquile 的批注列表） ---------------- */
@@ -1110,6 +1232,7 @@ function showAnnView(): void {
   libActions.hidden = true;
   homeActions.hidden = true;
   filterBar.hidden = true;
+  if (libFilterSeg) libFilterSeg.hidden = true;
   viewTitle.hidden = false;
   viewTitle.textContent = "批注";
   void setWindowTitle("TauriView");
@@ -1165,6 +1288,7 @@ function showShelfView(view: ShelfView): void {
   libActions.hidden = view !== "books";
   homeActions.hidden = view !== "home";
   filterBar.hidden = view !== "books";
+  if (libFilterSeg) libFilterSeg.hidden = view !== "books";
   if (view !== "books") {
     libSearchWrap.hidden = true;
     libQuery = "";
@@ -1902,8 +2026,33 @@ moreBooks.addEventListener("click", () => showShelfView("books"));
 /* ---------------- 全部图书：接线 ---------------- */
 
 $<HTMLElement>("#railHome").addEventListener("click", () => showShelfView("home"));
-$<HTMLElement>("#railBooks").addEventListener("click", () => showShelfView("books"));
+$<HTMLElement>("#railBooks").addEventListener("click", () => {
+  shelfFilter = "all";
+  filterLabel.textContent = FILTER_LABEL.all;
+  showShelfView("books");
+});
 $<HTMLElement>("#railAbout").addEventListener("click", () => showSettings("about"));
+document.getElementById("railSyncPill")?.addEventListener("click", () => showSettings("sync"));
+
+for (const btn of Array.from(document.querySelectorAll<HTMLElement>("#rail [data-smart-filter]"))) {
+  btn.addEventListener("click", () => {
+    const target = (btn.dataset.smartFilter ?? "all") as ShelfFilter;
+    shelfFilter = target;
+    filterLabel.textContent = FILTER_LABEL[target] ?? FILTER_LABEL.all;
+    showShelfView("books");
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
+    btn.classList.add("active");
+  });
+}
+
+if (libFilterSeg) {
+  for (const btn of Array.from(libFilterSeg.querySelectorAll<HTMLElement>("[data-filter]"))) {
+    btn.addEventListener("click", () => {
+      const target = (btn.dataset.filter ?? "all") as ShelfFilter;
+      setFilter(target);
+    });
+  }
+}
 
 filterBtn.addEventListener("click", () => {
   openLibMenu(
@@ -2447,6 +2596,19 @@ async function boot(): Promise<void> {
         void backfillCovers();
         if (currentId) void annLoadFor(currentId).catch(() => {});
       },
+    }).then((engine) => {
+      if (!engine) return;
+      let shelfRefreshTimer: number | undefined;
+      engine.subscribeStatus((snap) => {
+        latestSyncSnap = snap;
+        updateSidebarSyncPill(snap);
+        if (!libraryView.hidden) {
+          window.clearTimeout(shelfRefreshTimer);
+          shelfRefreshTimer = window.setTimeout(() => {
+            if (!libraryView.hidden) renderShelf();
+          }, snap.activeTransfer ? 180 : 30);
+        }
+      });
     }).catch((err) => {
       console.warn("初始化 Google Drive 同步失败", err);
     });
@@ -2469,6 +2631,11 @@ async function boot(): Promise<void> {
     await listen("open-file", drain);
     await platform.bindMenu?.({
       open: pickNative,
+      exportObsidian() {
+        if (!readerView.hidden) closeReader();
+        showAnnView();
+        annExport.click();
+      },
       settings() {
         if (!readerView.hidden) closeReader();
         showSettings();
@@ -2482,6 +2649,41 @@ async function boot(): Promise<void> {
           libSearchWrap.hidden = false;
           libSearchInput.focus();
           libSearchInput.select();
+        }
+      },
+      toggleSidebar() {
+        if (readerView.hidden) platform.toggleSidebar?.();
+      },
+      toggleAppearance() {
+        platform.appearance?.toggle();
+      },
+      backToShelf() {
+        if (!readerView.hidden) closeReader();
+      },
+      toggleToc() {
+        if (!readerView.hidden) toggleToc();
+      },
+      toggleAnnotations() {
+        if (!readerView.hidden) $<HTMLElement>("#annBtn").click();
+      },
+      toggleTypography() {
+        if (!readerView.hidden) toggleSettings($<HTMLElement>("#readerSettings"));
+      },
+      adjustFontSize(delta) {
+        if (readerView.hidden) return;
+        const btn = settingsPop.querySelector<HTMLButtonElement>(delta > 0 ? '[data-act="fs+"]' : '[data-act="fs-"]');
+        btn?.click();
+      },
+      toggleListening() {
+        if (!readerView.hidden) $<HTMLElement>("#listenBtn").click();
+      },
+      toggleBookmark() {
+        if (!readerView.hidden) {
+          if (annPanelVisible() && annCurrentFilter() === "bm") {
+            $<HTMLElement>("#marksAdd").click();
+          } else {
+            annOpen("bm");
+          }
         }
       },
     });
