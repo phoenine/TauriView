@@ -46,7 +46,10 @@ function applyAppearance(mode: AppearanceMode): void {
 function syncSidebarDom(): void {
   document.body.classList.toggle("mac-sidebar-collapsed", sidebarCollapsed);
   const expandBtn = document.getElementById("macSidebarExpand");
-  if (expandBtn) expandBtn.hidden = !sidebarCollapsed;
+  if (expandBtn) {
+    expandBtn.hidden = !sidebarCollapsed;
+    expandBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+  }
   const toggleBtn = document.getElementById("macSidebarToggle");
   if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
 }
@@ -87,7 +90,7 @@ export function attachDragRegions(doc: Document = document): void {
     const el = doc.getElementById(id);
     if (el) el.setAttribute("data-tauri-drag-region", "deep");
   }
-  for (const id of ["libSearchWrap", "libFilterSeg"]) {
+  for (const id of ["libSearchWrap", "libFilterSeg", "macSidebarToggle", "macSidebarExpand"]) {
     const el = doc.getElementById(id);
     if (el) el.setAttribute("data-tauri-drag-region", "false");
   }

@@ -606,26 +606,166 @@ test("macOS appearance resolver, drag regions, fullscreen layering and sage them
   assert.equal(attrs.get("macRailTop:data-tauri-drag-region"), "deep");
   assert.equal(attrs.get("libSearchWrap:data-tauri-drag-region"), "false");
   assert.equal(attrs.get("libFilterSeg:data-tauri-drag-region"), "false");
+  assert.equal(attrs.get("macSidebarToggle:data-tauri-drag-region"), "false");
+  assert.equal(attrs.get("macSidebarExpand:data-tauri-drag-region"), "false");
 
   const nativeCss = read("src/macos/native.css");
   assert.match(nativeCss, /body\.fullscreen #readerBar[\s\S]*?z-index:\s*64/);
   assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.toc-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
   assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.marks-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
   assert.match(nativeCss, /#annView > #annBulkList[\s\S]*?max-width:\s*1352px/);
-  assert.match(nativeCss, /\.ab-body[\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(nativeCss, /\.ab-body[\s\S]*?--ann-masonry-cols:\s*2/);
+  assert.match(nativeCss, /\.ann-masonry-cols\[data-cols="2"\][\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(nativeCss, /\.ann-book\.collapsed \.ab-body[\s\S]*?display:\s*none/);
   assert.match(nativeCss, /--mac-ann-card-bg:\s*#fdf3f2/);
   assert.match(nativeCss, /--mac-ann-note-ink:\s*#bf4337/);
+  assert.match(nativeCss, /\.ann-card-bar[\s\S]*?grid-row:\s*1/);
   assert.match(nativeCss, /\.ann-note:not\(\.ann-note-conflict\)::before[\s\S]*?content:\s*"✦"/);
+  assert.match(nativeCss, /#macSidebarExpand[\s\S]*?position:\s*fixed[\s\S]*?left:\s*var\(--mac-traffic-safe\)/);
+  assert.match(nativeCss, /body\.mac-sidebar-collapsed #settingsNav[\s\S]*?padding-top:\s*calc\(var\(--mac-titlebar-h\) \+ 6px\)/);
+  assert.match(nativeCss, /body\.reading #macSidebarExpand[\s\S]*?display:\s*none !important/);
   for (const sel of [".empty-title", ".export-template-info h4", ".export-feedback-copy strong", ".back-to-text", "#macSpeechStatus.error"]) {
     assert.ok(nativeCss.includes(sel), `missing light-mode contrast override for ${sel}`);
   }
 
   const indexHtml = read("index.html");
+  // #macSidebarExpand must live outside #topbar and #rail so collapsing on Settings still shows it
+  const expandIdx = indexHtml.indexOf('id="macSidebarExpand"');
+  const appIdx = indexHtml.indexOf('id="app"');
+  assert.ok(expandIdx > 0 && expandIdx < appIdx, "#macSidebarExpand must be outside #app/#topbar/#rail");
+  assert.match(indexHtml, /id="macSidebarExpand"[^>]*data-tauri-drag-region="false"/);
+
   const navBlock = indexHtml.match(/<aside id="settingsNav">([\s\S]*?)<\/aside>/);
   assert.ok(navBlock, "missing #settingsNav block");
   const panes = [...navBlock[1].matchAll(/data-pane="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(panes, ["general", "reading", "ai", "dictionary", "listening", "sync", "export", "about"]);
   const settingsUi = read("src/shared/settings-ui.ts");
   assert.match(settingsUi, /export function showSettings\(pane = "general"\)/);
+});
+
+test("macOS sidebar expand button stays visible when collapsed across Home and Settings and restores sidebar on click", () => {
+  const classes = new Set();
+  const expandBtn = {
+    hidden: true,
+    attrs: new Map(),
+    setAttribute(k, v) { this.attrs.set(k, v); },
+  };
+  const toggleBtn = {
+    attrs: new Map(),
+    setAttribute(k, v) { this.attrs.set(k, v); },
+  };
+  const store = new Map();
+  const chromeCtx = vm.createContext({
+    exports: {},
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+    document: {
+      body: {
+        classList: {
+          toggle(cls, force) {
+            if (force) classes.add(cls);
+            else classes.delete(cls);
+          },
+        },
+      },
+      getElementById(id) {
+        if (id === "macSidebarExpand") return expandBtn;
+        if (id === "macSidebarToggle") return toggleBtn;
+        return null;
+      },
+    },
+  });
+  run(
+    `const SIDEBAR_KEY = "tauriview.mac.sidebarCollapsed"; let sidebarCollapsed = false;\n` +
+      functions("src/macos/chrome.ts", ["syncSidebarDom", "toggleMacSidebar"]),
+    chromeCtx,
+  );
+  // Collapse sidebar -> #macSidebarExpand becomes visible (not hidden) regardless of active view
+  assert.equal(chromeCtx.toggleMacSidebar(), true);
+  assert.equal(classes.has("mac-sidebar-collapsed"), true);
+  assert.equal(expandBtn.hidden, false);
+  assert.equal(expandBtn.attrs.get("aria-expanded"), "false");
+
+  // Click expand -> restores sidebar and hides expand button again
+  assert.equal(chromeCtx.toggleMacSidebar(), false);
+  assert.equal(classes.has("mac-sidebar-collapsed"), false);
+  assert.equal(expandBtn.hidden, true);
+  assert.equal(expandBtn.attrs.get("aria-expanded"), "true");
+});
+
+test("annotations accordion defaults to recent read book, toggles exclusively, lazy-batches 24 items, and balances shortest-column masonry", () => {
+  const annCtx = vm.createContext({ exports: {} });
+  run(read("src/shared/ann-layout.ts"), annCtx);
+  const {
+    ANN_BATCH_SIZE,
+    resolveExpandedAnnBook,
+    toggleExpandedAnnBook,
+    nextAnnBatch,
+    distributeShortestColumn,
+  } = annCtx.exports;
+
+  assert.equal(ANN_BATCH_SIZE, 24);
+  // Default: expand most recently read book if present in groups
+  assert.equal(
+    resolveExpandedAnnBook({ groupIds: ["b1", "b2", "b3"], filterBookId: "", recentReadBookId: "b2", selectedBookId: undefined }),
+    "b2",
+  );
+  // Fallback to first book when recent read book is absent from groups
+  assert.equal(
+    resolveExpandedAnnBook({ groupIds: ["b1", "b2"], filterBookId: "", recentReadBookId: "b9", selectedBookId: undefined }),
+    "b1",
+  );
+  // Single-book filter always expands that book even if user previously collapsed all
+  assert.equal(
+    resolveExpandedAnnBook({ groupIds: ["b3"], filterBookId: "b3", recentReadBookId: "b1", selectedBookId: null }),
+    "b3",
+  );
+  // Mutually exclusive accordion switching and collapse-all toggle
+  const expandedB2 = toggleExpandedAnnBook("b1", "b2");
+  assert.equal(expandedB2, "b2");
+  assert.equal(toggleExpandedAnnBook(expandedB2, "b2"), null);
+  assert.equal(
+    resolveExpandedAnnBook({ groupIds: ["b1", "b2"], filterBookId: "", recentReadBookId: "b1", selectedBookId: null }),
+    null,
+  );
+
+  // Lazy batching (60 items -> 24 + 24 + 12)
+  const items = Array.from({ length: 60 }, (_, i) => ({ id: i, h: i % 3 === 0 ? 240 : 110 }));
+  const b1 = nextAnnBatch(items, 0);
+  assert.equal(b1.batch.length, 24);
+  assert.equal(b1.nextRendered, 24);
+  assert.equal(b1.remaining, 36);
+  const b2 = nextAnnBatch(items, b1.nextRendered);
+  assert.equal(b2.batch.length, 24);
+  assert.equal(b2.remaining, 12);
+  const b3 = nextAnnBatch(items, b2.nextRendered);
+  assert.equal(b3.batch.length, 12);
+  assert.equal(b3.remaining, 0);
+
+  // Shortest-column masonry eliminates gaps and never moves earlier cards on incremental append
+  const firstPass = distributeShortestColumn(
+    [{ id: "short1", h: 100 }, { id: "tall1", h: 260 }, { id: "short2", h: 100 }],
+    2,
+    (x) => x.h,
+  );
+  // short1 -> col 0 (100), tall1 -> col 1 (260), short2 -> col 0 (214, right under short1!)
+  assert.deepEqual(Array.from(firstPass.columns[0], (x) => x.id), ["short1", "short2"]);
+  assert.deepEqual(Array.from(firstPass.columns[1], (x) => x.id), ["tall1"]);
+  const secondPass = distributeShortestColumn(
+    [{ id: "next1", h: 120 }, { id: "next2", h: 120 }],
+    2,
+    (x) => x.h,
+    firstPass.heights,
+  );
+  // col 0 is shorter (214 < 260), so next1 goes to col 0 (348), then next2 goes to col 1 (394)
+  assert.deepEqual(Array.from(secondPass.columns[0], (x) => x.id), ["next1"]);
+  assert.deepEqual(Array.from(secondPass.columns[1], (x) => x.id), ["next2"]);
+
+  // Source contract: header click toggles accordion (does not openBook); only .ab-open opens the book
+  const mainTs = read("src/shared/main.ts");
+  assert.match(mainTs, /head\.addEventListener\("click", \(\) => activateGroup\(book\.id\)\)/);
+  assert.match(mainTs, /openBtn\.addEventListener\("click", \(e\) => \{\s*e\.stopPropagation\(\);\s*lastListView = "ann";\s*void openBook\(book\.id\);/);
+  assert.match(mainTs, /if \(initiallyExpanded\) ensureExpandedMounted\(\);/);
 });

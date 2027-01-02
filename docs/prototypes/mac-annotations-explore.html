@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light" data-tint="warm" data-layout="single">
+<html lang="zh-CN" data-theme="light" data-tint="warm" data-layout="grid">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -808,14 +808,26 @@ html[data-layout="grid"] .ann-shell {
   gap: 15px;
 }
 
-html[data-layout="grid"] .cards-wrap {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.masonry-cols {
+  display: grid;
+  grid-template-columns: 1fr;
   gap: 16px;
   align-items: start;
 }
 
+html[data-layout="grid"] .masonry-cols {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.masonry-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
 @media (max-width: 960px) {
-  html[data-layout="grid"] .cards-wrap {
+  html[data-layout="grid"] .masonry-cols {
     grid-template-columns: 1fr;
   }
 }
@@ -1245,8 +1257,8 @@ html[data-layout="grid"] .zz-quote-text {
       <div class="ctrl-group">
         <span class="ctrl-label">宽屏排列</span>
         <div class="seg" role="group" aria-label="宽屏排列方式">
-          <button type="button" data-set-layout="single" class="active">单列舒适宽卡</button>
-          <button type="button" data-set-layout="grid">宽屏双列卡片墙</button>
+          <button type="button" data-set-layout="single">单列舒适宽卡</button>
+          <button type="button" data-set-layout="grid" class="active">双列瀑布流（已选）</button>
         </div>
       </div>
       <div class="ctrl-group">
@@ -1508,7 +1520,7 @@ html[data-layout="grid"] .zz-quote-text {
     colorFilter: "all",
     favOnly: false,
     query: "",
-    collapsed: {},
+    expandedBookId: "naval",
     editingId: null,
     lastDeleted: null
   };
@@ -1703,17 +1715,39 @@ html[data-layout="grid"] .zz-quote-text {
     }
 
     var htmlParts = [];
+    var isGrid = root.getAttribute("data-layout") === "grid";
     for (var b = 0; b < BOOKS.length; b++) {
       var book = BOOKS[b];
       var itemsForBook = list.filter(function (x) { return x.bookId === book.id; });
       if (itemsForBook.length === 0) continue;
 
       var noteCount = itemsForBook.filter(function (x) { return Boolean(x.note && x.note.trim()); }).length;
-      var collapsed = Boolean(state.collapsed[book.id]);
-      var cardsHtml = itemsForBook.map(function (it) { return renderCard(it, book); }).join("");
+      var expanded = state.bookFilter !== "all" ? true : state.expandedBookId === book.id;
+      var bodyHtml = "";
+      if (expanded) {
+        if (isGrid) {
+          var colA = [];
+          var colB = [];
+          var hA = 0;
+          var hB = 0;
+          for (var ci = 0; ci < itemsForBook.length; ci++) {
+            var it = itemsForBook[ci];
+            var est = 120 + Math.ceil(it.quote.length / 26) * 26 + (it.note ? 44 + Math.ceil(it.note.length / 30) * 24 : 0);
+            if (hA <= hB) { colA.push(renderCard(it, book)); hA += est; }
+            else { colB.push(renderCard(it, book)); hB += est; }
+          }
+          bodyHtml =
+            '<div class="masonry-cols">' +
+              '<div class="masonry-col">' + colA.join("") + '</div>' +
+              '<div class="masonry-col">' + colB.join("") + '</div>' +
+            '</div>';
+        } else {
+          bodyHtml = '<div class="cards-wrap">' + itemsForBook.map(function (it) { return renderCard(it, book); }).join("") + '</div>';
+        }
+      }
 
       htmlParts.push(
-        '<section class="ann-book-group' + (collapsed ? " collapsed" : "") + '" data-book="' + book.id + '">' +
+        '<section class="ann-book-group' + (expanded ? "" : " collapsed") + '" data-book="' + book.id + '">' +
           '<div class="book-group-head" data-toggle-book="' + book.id + '">' +
             '<div class="book-cover-mini" style="background:' + book.coverGrad + '">' + escapeHtml(book.shortCover) + '</div>' +
             '<div class="book-group-info">' +
@@ -1723,7 +1757,7 @@ html[data-layout="grid"] .zz-quote-text {
             '<span class="book-group-stat">' + itemsForBook.length + ' 条 · ' + noteCount + ' 笔记</span>' +
             iconChevron() +
           '</div>' +
-          '<div class="cards-wrap">' + cardsHtml + '</div>' +
+          bodyHtml +
         '</section>'
       );
     }
@@ -1758,6 +1792,7 @@ html[data-layout="grid"] .zz-quote-text {
   for (var j = 0; j < layoutBtns.length; j++) {
     layoutBtns[j].addEventListener("click", function () {
       applyToggle("layout", this.getAttribute("data-set-layout"), "[data-set-layout]");
+      render();
     });
   }
 
@@ -1813,7 +1848,7 @@ html[data-layout="grid"] .zz-quote-text {
     var head = e.target.closest("[data-toggle-book]");
     if (head) {
       var bid = head.getAttribute("data-toggle-book");
-      state.collapsed[bid] = !state.collapsed[bid];
+      state.expandedBookId = state.expandedBookId === bid ? null : bid;
       render();
       return;
     }

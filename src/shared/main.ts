@@ -12,6 +12,13 @@ import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive } fr
 import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
 import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
+import {
+  ANN_BATCH_SIZE,
+  resolveExpandedAnnBook,
+  toggleExpandedAnnBook,
+  pickShortestColumn,
+  nextAnnBatch,
+} from "./ann-layout";
 import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
 import { initSearchUI, toggleSearch } from "./search-ui";
 import {
@@ -939,16 +946,32 @@ $("#annExportSettings").addEventListener("click", () => showSettings("export"));
 let annFilterBook = "";
 let annFilterKind: "all" | "hl" | "note" = "all";
 let annOnlyFav = false;
-/** 收起状态的书记下来，重绘时保持 */
-const annCollapsed = new Set<string>();
+/** 手风琴展开态：undefined 表示首次进入按默认规则展开最近读的书，null 表示全部折叠 */
+let annExpandedBookId: string | null | undefined = undefined;
+/** 当前批注视图挂载的 IntersectionObserver / ResizeObserver 清理回调 */
+let annCleanupFns: Array<() => void> = [];
 /** 从批注列表进的书，退出阅读时回批注列表 */
 let lastListView: "library" | "ann" = "library";
+
+function cleanupAnnObservers(): void {
+  for (const fn of annCleanupFns) {
+    try { fn(); } catch { /* ignore */ }
+  }
+  annCleanupFns = [];
+}
 
 function fmtTime(ts?: number): string {
   if (!ts) return "—";
   const d = new Date(ts);
   const two = (n: number): string => String(n).padStart(2, "0");
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+function fmtDate(ts?: number): string {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())}`;
 }
 
 interface AnnGroup {
@@ -1044,7 +1067,126 @@ function annIcon(color: string, isNote: boolean): HTMLElement {
   return ico;
 }
 
+function buildAnnRow(book: BookMeta, a: Highlight): HTMLElement {
+  const hasNote = Boolean(a.note?.trim()) || Boolean(a.sync?.conflict);
+  const row = document.createElement("div");
+  row.className = `ann-row${hasNote ? " has-note" : " no-note"}`;
+  row.dataset.color = a.color || "1";
+  row.style.setProperty("--dot-c", HIGHLIGHT_COLORS[a.color] ?? HIGHLIGHT_COLORS["1"]);
+  row.appendChild(annIcon(a.color, !!a.note));
+
+  const content = document.createElement("div");
+  content.className = "ann-content";
+
+  // macOS 卡片顶栏（Windows 默认隐藏，保持原有单列行布局）
+  const cardBar = document.createElement("div");
+  cardBar.className = "ann-card-bar";
+  const cardBook = document.createElement("span");
+  cardBook.className = "ann-card-book";
+  cardBook.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2 2 0 0 1 2 2v14.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 0 2 20.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v14.5a1.5 1.5 0 0 1 1.5-1.5h6a2.5 2.5 0 0 1 2.5 2.5z"/></svg>';
+  const cardBookTitle = document.createElement("span");
+  cardBookTitle.textContent = book.title;
+  cardBook.appendChild(cardBookTitle);
+  const cardTag = document.createElement("span");
+  cardTag.className = `ann-card-tag${hasNote ? "" : " pure"}`;
+  cardTag.textContent = a.sync?.conflict ? "冲突" : a.note?.trim() ? "批注" : "划线";
+  cardBar.append(cardBook, cardTag);
+
+  const rowHead = document.createElement("div");
+  rowHead.className = "ann-row-head";
+
+  const path = document.createElement("div");
+  path.className = "ann-path";
+  const badges: string[] = [];
+  if (a.sync?.pending) badges.push(`待定位·${pendingReasonLabel(a.sync.pendingReason)}`);
+  if (a.sync?.conflict) badges.push(a.sync.conflict.kind === "delete-vs-edit" ? "删除冲突" : "笔记冲突");
+  else if ((a.sync?.noteVersions?.length ?? 0) > 1) badges.push(`${a.sync!.noteVersions!.length} 个版本`);
+  const pathText = `${chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`}${badges.length ? ` · ${badges.join(" / ")}` : ""}`;
+  path.textContent = pathText;
+  path.title = pathText;
+
+  const rowMeta = document.createElement("div");
+  rowMeta.className = "ann-row-meta";
+
+  const ts = a.updatedAt ?? a.createdAt;
+  const time = document.createElement("span");
+  time.className = "ann-time";
+  time.textContent = fmtDate(ts);
+  time.title = fmtTime(ts);
+
+  const actions = document.createElement("div");
+  actions.className = "ann-actions";
+
+  const star = document.createElement("button");
+  star.className = `ann-star${a.fav ? " on" : ""}`;
+  star.type = "button";
+  star.title = a.fav ? "取消收藏" : "收藏这条批注";
+  star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
+  star.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void toggleAnnFav(book, a);
+  });
+
+  const del = document.createElement("button");
+  del.className = "ann-del";
+  del.type = "button";
+  del.title = "删除这条批注";
+  del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z"/></svg>';
+  del.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void deleteAnnotation(book, a);
+  });
+
+  actions.append(star, del);
+  rowMeta.append(time, actions);
+  rowHead.append(path, rowMeta);
+
+  const text = document.createElement("div");
+  text.className = "ann-text";
+  text.textContent = a.text;
+  content.append(cardBar, rowHead, text);
+
+  if (a.sync?.conflict) {
+    const conflictBox = document.createElement("div");
+    conflictBox.className = "ann-note ann-note-conflict";
+    const label = document.createElement("b");
+    label.textContent = a.sync.conflict.kind === "delete-vs-edit" ? "冲突：另一端已删除，仍保留本端修改" : "冲突：笔记存在多个版本";
+    conflictBox.appendChild(label);
+    for (const v of a.sync.noteVersions ?? []) {
+      const line = document.createElement("div");
+      line.textContent = v.note && v.note.trim() ? v.note : "（无笔记）";
+      conflictBox.appendChild(line);
+    }
+    content.appendChild(conflictBox);
+  } else if (a.note?.trim()) {
+    const note = document.createElement("div");
+    note.className = "ann-note";
+    const label = document.createElement("b");
+    label.textContent = "批注笔记";
+    const md = document.createElement("div");
+    renderNoteMarkdown(md, a.note.trim());
+    note.append(label, md);
+    content.appendChild(note);
+  }
+
+  row.appendChild(content);
+
+  row.addEventListener("click", () => {
+    lastListView = "ann";
+    if (a.sync?.pending) void openBook(book.id);
+    else void openBook(book.id, a.cfi);
+  });
+  return row;
+}
+
+function targetAnnMasonryCols(bodyEl: HTMLElement): number {
+  const raw = parseInt(getComputedStyle(bodyEl).getPropertyValue("--ann-masonry-cols").trim(), 10);
+  if (raw >= 2 && (bodyEl.clientWidth === 0 || bodyEl.clientWidth >= 700)) return 2;
+  return 1;
+}
+
 async function renderAnnView(): Promise<void> {
+  cleanupAnnObservers();
   const groups = await collectAnnGroups();
   syncAnnBookSelect(groups);
 
@@ -1061,13 +1203,34 @@ async function renderAnnView(): Promise<void> {
     return;
   }
 
-  for (const { book, items } of groups) {
-    const card = document.createElement("div");
-    card.className = `ann-book${annCollapsed.has(book.id) ? " collapsed" : ""}`;
+  const activeBookId = resolveExpandedAnnBook({
+    groupIds: groups.map((g) => g.book.id),
+    filterBookId: annFilterBook,
+    recentReadBookId: lastRead()?.id ?? null,
+    selectedBookId: annExpandedBookId,
+  });
+  annExpandedBookId = activeBookId;
 
-    const head = document.createElement("button");
+  const controllers: Array<{ bookId: string; setExpanded: (expanded: boolean) => void }> = [];
+  const activateGroup = (bookId: string) => {
+    const next = toggleExpandedAnnBook(annExpandedBookId ?? null, bookId);
+    annExpandedBookId = next;
+    for (const ctrl of controllers) {
+      ctrl.setExpanded(ctrl.bookId === next);
+    }
+  };
+
+  for (const { book, items } of groups) {
+    const initiallyExpanded = book.id === activeBookId;
+    const card = document.createElement("div");
+    card.className = `ann-book${initiallyExpanded ? "" : " collapsed"}`;
+    card.dataset.bookId = book.id;
+
+    const head = document.createElement("div");
     head.className = "ann-book-head";
-    head.type = "button";
+    head.setAttribute("role", "button");
+    head.tabIndex = 0;
+    head.setAttribute("aria-expanded", String(initiallyExpanded));
 
     const cover = document.createElement("div");
     cover.className = "ab-cover";
@@ -1104,119 +1267,160 @@ async function renderAnnView(): Promise<void> {
     dates.textContent = `${items.length} 条批注 · 最近更新 ${fmtTime(latestAt)}`;
     meta.append(titleRow, dates);
 
-    const toggle = document.createElement("button");
-    toggle.className = "ab-toggle";
-    toggle.type = "button";
-    toggle.title = "展开 / 收起";
-    toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 14.6 12 10l4.6 4.6 1.4-1.4-6-6-6 6z"/></svg>';
-    toggle.addEventListener("click", (e) => {
+    const openBtn = document.createElement("button");
+    openBtn.className = "ab-open";
+    openBtn.type = "button";
+    openBtn.title = "在阅读器中打开这本书";
+    openBtn.textContent = "打开";
+    openBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (annCollapsed.has(book.id)) annCollapsed.delete(book.id);
-      else annCollapsed.add(book.id);
-      card.classList.toggle("collapsed", annCollapsed.has(book.id));
-    });
-
-    head.append(cover, meta, toggle);
-    head.addEventListener("click", () => {
       lastListView = "ann";
       void openBook(book.id);
     });
 
+    const toggle = document.createElement("span");
+    toggle.className = "ab-toggle";
+    toggle.setAttribute("aria-hidden", "true");
+    toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 14.6 12 10l4.6 4.6 1.4-1.4-6-6-6 6z"/></svg>';
+
+    head.append(cover, meta, openBtn, toggle);
+    head.addEventListener("click", () => activateGroup(book.id));
+    head.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activateGroup(book.id);
+      }
+    });
+
     const body = document.createElement("div");
     body.className = "ab-body";
-    for (const a of items) {
-      const row = document.createElement("div");
-      row.className = "ann-row";
-      row.appendChild(annIcon(a.color, !!a.note));
 
-      const content = document.createElement("div");
-      content.className = "ann-content";
+    let renderedCount = 0;
+    const renderedRows: HTMLElement[] = [];
+    let colsWrap: HTMLElement | null = null;
+    let colEls: HTMLElement[] = [];
+    let currentCols = 0;
+    let moreWrap: HTMLElement | null = null;
+    let io: IntersectionObserver | null = null;
+    let ro: ResizeObserver | null = null;
 
-      const rowHead = document.createElement("div");
-      rowHead.className = "ann-row-head";
+    const disconnectGroupObservers = () => {
+      io?.disconnect();
+      io = null;
+      ro?.disconnect();
+      ro = null;
+    };
 
-      const path = document.createElement("div");
-      path.className = "ann-path";
-      const badges: string[] = [];
-      if (a.sync?.pending) badges.push(`待定位·${pendingReasonLabel(a.sync.pendingReason)}`);
-      if (a.sync?.conflict) badges.push(a.sync.conflict.kind === "delete-vs-edit" ? "删除冲突" : "笔记冲突");
-      else if ((a.sync?.noteVersions?.length ?? 0) > 1) badges.push(`${a.sync!.noteVersions!.length} 个版本`);
-      path.textContent = `${chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`}${badges.length ? ` · ${badges.join(" / ")}` : ""}`;
+    const appendRowToShortestCol = (row: HTMLElement) => {
+      const idx = pickShortestColumn(colEls.map((c) => c.offsetHeight));
+      colEls[idx].appendChild(row);
+    };
 
-      const rowMeta = document.createElement("div");
-      rowMeta.className = "ann-row-meta";
-
-      const time = document.createElement("span");
-      time.className = "ann-time";
-      time.textContent = fmtTime(a.updatedAt ?? a.createdAt);
-
-      const actions = document.createElement("div");
-      actions.className = "ann-actions";
-
-      const star = document.createElement("button");
-      star.className = `ann-star${a.fav ? " on" : ""}`;
-      star.type = "button";
-      star.title = a.fav ? "取消收藏" : "收藏这条批注";
-      star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
-      star.addEventListener("click", (e) => {
-        e.stopPropagation();
-        void toggleAnnFav(book, a);
-      });
-
-      const del = document.createElement("button");
-      del.className = "ann-del";
-      del.type = "button";
-      del.title = "删除这条批注";
-      del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z"/></svg>';
-      del.addEventListener("click", (e) => {
-        e.stopPropagation();
-        void deleteAnnotation(book, a);
-      });
-
-      actions.append(star, del);
-      rowMeta.append(time, actions);
-      rowHead.append(path, rowMeta);
-
-      const text = document.createElement("div");
-      text.className = "ann-text";
-      text.textContent = a.text;
-      content.append(rowHead, text);
-
-      if (a.sync?.conflict) {
-        const conflictBox = document.createElement("div");
-        conflictBox.className = "ann-note ann-note-conflict";
-        const label = document.createElement("b");
-        label.textContent = a.sync.conflict.kind === "delete-vs-edit" ? "冲突：另一端已删除，仍保留本端修改" : "冲突：笔记存在多个版本";
-        conflictBox.appendChild(label);
-        for (const v of a.sync.noteVersions ?? []) {
-          const line = document.createElement("div");
-          line.textContent = v.note && v.note.trim() ? v.note : "（无笔记）";
-          conflictBox.appendChild(line);
-        }
-        content.appendChild(conflictBox);
-      } else if (a.note?.trim()) {
-        const note = document.createElement("div");
-        note.className = "ann-note";
-        const label = document.createElement("b");
-        label.textContent = "批注笔记";
-        const md = document.createElement("div");
-        renderNoteMarkdown(md, a.note.trim());
-        note.append(label, md);
-        content.appendChild(note);
+    const rebuildColumns = (colsCount: number) => {
+      currentCols = colsCount;
+      if (!colsWrap) {
+        colsWrap = document.createElement("div");
+        colsWrap.className = "ann-masonry-cols";
+        body.prepend(colsWrap);
       }
-
-      row.appendChild(content);
-
-      row.addEventListener("click", () => {
-        lastListView = "ann";
-        if (a.sync?.pending) void openBook(book.id);
-        else void openBook(book.id, a.cfi);
+      colsWrap.dataset.cols = String(colsCount);
+      colEls = Array.from({ length: colsCount }, () => {
+        const col = document.createElement("div");
+        col.className = "ann-masonry-col";
+        return col;
       });
-      body.appendChild(row);
-    }
+      colsWrap.replaceChildren(...colEls);
+      for (const row of renderedRows) {
+        appendRowToShortestCol(row);
+      }
+    };
+
+    const updateMoreControl = () => {
+      const remaining = items.length - renderedCount;
+      if (remaining <= 0) {
+        io?.disconnect();
+        io = null;
+        moreWrap?.remove();
+        moreWrap = null;
+        return;
+      }
+      if (!moreWrap) {
+        moreWrap = document.createElement("div");
+        moreWrap.className = "ann-load-more";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ann-more-btn";
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          appendNextBatch();
+        });
+        moreWrap.appendChild(btn);
+        body.appendChild(moreWrap);
+      }
+      const btn = moreWrap.querySelector<HTMLButtonElement>(".ann-more-btn");
+      if (btn) btn.textContent = `加载更多（剩余 ${remaining} 条）`;
+      if (!io && typeof IntersectionObserver !== "undefined") {
+        io = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+              appendNextBatch();
+            }
+          },
+          { root: annView, rootMargin: "260px 0px" },
+        );
+        io.observe(moreWrap);
+      }
+    };
+
+    const appendNextBatch = () => {
+      const { batch, nextRendered } = nextAnnBatch(items, renderedCount, ANN_BATCH_SIZE);
+      if (!batch.length) {
+        updateMoreControl();
+        return;
+      }
+      for (const item of batch) {
+        const row = buildAnnRow(book, item);
+        renderedRows.push(row);
+        appendRowToShortestCol(row);
+      }
+      renderedCount = nextRendered;
+      updateMoreControl();
+    };
+
+    const ensureExpandedMounted = () => {
+      const wantCols = targetAnnMasonryCols(body);
+      if (!colsWrap) {
+        rebuildColumns(wantCols);
+        appendNextBatch();
+      } else if (wantCols !== currentCols) {
+        rebuildColumns(wantCols);
+        updateMoreControl();
+      } else {
+        updateMoreControl();
+      }
+      if (!ro && typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(() => {
+          if (card.classList.contains("collapsed") || !colsWrap) return;
+          const nextCols = targetAnnMasonryCols(body);
+          if (nextCols !== currentCols) rebuildColumns(nextCols);
+        });
+        ro.observe(body);
+      }
+    };
+
+    const setExpanded = (expanded: boolean) => {
+      card.classList.toggle("collapsed", !expanded);
+      head.setAttribute("aria-expanded", String(expanded));
+      if (expanded) ensureExpandedMounted();
+      else disconnectGroupObservers();
+    };
+
+    annCleanupFns.push(disconnectGroupObservers);
+    controllers.push({ bookId: book.id, setExpanded });
 
     card.append(head, body);
     annBulkList.appendChild(card);
+    if (initiallyExpanded) ensureExpandedMounted();
   }
 }
 

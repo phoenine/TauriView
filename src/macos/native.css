@@ -55,13 +55,20 @@ html[data-desktop-chrome="macos"] {
   --mac-scrim: rgba(15, 18, 26, 0.28);
   --mac-hl-bar-bg: rgba(34, 34, 38, 0.92);
 
-  /* ZhaiZhai Warm Paper Annotation Cards (Light) */
+  /* ZhaiZhai Warm Paper Annotation Cards (Light — matches prototype exactly) */
+  --mac-ann-canvas: #fafbf8;
+  --mac-ann-group-bg: rgba(255, 255, 255, 0.86);
+  --mac-ann-group-hover: #ffffff;
+  --mac-ann-group-border: rgba(0, 0, 0, 0.075);
   --mac-ann-card-bg: #fdf3f2;
   --mac-ann-card-hover-bg: #fcf0ee;
   --mac-ann-card-border: #f0d2ce;
   --mac-ann-card-hover-border: #e5b9b3;
-  --mac-ann-card-shadow: 0 1px 2px rgba(136, 54, 44, 0.035);
-  --mac-ann-card-hover-shadow: 0 6px 20px rgba(136, 54, 44, 0.08), 0 1px 3px rgba(136, 54, 44, 0.04);
+  --mac-ann-card-shadow: 0 1px 2px rgba(136, 54, 44, 0.03);
+  --mac-ann-card-hover-shadow: 0 6px 20px rgba(136, 54, 44, 0.075), 0 1px 3px rgba(136, 54, 44, 0.04);
+  --mac-ann-head-div: rgba(66, 128, 52, 0.20);
+  --mac-ann-tag-bg: rgba(255, 255, 255, 0.84);
+  --mac-ann-tag-ink: #2c352b;
   --mac-ann-quote-ink: #1b1d1c;
   --mac-ann-meta-ink: #727673;
   --mac-ann-note-div: rgba(204, 86, 74, 0.24);
@@ -69,6 +76,16 @@ html[data-desktop-chrome="macos"] {
   --mac-ann-note-strong: #9e261b;
   --mac-ann-star-ink: #d45448;
   --mac-ann-fav-on: #d98614;
+  --mac-ann-hl-1-bar: #c98f14;
+  --mac-ann-hl-1-head: #966608;
+  --mac-ann-hl-2-bar: #3a7d2c;
+  --mac-ann-hl-2-head: #357528;
+  --mac-ann-hl-3-bar: #2f71ba;
+  --mac-ann-hl-3-head: #245b99;
+  --mac-ann-hl-4-bar: #c44a74;
+  --mac-ann-hl-4-head: #a1355b;
+  --mac-ann-hl-5-bar: #7b50b5;
+  --mac-ann-hl-5-head: #623c96;
   color-scheme: light;
 }
 
@@ -111,20 +128,37 @@ html[data-desktop-chrome="macos"][data-appearance="dark"] {
   --mac-scrim: rgba(0, 0, 0, 0.48);
   --mac-hl-bar-bg: rgba(46, 46, 50, 0.94);
 
-  /* ZhaiZhai Warm Paper Annotation Cards (Dark) */
+  /* ZhaiZhai Warm Paper Annotation Cards (Dark — matches prototype exactly) */
+  --mac-ann-canvas: #1b1c1e;
+  --mac-ann-group-bg: rgba(255, 255, 255, 0.04);
+  --mac-ann-group-hover: rgba(255, 255, 255, 0.075);
+  --mac-ann-group-border: rgba(255, 255, 255, 0.08);
   --mac-ann-card-bg: #262021;
   --mac-ann-card-hover-bg: #2c2425;
   --mac-ann-card-border: rgba(242, 196, 190, 0.15);
-  --mac-ann-card-hover-border: rgba(242, 196, 190, 0.28);
-  --mac-ann-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
-  --mac-ann-card-hover-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+  --mac-ann-card-hover-border: rgba(242, 196, 190, 0.27);
+  --mac-ann-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --mac-ann-card-hover-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  --mac-ann-head-div: rgba(114, 196, 100, 0.18);
+  --mac-ann-tag-bg: rgba(255, 255, 255, 0.06);
+  --mac-ann-tag-ink: #dce3db;
   --mac-ann-quote-ink: #f4f2ee;
   --mac-ann-meta-ink: #97928e;
-  --mac-ann-note-div: rgba(240, 146, 134, 0.22);
+  --mac-ann-note-div: rgba(240, 146, 134, 0.20);
   --mac-ann-note-ink: #f09589;
   --mac-ann-note-strong: #ffb7ae;
   --mac-ann-star-ink: #f28c7e;
   --mac-ann-fav-on: #f5b13d;
+  --mac-ann-hl-1-bar: #e4b038;
+  --mac-ann-hl-1-head: #ebc058;
+  --mac-ann-hl-2-bar: #62bd55;
+  --mac-ann-hl-2-head: #78ce6b;
+  --mac-ann-hl-3-bar: #5aa0eb;
+  --mac-ann-hl-3-head: #7ab4f2;
+  --mac-ann-hl-4-bar: #e4749b;
+  --mac-ann-hl-4-head: #ee92b2;
+  --mac-ann-hl-5-bar: #a782de;
+  --mac-ann-hl-5-head: #be9fe9;
   color-scheme: dark;
 }
 
@@ -367,7 +401,7 @@ html[data-desktop-chrome="macos"] #topbar:has(#viewTitle[hidden]) {
   padding-bottom: 0;
 }
 html[data-desktop-chrome="macos"] body.mac-sidebar-collapsed #topbar {
-  padding-left: var(--mac-traffic-safe);
+  padding-left: calc(var(--mac-traffic-safe) + 38px);
 }
 
 html[data-desktop-chrome="macos"] #viewTitle {
@@ -391,6 +425,16 @@ html[data-desktop-chrome="macos"] .mac-sidebar-btn {
   color: var(--muted);
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, transform 120ms var(--mac-ease-out);
+}
+html[data-desktop-chrome="macos"] .mac-sidebar-btn[hidden],
+html[data-desktop-chrome="macos"] body.reading #macSidebarExpand {
+  display: none !important;
+}
+html[data-desktop-chrome="macos"] #macSidebarExpand {
+  position: fixed;
+  top: 12px;
+  left: var(--mac-traffic-safe);
+  z-index: 70;
 }
 html[data-desktop-chrome="macos"] .mac-sidebar-btn:hover {
   background: var(--rail-hover);
@@ -700,7 +744,10 @@ html[data-desktop-chrome="macos"] .mb-btn.primary {
 
 /* ---------------- Annotations & Reading Insights ---------------- */
 
-html[data-desktop-chrome="macos"] #annView,
+html[data-desktop-chrome="macos"] #annView {
+  background: var(--mac-ann-canvas);
+  padding: 14px clamp(24px, 3vw, 40px) 52px;
+}
 html[data-desktop-chrome="macos"] #insightView {
   padding: 12px clamp(24px, 3vw, 40px) 52px;
 }
@@ -761,33 +808,42 @@ html[data-desktop-chrome="macos"] .ann-fav input:checked::after {
   border-color: #ffffff;
 }
 
-/* Book Annotation Section (ZhaiZhai Unified Warm Paper + Wide 2-Column Card Wall) */
+/* Book Annotation Accordion (ZhaiZhai Unified Warm Paper + Shortest-Column 2-Col Masonry) */
 html[data-desktop-chrome="macos"] .ann-book {
-  margin-bottom: 26px;
+  margin-bottom: 16px;
   background: transparent;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   overflow: visible;
 }
+html[data-desktop-chrome="macos"] .ann-book:not(.collapsed) {
+  margin-bottom: 24px;
+}
 html[data-desktop-chrome="macos"] .ann-book-head {
-  padding: 11px 16px;
+  padding: 11px 15px;
   margin-bottom: 14px;
   gap: 13px;
-  background: var(--card-bg);
-  border: 0.5px solid var(--card-border);
+  background: var(--mac-ann-group-bg);
+  border: 1px solid var(--mac-ann-group-border);
   border-radius: 12px;
-  box-shadow: var(--mac-card-shadow);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: background 140ms ease, border-color 140ms ease;
 }
 html[data-desktop-chrome="macos"] .ann-book.collapsed .ann-book-head {
   margin-bottom: 0;
 }
 html[data-desktop-chrome="macos"] .ann-book-head:hover {
-  background: var(--card-bg-hover);
+  background: var(--mac-ann-group-hover);
+  border-color: var(--mac-control-border);
+}
+html[data-desktop-chrome="macos"] .ann-book-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 html[data-desktop-chrome="macos"] .ab-cover {
-  width: 34px;
-  height: 48px;
+  width: 32px;
+  height: 44px;
   border-radius: 5px;
   box-shadow: var(--mac-book-shadow);
 }
@@ -806,44 +862,100 @@ html[data-desktop-chrome="macos"] .ab-dates {
   font-size: 11.5px;
   color: var(--muted);
 }
+html[data-desktop-chrome="macos"] .ab-open {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.03);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease, transform 100ms var(--mac-ease-out);
+}
+html[data-desktop-chrome="macos"] .ab-open:hover {
+  background: var(--card-bg-hover);
+  color: var(--text);
+  border-color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .ab-open:active {
+  transform: scale(0.96);
+}
 html[data-desktop-chrome="macos"] .ab-toggle {
-  width: 28px;
-  height: 28px;
+  width: 27px;
+  height: 27px;
   border-radius: 7px;
   background: var(--mac-seg-bg);
   color: var(--muted);
 }
-html[data-desktop-chrome="macos"] .ab-toggle:hover {
+html[data-desktop-chrome="macos"] .ann-book-head:hover .ab-toggle {
   background: var(--rail-hover);
   color: var(--text);
 }
 
-/* Wide 2-Column Card Wall (auto-collapses to 1 column on narrow windows) */
+/* Shortest-Column 2-Column Masonry Body (1 column on narrow windows, no row gaps) */
 html[data-desktop-chrome="macos"] .ab-body {
+  --ann-masonry-cols: 2;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
+  display: block;
 }
 html[data-desktop-chrome="macos"] .ann-book.collapsed .ab-body {
   display: none;
 }
 @media (max-width: 960px) {
   html[data-desktop-chrome="macos"] .ab-body {
-    grid-template-columns: 1fr;
+    --ann-masonry-cols: 1;
   }
 }
+html[data-desktop-chrome="macos"] .ann-masonry-cols {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+html[data-desktop-chrome="macos"] .ann-masonry-cols[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+html[data-desktop-chrome="macos"] .ann-masonry-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
 
-/* Independent ZhaiZhai Warm Paper Reading Card */
+/* Lazy-Load More Footer */
+html[data-desktop-chrome="macos"] .ann-load-more {
+  border-top: 0;
+  padding: 16px 0 4px;
+}
+html[data-desktop-chrome="macos"] .ann-more-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+html[data-desktop-chrome="macos"] .ann-more-btn:hover {
+  background: var(--card-bg-hover);
+  color: var(--text);
+}
+
+/* Independent ZhaiZhai Warm Paper Reading Card (Exact 3-Band Prototype Anatomy) */
 html[data-desktop-chrome="macos"] .ann-row {
+  --card-bar: var(--mac-ann-hl-1-bar);
+  --card-head-ink: var(--mac-ann-hl-1-head);
   position: relative;
   display: grid;
-  grid-template-columns: 3.5px minmax(0, 1fr);
-  column-gap: 15px;
+  grid-template-columns: 3.5px minmax(0, 1fr) auto;
+  column-gap: 14px;
   row-gap: 0;
   align-items: stretch;
-  padding: 20px 22px 18px;
+  padding: 15px 20px 17px;
   border-top: 0;
   border: 1px solid var(--mac-ann-card-border);
   border-radius: 14px;
@@ -851,6 +963,12 @@ html[data-desktop-chrome="macos"] .ann-row {
   box-shadow: var(--mac-ann-card-shadow);
   transition: background 150ms var(--mac-ease-out), border-color 150ms var(--mac-ease-out), box-shadow 160ms var(--mac-ease-out), transform 160ms var(--mac-ease-out);
 }
+html[data-desktop-chrome="macos"] .ann-row[data-color="1"] { --card-bar: var(--mac-ann-hl-1-bar); --card-head-ink: var(--mac-ann-hl-1-head); }
+html[data-desktop-chrome="macos"] .ann-row[data-color="2"] { --card-bar: var(--mac-ann-hl-2-bar); --card-head-ink: var(--mac-ann-hl-2-head); }
+html[data-desktop-chrome="macos"] .ann-row[data-color="3"] { --card-bar: var(--mac-ann-hl-3-bar); --card-head-ink: var(--mac-ann-hl-3-head); }
+html[data-desktop-chrome="macos"] .ann-row[data-color="4"] { --card-bar: var(--mac-ann-hl-4-bar); --card-head-ink: var(--mac-ann-hl-4-head); }
+html[data-desktop-chrome="macos"] .ann-row[data-color="5"] { --card-bar: var(--mac-ann-hl-5-bar); --card-head-ink: var(--mac-ann-hl-5-head); }
+
 html[data-desktop-chrome="macos"] .ann-row:hover {
   background: var(--mac-ann-card-hover-bg);
   border-color: var(--mac-ann-card-hover-border);
@@ -858,87 +976,96 @@ html[data-desktop-chrome="macos"] .ann-row:hover {
   transform: translateY(-1px);
 }
 
-/* Promote .ann-content children into the card grid so highlight bar spans quote only */
-html[data-desktop-chrome="macos"] .ann-content {
+/* Promote .ann-content / .ann-row-head / .ann-row-meta into the 4-row card grid */
+html[data-desktop-chrome="macos"] .ann-content,
+html[data-desktop-chrome="macos"] .ann-row-head,
+html[data-desktop-chrome="macos"] .ann-row-meta {
   display: contents;
 }
 
-/* 3.5px 5-Color Highlight Accent Bar beside Quote Hero */
-html[data-desktop-chrome="macos"] .ann-ico {
-  grid-column: 1;
-  grid-row: 1;
-  width: 3.5px;
-  height: auto;
-  align-self: stretch;
-  margin: 3px 0;
-  border-radius: 999px;
-  background: var(--dot-c, #fdd835);
-  background: color-mix(in srgb, var(--dot-c, #fdd835) 74%, #1e241b);
-  opacity: 0.96;
-}
-html[data-desktop-chrome="macos"][data-appearance="dark"] .ann-ico {
-  background: var(--dot-c, #fdd835);
-  background: color-mix(in srgb, var(--dot-c, #fdd835) 90%, #ffffff);
-}
-html[data-desktop-chrome="macos"] .ann-ico.has-note {
-  box-shadow: none;
-  opacity: 1;
-}
-
-/* Author Quote Hero: Bold High-Contrast Ink */
-html[data-desktop-chrome="macos"] .ann-text {
-  grid-column: 2;
-  grid-row: 1;
-  margin-top: 0;
-  font-family: var(--mac-font-display);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.62;
-  letter-spacing: -0.012em;
-  color: var(--mac-ann-quote-ink);
-  word-break: break-word;
-}
-
-/* Quiet Metadata Row Directly Below Quote: Left Chapter | Right Date + Actions */
-html[data-desktop-chrome="macos"] .ann-row-head {
+/* Band 1: ZhaiZhai Top Card Bar (Book Title + Tag Pill + Top-Right ★ × Actions + 1px Divider) */
+html[data-desktop-chrome="macos"] .ann-card-bar {
   grid-column: 1 / -1;
-  grid-row: 2;
-  margin-top: 13px;
+  grid-row: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-}
-html[data-desktop-chrome="macos"] .ann-path {
-  font-size: 12px;
-  color: var(--mac-ann-meta-ink);
-  opacity: 0.92;
-}
-html[data-desktop-chrome="macos"] .ann-row-meta {
   gap: 10px;
+  padding: 0 64px 11px 0;
+  border-bottom: 1px solid var(--mac-ann-head-div);
+  border-bottom-color: color-mix(in srgb, var(--card-bar) 22%, transparent);
+  min-width: 0;
 }
-html[data-desktop-chrome="macos"] .ann-time {
-  font-size: 12px;
-  color: var(--mac-ann-meta-ink);
-  opacity: 0.86;
+html[data-desktop-chrome="macos"] .ann-card-book {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--card-head-ink);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
+html[data-desktop-chrome="macos"] .ann-card-book svg {
+  width: 14.5px;
+  height: 14.5px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-desktop-chrome="macos"] .ann-card-book span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-desktop-chrome="macos"] .ann-card-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--mac-ann-tag-bg);
+  border: 1px solid var(--mac-ann-head-div);
+  border-color: color-mix(in srgb, var(--card-bar) 30%, transparent);
+  color: var(--mac-ann-tag-ink);
+  font-size: 11px;
+  font-weight: 500;
+}
+html[data-desktop-chrome="macos"] .ann-card-tag.pure {
+  opacity: 0.72;
+}
+
+/* Top-Right Action Icons (★ and ×) in Band 1 — never crowd chapter/date row */
 html[data-desktop-chrome="macos"] .ann-actions {
-  gap: 4px;
-  padding-left: 8px;
-  border-left: 0.5px solid transparent;
-  transition: border-color 140ms ease;
-}
-html[data-desktop-chrome="macos"] .ann-row:hover .ann-actions {
-  border-left-color: var(--mac-ann-note-div);
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+  justify-self: end;
+  z-index: 2;
+  margin-top: -2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 0;
+  border-left: 0;
 }
 html[data-desktop-chrome="macos"] .ann-star,
 html[data-desktop-chrome="macos"] .ann-del {
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 0.5px solid transparent;
   color: var(--mac-ann-meta-ink);
-  transition: opacity 140ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease, transform 120ms var(--mac-ease-out);
+  opacity: 0.62;
+  transition: opacity 130ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease, transform 110ms var(--mac-ease-out);
+}
+html[data-desktop-chrome="macos"] .ann-row:hover .ann-star,
+html[data-desktop-chrome="macos"] .ann-row:hover .ann-del {
+  opacity: 1;
 }
 html[data-desktop-chrome="macos"] .ann-star:hover {
   background: rgba(217, 134, 20, 0.12);
@@ -957,20 +1084,73 @@ html[data-desktop-chrome="macos"] .ann-del:hover {
 }
 html[data-desktop-chrome="macos"] .ann-star:active,
 html[data-desktop-chrome="macos"] .ann-del:active {
-  transform: scale(0.94);
+  transform: scale(0.93);
 }
 
-/* Personal Note Section: 1px Warm Divider + ✦ + Terracotta Regular Copy */
+/* Band 2: 3.5px 5-Color Highlight Accent Bar + Bold High-Contrast Quote Hero */
+html[data-desktop-chrome="macos"] .ann-ico {
+  grid-column: 1;
+  grid-row: 2;
+  width: 3.5px;
+  height: auto;
+  align-self: stretch;
+  margin: 16px 0 2px;
+  border-radius: 2px;
+  background: var(--card-bar);
+  opacity: 1;
+}
+html[data-desktop-chrome="macos"] .ann-ico.has-note {
+  box-shadow: none;
+  opacity: 1;
+}
+html[data-desktop-chrome="macos"] .ann-text {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  margin-top: 14px;
+  font-family: var(--mac-font-display);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.62;
+  letter-spacing: -0.012em;
+  color: var(--mac-ann-quote-ink);
+  word-break: break-word;
+}
+
+/* Band 3: Uncrowded Full-Width Meta Row (Left Chapter Path | Right Concise Date) */
+html[data-desktop-chrome="macos"] .ann-path {
+  grid-column: 1 / 3;
+  grid-row: 3;
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mac-ann-meta-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-desktop-chrome="macos"] .ann-time {
+  grid-column: 3;
+  grid-row: 3;
+  justify-self: end;
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mac-ann-meta-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Band 4: Personal Note Section (1px Warm Divider + ✦ + Terracotta Regular Copy) */
 html[data-desktop-chrome="macos"] .ann-note {
   grid-column: 1 / -1;
-  grid-row: 3;
+  grid-row: 4;
   margin-top: 14px;
   padding: 13px 0 0;
   border: 0;
   border-top: 1px solid var(--mac-ann-note-div);
   border-radius: 0;
   background: transparent;
-  font-size: 14px;
+  font-size: 14.2px;
   font-weight: 400;
   line-height: 1.74;
   color: var(--mac-ann-note-ink);
@@ -1348,6 +1528,10 @@ html[data-desktop-chrome="macos"] #settingsNav {
   background: var(--mac-canvas);
   border-right: 0.5px solid var(--mac-sep);
   padding: 16px 10px;
+  transition: padding-top 220ms var(--mac-ease-drawer);
+}
+html[data-desktop-chrome="macos"] body.mac-sidebar-collapsed #settingsNav {
+  padding-top: calc(var(--mac-titlebar-h) + 6px);
 }
 html[data-desktop-chrome="macos"] .sn-title {
   font-family: var(--mac-font-display);
