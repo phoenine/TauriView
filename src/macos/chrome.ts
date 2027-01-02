@@ -90,7 +90,7 @@ export function attachDragRegions(doc: Document = document): void {
     const el = doc.getElementById(id);
     if (el) el.setAttribute("data-tauri-drag-region", "deep");
   }
-  for (const id of ["libSearchWrap", "libFilterSeg", "macSidebarToggle", "macSidebarExpand"]) {
+  for (const id of ["libSearchWrap", "libFilterSeg", "libQuickCleanBtn", "macSidebarToggle", "macSidebarExpand"]) {
     const el = doc.getElementById(id);
     if (el) el.setAttribute("data-tauri-drag-region", "false");
   }

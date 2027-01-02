@@ -46,13 +46,16 @@ html[data-desktop-chrome="macos"] {
   --mac-book-shadow: 0 2px 4px rgba(0, 0, 0, 0.09), 0 8px 18px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
   --mac-book-shadow-hover: 0 4px 10px rgba(0, 0, 0, 0.13), 0 14px 26px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
   --mac-hero-bg: linear-gradient(135deg, #fbfbfd 0%, #f3f5fa 100%);
-  --mac-green: #34c759;
+  --mac-green: #28a745;
   --mac-green-soft: rgba(52, 199, 89, 0.14);
-  --mac-amber: #d97706;
+  --mac-amber: #c97a06;
   --mac-amber-soft: rgba(245, 158, 11, 0.14);
   --mac-red: #ff3b30;
   --mac-red-soft: rgba(255, 59, 48, 0.12);
-  --mac-scrim: rgba(15, 18, 26, 0.28);
+  --mac-purple: #8b5cf6;
+  --mac-card-subtle: rgba(0, 0, 0, 0.028);
+  --mac-accent-pill-fg: #0062cc;
+  --mac-scrim: rgba(15, 18, 26, 0.30);
   --mac-hl-bar-bg: rgba(34, 34, 38, 0.92);
 
   /* Apple Native Calm Annotation Cards (Light — unified neutral canvas + crisp white cards) */
@@ -117,7 +120,10 @@ html[data-desktop-chrome="macos"][data-appearance="dark"] {
   --mac-amber-soft: rgba(255, 159, 10, 0.18);
   --mac-red: #ff453a;
   --mac-red-soft: rgba(255, 69, 58, 0.18);
-  --mac-scrim: rgba(0, 0, 0, 0.48);
+  --mac-purple: #a78bfa;
+  --mac-card-subtle: rgba(255, 255, 255, 0.038);
+  --mac-accent-pill-fg: #6cb4ff;
+  --mac-scrim: rgba(0, 0, 0, 0.54);
   --mac-hl-bar-bg: rgba(46, 46, 50, 0.94);
 
   /* Apple Native Calm Annotation Cards (Dark — unified dark canvas + elevated neutral slate cards) */
@@ -333,8 +339,14 @@ html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="syncing"] .rail-sy
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
+html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="paused_offline"] .rail-sync-dot,
+html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="paused_manual"] .rail-sync-dot {
+  background: var(--mac-amber);
+}
 html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="error"] .rail-sync-dot,
-html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="auth_expired"] .rail-sync-dot {
+html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="auth_expired"] .rail-sync-dot,
+html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="quota_exceeded"] .rail-sync-dot,
+html[data-desktop-chrome="macos"] .rail-sync-pill[data-state="disk_full"] .rail-sync-dot {
   background: var(--mac-red);
 }
 html[data-desktop-chrome="macos"] .rail-sync-copy {
@@ -567,14 +579,17 @@ html[data-desktop-chrome="macos"] .section-head.page-head h2 {
 }
 html[data-desktop-chrome="macos"] .section-head h2 {
   font-family: var(--mac-font-display);
-  font-size: 16.5px;
+  font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--text);
 }
 html[data-desktop-chrome="macos"] .count-pill {
-  background: var(--mac-seg-bg);
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--muted);
+  background: var(--mac-seg-bg);
+  padding: 1px 8px;
   font-variant-numeric: tabular-nums;
 }
 html[data-desktop-chrome="macos"] .more-books {
@@ -628,11 +643,15 @@ html[data-desktop-chrome="macos"] .hero-bar {
 html[data-desktop-chrome="macos"] .hero-bar i {
   background: var(--accent);
 }
+html[data-desktop-chrome="macos"] .hero-eyebrow {
+  color: var(--accent);
+}
 html[data-desktop-chrome="macos"] .hero-cta {
   background: var(--accent);
   color: #ffffff;
   border-radius: 7px;
-  padding: 7px 14px;
+  height: 30px;
+  padding: 0 14px;
   font-size: 12.5px;
 }
 
@@ -759,15 +778,15 @@ html[data-desktop-chrome="macos"] .goal-link {
   color: var(--accent);
 }
 
-/* Book Cards (Airy Apple Books proportions & generous gutters at 1100-1440px) */
+/* Book Cards (Airy Apple Books proportions & generous gutters matching prototype) */
 html[data-desktop-chrome="macos"] #grid {
-  grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
-  gap: 38px 34px;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 32px 26px;
 }
 @media (max-width: 960px) {
   html[data-desktop-chrome="macos"] #grid {
-    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-    gap: 28px 24px;
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    gap: 26px 22px;
   }
 }
 html[data-desktop-chrome="macos"] .cover-frame {
@@ -785,21 +804,26 @@ html[data-desktop-chrome="macos"] .book-card:active .cover-frame {
   transform: scale(0.975);
 }
 html[data-desktop-chrome="macos"] .card-meta {
-  margin-top: 11px;
+  margin-top: 9px;
+  gap: 2px;
 }
 html[data-desktop-chrome="macos"] .card-title {
   color: var(--text);
   font-size: 13px;
-  line-height: 1.4;
-  min-height: 2.8em;
+  line-height: 1.34;
+  min-height: 2.68em;
   font-weight: 600;
 }
 html[data-desktop-chrome="macos"] .card-sub {
-  margin-top: 4px;
+  margin-top: 0;
   font-size: 11.5px;
+  color: var(--muted);
 }
 html[data-desktop-chrome="macos"] .card-progress {
-  padding-top: 8px;
+  margin-top: 4px;
+  height: 2px;
+  padding-top: 0;
+  border-radius: 999px;
   background: var(--mac-sep);
 }
 html[data-desktop-chrome="macos"] .group-row {
@@ -2370,16 +2394,70 @@ html[data-desktop-chrome="macos"] .toast {
 /* ==========================================================================
    Cloud On-Demand Books (macOS native Apple styling, light/dark aware)
    ========================================================================== */
+html[data-desktop-chrome="macos"] .cloud-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background 120ms ease, border-color 120ms ease, transform 100ms var(--mac-ease-out), opacity 120ms ease;
+}
+html[data-desktop-chrome="macos"] .cloud-btn:hover:not(:disabled) {
+  background: var(--rail-hover);
+}
+html[data-desktop-chrome="macos"] .cloud-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+html[data-desktop-chrome="macos"] .cloud-btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+}
+html[data-desktop-chrome="macos"] .cloud-btn.primary:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+html[data-desktop-chrome="macos"] .cloud-btn.danger {
+  color: var(--mac-red);
+  border-color: rgba(255, 59, 48, 0.32);
+  background: transparent;
+}
+html[data-desktop-chrome="macos"] .cloud-btn.danger:hover:not(:disabled) {
+  background: var(--mac-red-soft);
+}
+
+html[data-desktop-chrome="macos"] .status-ribbon {
+  padding: 8px clamp(38px, 4.8vw, 68px);
+  border-bottom: 0.5px solid var(--mac-sep);
+}
+html[data-desktop-chrome="macos"] .status-ribbon.is-offline {
+  background: var(--mac-amber-soft);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .status-ribbon.is-error {
+  background: var(--mac-red-soft);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .status-ribbon.is-offline .status-ribbon-dot { background: var(--mac-amber); }
+html[data-desktop-chrome="macos"] .status-ribbon.is-error .status-ribbon-dot { background: var(--mac-red); }
+
 html[data-desktop-chrome="macos"] .card-footer {
   margin-top: 6px;
+  height: 22px;
 }
 html[data-desktop-chrome="macos"] .pill-new {
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--mac-accent-pill-fg);
 }
 html[data-desktop-chrome="macos"] .pill-local-only {
-  background: var(--surface-2);
-  color: var(--text-2);
+  background: var(--mac-seg-bg);
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .pill-uploading {
+  color: var(--accent);
 }
 html[data-desktop-chrome="macos"] .status-done,
 html[data-desktop-chrome="macos"] .status-pct {
@@ -2389,28 +2467,56 @@ html[data-desktop-chrome="macos"] .card-cloud-btn,
 html[data-desktop-chrome="macos"] .card-more-btn {
   color: #8e8e93;
 }
-html[data-desktop-chrome="macos"] .card-cloud-btn:hover,
-html[data-desktop-chrome="macos"] .card-more-btn:hover {
+html[data-desktop-chrome="macos"] .card-cloud-btn:hover {
   color: var(--accent);
+  background: var(--accent-bg);
+}
+html[data-desktop-chrome="macos"] .card-more-btn:hover {
+  color: var(--text);
   background: var(--rail-hover);
 }
-html[data-desktop-chrome="macos"] .card-cloud-btn.is-err { color: var(--mac-red, #ff3b30); }
+html[data-desktop-chrome="macos"] .card-cloud-btn.is-downloading {
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn.is-err {
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn.is-err:hover {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn.is-pin {
+  color: #8e8e93;
+  opacity: 0.72;
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn.is-pin:hover {
+  color: var(--muted);
+  background: transparent;
+}
+html[data-desktop-chrome="macos"] .card-cloud-btn .ring-track {
+  stroke: var(--mac-sep);
+}
+
 html[data-desktop-chrome="macos"] .cover-dl-overlay {
-  background: linear-gradient(180deg, rgba(28, 28, 32, 0) 0%, rgba(28, 28, 32, .72) 45%, rgba(28, 28, 32, .88) 100%);
+  background: rgba(20, 20, 26, 0.80);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
 }
 html[data-desktop-chrome="macos"] .cover-err-overlay {
-  background: rgba(40, 24, 24, .86);
-  color: #ffb4ae;
+  background: rgba(185, 28, 28, 0.88);
+  color: #ffffff;
 }
-html[data-desktop-chrome="macos"] .cloud-guide-card,
-html[data-desktop-chrome="macos"] .storage-strip {
-  background: var(--card-bg);
-  border: 0.5px solid var(--card-border);
-  box-shadow: var(--mac-card-shadow);
-}
+
 html[data-desktop-chrome="macos"] .cloud-guide-card {
-  background: linear-gradient(135deg, rgba(10, 132, 255, .08), transparent 72%), var(--card-bg);
-  border-color: rgba(10, 132, 255, .22);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%), var(--card-bg);
+  border: 0.5px solid color-mix(in srgb, var(--accent) 26%, var(--card-border));
+  box-shadow: var(--mac-card-shadow);
+  border-radius: 12px;
+}
+html[data-desktop-chrome="macos"] .storage-strip {
+  background: var(--mac-card-subtle);
+  border: 0.5px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: none;
 }
 html[data-desktop-chrome="macos"] .cloud-guide-icon,
 html[data-desktop-chrome="macos"] .storage-strip-icon {
@@ -2421,28 +2527,47 @@ html[data-desktop-chrome="macos"] .cloud-guide-title,
 html[data-desktop-chrome="macos"] .storage-strip-text strong { color: var(--text); }
 html[data-desktop-chrome="macos"] .cloud-guide-desc,
 html[data-desktop-chrome="macos"] .storage-strip-text { color: var(--muted); }
+
 html[data-desktop-chrome="macos"] .lib-menu-sep {
   height: 0.5px;
   background: var(--mac-sep);
-  margin: 4px 6px;
+  margin: 4px 8px;
 }
 html[data-desktop-chrome="macos"] .lib-menu-item .lib-menu-sub {
   color: var(--muted);
 }
-html[data-desktop-chrome="macos"] .lib-menu-item:hover .lib-menu-sub {
-  color: rgba(255, 255, 255, .86);
+html[data-desktop-chrome="macos"] .lib-menu-item:hover:not(:disabled) .lib-menu-sub {
+  color: rgba(255, 255, 255, 0.84);
 }
 html[data-desktop-chrome="macos"] .lib-menu-item.danger {
-  color: var(--mac-red, #ff3b30);
+  color: var(--mac-red);
 }
 html[data-desktop-chrome="macos"] .lib-menu-item.danger:hover:not(:disabled) {
-  background: var(--mac-red, #ff3b30);
+  background: var(--mac-red);
   color: #ffffff;
 }
 html[data-desktop-chrome="macos"] .lib-menu-item:disabled,
 html[data-desktop-chrome="macos"] .lib-menu-item.disabled {
-  opacity: .42;
+  color: #8e8e93;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
+html[data-desktop-chrome="macos"] .lib-menu-item:disabled:hover,
+html[data-desktop-chrome="macos"] .lib-menu-item.disabled:hover {
+  background: transparent;
+  color: #8e8e93;
+}
+
+html[data-desktop-chrome="macos"] .reader-loading-cover {
+  box-shadow: var(--mac-book-shadow);
+}
+html[data-desktop-chrome="macos"] .reader-loading.is-cloud-download .reader-loading-text {
+  font-family: var(--mac-font-display);
+}
+html[data-desktop-chrome="macos"] .reader-loading-bar.is-determinate {
+  background: var(--mac-sep);
+}
+
 html[data-desktop-chrome="macos"] .cloud-sheet-scrim {
   background: var(--mac-scrim);
   backdrop-filter: blur(4px);
@@ -2453,33 +2578,71 @@ html[data-desktop-chrome="macos"] .cloud-sheet {
   color: var(--text);
   border: 0.5px solid var(--card-border);
   box-shadow: var(--mac-popover-shadow);
-  border-radius: 16px;
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-radius: 14px;
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
 }
-html[data-desktop-chrome="macos"] .cloud-sheet-title { color: var(--text); }
+html[data-desktop-chrome="macos"] .sheet-cover {
+  box-shadow: var(--mac-book-shadow);
+}
+html[data-desktop-chrome="macos"] .sheet-icon-badge.warn {
+  background: var(--mac-amber-soft);
+  color: var(--mac-amber);
+}
+html[data-desktop-chrome="macos"] .sheet-icon-badge.blue {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .sheet-icon-badge.err {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .cloud-sheet-title {
+  font-family: var(--mac-font-display);
+  color: var(--text);
+}
 html[data-desktop-chrome="macos"] .cloud-sheet-desc { color: var(--muted); }
+html[data-desktop-chrome="macos"] .cloud-sheet-desc strong { color: var(--text); }
 html[data-desktop-chrome="macos"] .verify-pill {
-  color: var(--mac-green, #34c759);
-  background: var(--mac-green-soft, rgba(52, 199, 89, .14));
-  border-color: color-mix(in srgb, var(--mac-green, #34c759) 28%, transparent);
+  color: var(--text);
+  background: var(--mac-green-soft);
+}
+html[data-desktop-chrome="macos"] .verify-pill svg {
+  color: var(--mac-green);
+}
+html[data-desktop-chrome="macos"] .verify-pill.is-info {
+  background: var(--accent-bg);
+}
+html[data-desktop-chrome="macos"] .verify-pill.is-info svg {
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .cloud-sheet-foot {
+  background: var(--mac-card-subtle);
+  border-top: 0.5px solid var(--mac-sep);
 }
 html[data-desktop-chrome="macos"] .cleanup-list {
   background: var(--card-bg);
-  border-color: var(--card-border);
+  border: 0.5px solid var(--mac-sep);
 }
-html[data-desktop-chrome="macos"] .cleanup-row { border-top-color: var(--mac-sep); }
+html[data-desktop-chrome="macos"] .cleanup-row { border-top: 0.5px solid var(--mac-sep); }
 html[data-desktop-chrome="macos"] .cleanup-row-title { color: var(--text); }
 html[data-desktop-chrome="macos"] .cleanup-row-reason,
 html[data-desktop-chrome="macos"] .cleanup-row-size,
 html[data-desktop-chrome="macos"] .cleanup-section-title { color: var(--muted); }
-html[data-desktop-chrome="macos"] .sheet-check-row { color: var(--text-2); }
+html[data-desktop-chrome="macos"] .sheet-check-row { color: var(--muted); }
+html[data-desktop-chrome="macos"] .sheet-check-row input,
+html[data-desktop-chrome="macos"] .cleanup-row input {
+  accent-color: var(--accent);
+}
 html[data-desktop-chrome="macos"] .ann-cloud-tag {
-  background: var(--accent-bg);
-  color: var(--accent);
+  background: var(--mac-seg-bg);
+  color: var(--muted);
 }
 html[data-desktop-chrome="macos"] .toast-action-btn {
-  border-color: var(--mac-control-border);
-  background: var(--card-bg);
-  color: var(--text);
+  border: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+html[data-desktop-chrome="macos"] .toast-action-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
 }

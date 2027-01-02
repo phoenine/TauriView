@@ -457,6 +457,62 @@ test("hero card treats finished books as 已读完 while keeping active books in
   assert.equal(cta.textContent, "继续阅读 →");
 });
 
+test("returning from Settings to shelf restores the missing toolbar/header", () => {
+  const toggleNode = () => ({ classList: { toggle() {}, remove() {}, add() {} }, hidden: false });
+  let renderCalls = 0;
+  const ctx = vm.createContext({
+    shelfView: "books",
+    lastListView: "settings",
+    // Simulate the state left by showSettings(): full-page settings with hidden topbar.
+    topline: { hidden: true },
+    viewTitle: { hidden: true, textContent: "设置" },
+    annView: { hidden: false },
+    settingsView: { hidden: false },
+    insightView: { hidden: false },
+    libraryView: { hidden: true },
+    libActions: { hidden: true },
+    homeActions: { hidden: true },
+    filterBar: { hidden: true },
+    libFilterSeg: { hidden: true },
+    libSearchWrap: { hidden: true },
+    libSearchInput: { value: "" },
+    libQuery: "",
+    multiMode: true,
+    selectedIds: new Set(["x"]),
+    railHome: toggleNode(),
+    railBooks: toggleNode(),
+    renderShelf() { renderCalls++; },
+    document: { querySelectorAll: () => [] },
+    $: (selector) => {
+      if (selector === "#railHome") return ctx.railHome;
+      if (selector === "#railBooks") return ctx.railBooks;
+      return toggleNode();
+    },
+  });
+  run(functions("src/shared/main.ts", ["showShelfView"]), ctx);
+
+  ctx.showShelfView("books");
+  assert.equal(ctx.topline.hidden, false, "topbar must be visible after leaving Settings via sidebar/smart list");
+  assert.equal(ctx.viewTitle.hidden, false);
+  assert.equal(ctx.settingsView.hidden, true);
+  assert.equal(ctx.libraryView.hidden, false);
+  assert.equal(ctx.shelfView, "books");
+  assert.equal(renderCalls, 1);
+
+  // Also from home view.
+  ctx.topline.hidden = true;
+  ctx.viewTitle.hidden = true;
+  ctx.showShelfView("home");
+  assert.equal(ctx.topline.hidden, false);
+  assert.equal(ctx.viewTitle.hidden, false);
+  assert.equal(ctx.multiMode, false);
+  assert.equal(ctx.selectedIds.size, 0);
+
+  // Source contract: renderShelf also keeps the unified toolbar visible defensively.
+  const mainTs = read("src/shared/main.ts");
+  assert.match(mainTs, /function renderShelf\(\): void \{[\s\S]*?topline\.hidden = false;/);
+});
+
 test("POSIX source filenames retain case, spaces and literal backslashes", () => {
   const context = vm.createContext({});
   run(functions("src/macos/index.ts", ["sourceKey"]), context);

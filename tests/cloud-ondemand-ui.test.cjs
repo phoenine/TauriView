@@ -248,6 +248,11 @@ test("space optimization settings render stats, policy values, enabled controls 
     assert.equal(els.get("driveSyncSpaceBarEvictable").style.width, `${(5 / 10) * 100}%`);
     assert.equal(els.get("driveSyncSpaceBarLocalOnly").style.width, `${(1 / 10) * 100}%`);
     assert.equal(els.get("driveSyncSpaceLegend").children.length, 3);
+    for (const [idx, expectedDot] of ["sb-reading", "sb-evictable", "sb-local-only"].entries()) {
+      const item = els.get("driveSyncSpaceLegend").children[idx];
+      assert.equal(item.className, "storage-legend-item");
+      assert.ok(item.children.some((c) => String(c.className).includes(expectedDot)), `legend item ${idx} must render ${expectedDot} dot`);
+    }
     assert.equal(els.get("driveSyncCleanNowBtn").disabled, false);
     assert.match(els.get("driveSyncCleanNowBtn").textContent, /立即清理（释放 5\.0 MB）/);
 
@@ -306,8 +311,13 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
     'id="autoOffloadGuide"',
     'id="storageStrip"',
     'id="cloudSheetScrim"',
+    'id="cloudStatusRibbon"',
+    'id="libQuickCleanBtn"',
+    'id="heroEyebrow"',
     'id="multiDownload"',
     'id="multiEvict"',
+    'id="readerLoadingCover"',
+    'id="readerLoadingBar"',
     'id="readerLoadingSub"',
     'id="readerLoadingActions"',
     'id="driveSyncAutoOffloadSwitch"',
@@ -324,6 +334,14 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
     assert.ok(html.includes(id), `index.html must include ${id}`);
   }
   assert.match(html, /全部<\/button>[\s\S]*正在阅读[\s\S]*收藏[\s\S]*本机已下载[\s\S]*仅云端/);
+  assert.ok(html.includes("仅在云端"), "sidebar smart list should use prototype label 仅在云端");
+  assert.ok(html.includes("本机书库存储占用"), "settings should include 本机书库存储占用 group");
+  assert.ok(html.includes("自动优化本机存储"), "settings should include 自动优化本机存储 group");
+  assert.ok(html.includes("按需下载与网络策略"), "settings should include 按需下载与网络策略 group");
+  // Guide, strip, ribbon & reader loading text actions must use .cloud-btn rather than square icon .tb-btn
+  assert.match(html, /id="autoOffloadGuide"[\s\S]*class="cloud-btn primary" id="autoOffloadGuideEnable"/);
+  assert.match(html, /id="storageStrip"[\s\S]*class="cloud-btn primary" id="storageStripClean"/);
+  assert.match(html, /id="readerLoadingActions"[\s\S]*class="cloud-btn" id="readerLoadingBg"/);
 
   // Card redesign: wireframe cloud icon + footer/menu layout, old blue pill removed
   assert.ok(mainTs.includes("card-footer"));
@@ -344,6 +362,14 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   assert.ok(mainTs.includes("is-downloading"));
   assert.ok(mainTs.includes("is-err"));
   assert.ok(mainTs.includes("shouldShowAutoOffloadGuide"));
+  assert.ok(mainTs.includes("cloud-sheet-body"));
+  assert.ok(mainTs.includes("sheet-cover"));
+  assert.ok(mainTs.includes("sheet-icon-badge"));
+  assert.ok(mainTs.includes("is-cloud-download"));
+  assert.ok(mainTs.includes("is-determinate"));
+  assert.ok(mainTs.includes("showNoticeToast"));
+  assert.match(mainTs, /className = `cloud-btn\$\{opts\.primary/);
+  assert.match(mainTs, /label:\s*"从所有设备删除（保留批注）",\s*danger:\s*true/);
 
   // Settings UI references all controls and stats
   for (const marker of [
@@ -363,20 +389,30 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
 
   // Shared + platform CSS: cloud card/sheet/storage styles, macOS overrides scoped in platform dir
   for (const marker of [
+    ".cloud-btn",
+    ".status-ribbon",
     ".card-cloud-btn",
     ".card-footer",
     ".cloud-sheet",
+    ".cloud-sheet-body",
+    ".cloud-sheet-foot",
     ".cloud-guide-card",
     ".storage-strip",
     ".verify-pill",
     ".cleanup-list",
     ".safety-card",
     ".ann-cloud-tag",
+    ".reader-loading.is-cloud-download",
+    ".reader-loading-bar.is-determinate",
   ]) {
     assert.ok(styles.includes(marker), `shared styles must define ${marker}`);
   }
+  assert.ok(nativeCss.includes('html[data-desktop-chrome="macos"] .cloud-btn'));
   assert.ok(nativeCss.includes('html[data-desktop-chrome="macos"] .card-cloud-btn'));
   assert.ok(nativeCss.includes('html[data-desktop-chrome="macos"] .cloud-sheet'));
+  assert.match(nativeCss, /html\[data-desktop-chrome="macos"\] \.card-progress\s*\{[^}]*height:\s*2px;[^}]*padding-top:\s*0;/);
+  assert.ok(settingsCss.includes("--mac-amber:"));
+  assert.ok(settingsCss.includes("--mac-purple:"));
   assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .space-total'));
   assert.ok(settingsCss.includes('html[data-platform="macos"] #settingsBody .safety-card'));
   assert.ok(!styles.includes('data-desktop-chrome="macos"'), "shared styles must not leak macOS scoping");

@@ -131,15 +131,20 @@ function renderSpaceSummary(summary: {
   const legend = el<HTMLElement>("driveSyncSpaceLegend");
   if (legend) {
     legend.replaceChildren();
-    const parts = [
-      `在读与固定保留 ${formatBytesCompact(summary.readingBytes)}`,
-      `非在读可释放 ${formatBytesCompact(summary.evictableBytes)} (${summary.evictable.length} 本)`,
-      `本机唯一副本/待传 ${formatBytesCompact(summary.localOnlyBytes)}`,
+    const parts: Array<{ cls: string; text: string }> = [
+      { cls: "sb-reading", text: `在读与固定保留 ${formatBytesCompact(summary.readingBytes)}` },
+      { cls: "sb-evictable", text: `非在读可释放 ${formatBytesCompact(summary.evictableBytes)} (${summary.evictable.length} 本)` },
+      { cls: "sb-local-only", text: `本机唯一副本/待传 ${formatBytesCompact(summary.localOnlyBytes)}` },
     ];
-    for (const text of parts) {
+    for (const part of parts) {
       const span = document.createElement("span");
       span.className = "storage-legend-item";
-      span.textContent = text;
+      const dot = document.createElement("i");
+      dot.className = `sb-dot ${part.cls}`;
+      dot.setAttribute("aria-hidden", "true");
+      const label = document.createElement("span");
+      label.textContent = part.text;
+      span.append(dot, label);
       legend.appendChild(span);
     }
   }

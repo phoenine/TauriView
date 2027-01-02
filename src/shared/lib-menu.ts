@@ -4,9 +4,13 @@ export interface LibMenuEntry {
   label: string;
   on: boolean;
   run: () => void;
+  /** Optional trusted static inline SVG icon (14x14 outline). */
+  icon?: string;
   disabled?: boolean;
-  /** Secondary right-side hint, e.g. size or disabled reason. */
+  /** Secondary right-side hint, e.g. size or short status. */
   sub?: string;
+  /** Optional full hover tooltip (e.g. detailed disabled reason). */
+  tooltip?: string;
   danger?: boolean;
   separator?: boolean;
 }
@@ -128,14 +132,23 @@ export function openLibMenu(
     const item = document.createElement("button");
     item.className = `lib-menu-item${entry.on ? " on" : ""}${entry.danger ? " danger" : ""}${entry.disabled ? " disabled" : ""}`;
     item.type = "button";
-    if (entry.disabled) {
-      item.disabled = true;
-      if (entry.sub) item.title = entry.sub;
+    if (entry.disabled) item.disabled = true;
+    if (entry.tooltip) item.title = entry.tooltip;
+    else if (entry.disabled && entry.sub) item.title = entry.sub;
+    const main = document.createElement("span");
+    main.className = "lib-menu-main";
+    if (entry.icon) {
+      const ico = document.createElement("span");
+      ico.className = "lib-menu-ico";
+      ico.setAttribute("aria-hidden", "true");
+      ico.innerHTML = entry.icon;
+      main.appendChild(ico);
     }
     const label = document.createElement("span");
     label.className = "lib-menu-label";
     label.textContent = entry.label;
-    item.appendChild(label);
+    main.appendChild(label);
+    item.appendChild(main);
     if (entry.sub) {
       const sub = document.createElement("span");
       sub.className = "lib-menu-sub";
@@ -161,7 +174,7 @@ export function openLibMenu(
   libMenu.style.minWidth = opts.wide
     ? "300px"
     : opts.point
-      ? "196px"
+      ? "224px"
       : `${Math.max(172, Math.round(r.width))}px`;
   libMenu.hidden = false;
   menuAnchor = anchor;
