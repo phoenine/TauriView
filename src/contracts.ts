@@ -61,6 +61,7 @@ export interface DesktopPlatform {
   fallbackFonts: string[];
   sourceKey(path: string): string;
   fullscreenShortcut: string;
+  saveNoteShortcut: string;
   appearance?: AppearanceController;
   toggleSidebar?(): boolean;
   updateTitle?(text: string): void;

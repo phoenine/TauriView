@@ -10,7 +10,9 @@ Windows 和 macOS 使用一套阅读业务代码。前端与 Rust 端都按职�
 
 ## 依赖方向
 
-- [src/contracts.ts](../src/contracts.ts) 定义窗口、菜单、朗读和阅读器接口。[src/platform.ts](../src/platform.ts) 选择实现。共享业务只调用接口，不自行识别系统或 WebView。
+- [src/contracts.ts](../src/contracts.ts) 定义窗口、菜单、朗读和阅读器接口。共享业务通过 [src/platform.ts](../src/platform.ts) 使用这些接口，不自行识别系统或 WebView。
+- [Vite 配置](../vite.config.ts) 根据 Tauri 提供的 `TAURI_ENV_PLATFORM` 把 `@desktop` 解析到目标平台的 `index.ts`。桌面构建只加载对应平台的模块。Windows 标题栏和 macOS 侧栏按钮、快捷键提示及听书样式由各自的适配层提供。
+- 未指定桌面目标的浏览器开发和构建使用 [src/browser.ts](../src/browser.ts)，默认使用自绘标题栏、开发语音桥及沙箱 iframe 选区和布局兼容处理，不检测系统或浏览器标识。`npm run typecheck` 通过该入口检查两端的接口兼容性。
 - [src-tauri/src/lib.rs](../src-tauri/src/lib.rs) 按编译目标选择平台，注册共享命令和目标平台命令。各平台提供自己的初始化和事件处理。macOS 不编译 Windows 语音进程。
 - 共享业务决定操作结果。以打开书籍为例，Finder 事件由 macOS 层转换成本地路径，和命令行文件一起进入共享队列。导入、查重、进度恢复都由同一套逻辑处理。
 - 阅读器统一计算位置和持久化进度。macOS 层通过阅读器接口等待 WebKit 排版稳定、补充选区事件，保留 EPUB 脚本隔离。
@@ -20,4 +22,4 @@ Windows 和 macOS 使用一套阅读业务代码。前端与 Rust 端都按职�
 
 修改阅读、批注或存储时，优先修改共享层并覆盖两端。新增系统能力时，先明确共享代码需要调用的接口，再在平台目录实现。只在单个平台可用的可选能力可省略另一端的实现。
 
-`npm test` 包含[分层检查](../tests/platform.test.cjs)，检查跨目录依赖并分别构建两个目标的前端，验证窗口、菜单和语音实现的选择。原生窗口、系统 API 和安装包需在对应系统验证，详见[构建说明](build.md)。
+`npm test` 包含[分层检查](../tests/platform.test.cjs)，分别检查两个桌面目标加载的模块和输出的 HTML、CSS、JavaScript，防止引入另一端的窗口、菜单和语音实现。两条 CI 工作流都保留全仓类型检查和双端测试。原生窗口、系统 API 和安装包需在对应系统验证，详见[构建说明](build.md)。

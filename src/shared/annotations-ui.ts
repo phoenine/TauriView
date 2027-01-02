@@ -1,9 +1,4 @@
-/**
- * 标注 / 书签面板（仿 Aquile）
- *
- * 同一张浅色纸卡承载高亮、笔记、书签三类：顶部可筛选、可切时间排序，
- * 右上「+」在当前阅读位置加书签。选中文字后的浮动色板逻辑保持独立。
- */
+/** 阅读器左侧书签与右侧标注浮卡，选区工具栏独立于面板。 */
 import {
   Highlight,
   Bookmark,
@@ -112,28 +107,65 @@ export function annOnHover(hit: { id: string; rect: { left: number; top: number;
 const panel = $<HTMLElement>("#annPanel");
 const list = $<HTMLElement>("#annList");
 const emptyBox = $<HTMLElement>("#marksEmpty");
+const emptyTitle = document.getElementById("marksEmptyTitle");
 const emptyText = $<HTMLElement>("#marksEmptyText");
+const emptyAddBtn = document.getElementById("marksEmptyAdd") as HTMLButtonElement | null;
 const filterLabel = $<HTMLElement>("#marksFilterLabel");
-const filterMenu = $<HTMLElement>("#marksMenu");
+const countPill = document.getElementById("marksCountPill");
+const substrip = document.getElementById("marksSubstrip");
+const marksSeg = document.getElementById("marksSeg");
 const annCount = $<HTMLElement>("#annCount");
 const bmCount = $<HTMLElement>("#bmCount");
 
-const FILTER_TEXT: Record<Filter, string> = { all: "标注与笔记", hl: "只看高亮", note: "只看笔记", bm: "书签" };
-/** 面板有两种入口：标注（高亮+笔记）与书签，两者不混排、菜单也不互通 */
+const FILTER_TEXT: Record<Filter, string> = { all: "标注与笔记", hl: "标注与笔记", note: "标注与笔记", bm: "书签" };
+/** 面板有两种入口：标注（右侧浮卡）与书签（左侧浮卡），两者不混排 */
 type PanelScope = "marks" | "bm";
 let scope: PanelScope = "marks";
+let inlineEditId: string | null = null;
+let inlineEditColor = "1";
 
-/** 筛选菜单只列出当前入口对应的选项 */
+function hasCurrentBookmark(): boolean {
+  const cfi = ctx?.handle()?.cfi?.();
+  if (!cfi) return false;
+  return bookmarks.some((b) => !b.sync?.pending && b.cfi === cfi);
+}
+
+/** 同步头部按钮、分段筛选和左右停靠 */
 function syncFilterMenu(): void {
-  for (const btn of Array.from(filterMenu.querySelectorAll<HTMLElement>("button"))) {
-    btn.hidden = btn.dataset.scope !== scope;
+  panel.dataset.scope = scope;
+  const sort = $("#marksSort");
+  const alternate = scope === "bm" ? sortBookmarksByProgress : !sortDesc;
+  sort.classList.toggle("on", alternate);
+  sort.setAttribute("aria-pressed", String(alternate));
+  sort.title = scope === "bm"
+    ? (alternate ? "按添加时间排序" : "按阅读进度排序")
+    : (alternate ? "最新在前" : "最早在前");
+  panel.setAttribute("aria-label", scope === "bm" ? "书签" : "标注与笔记");
+  if (substrip) substrip.hidden = scope !== "marks";
+  if (marksSeg) {
+    for (const btn of Array.from(marksSeg.querySelectorAll<HTMLButtonElement>("button"))) {
+      const on = btn.dataset.filter === filter;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-selected", String(on));
+    }
   }
-  // 标注入口给「只看收藏」，书签入口给「加书签」，两者不共存
   const favBtn = document.getElementById("marksFav");
   const addBtn = document.getElementById("marksAdd");
-  if (favBtn) favBtn.hidden = scope !== "marks";
-  if (addBtn) addBtn.hidden = scope !== "bm";
-  if (favBtn) favBtn.classList.toggle("on", favOnly);
+  if (favBtn) {
+    favBtn.hidden = scope !== "marks";
+    favBtn.classList.toggle("on", favOnly);
+    favBtn.classList.toggle("star-on", favOnly);
+    favBtn.setAttribute("aria-pressed", String(favOnly));
+  }
+  if (addBtn) {
+    addBtn.hidden = scope !== "bm";
+    if (scope === "bm") {
+      const saved = hasCurrentBookmark();
+      addBtn.classList.toggle("is-saved", saved);
+      addBtn.textContent = saved ? "✓ 已标记" : "+ 记书签";
+      addBtn.title = saved ? "移除当前页书签" : "在当前位置加书签";
+    }
+  }
 }
 
 let ctx: AnnCtx | null = null;
@@ -144,6 +176,7 @@ let filter: Filter = "all";
 /** 标注视图：只看收藏的条目（星标按钮切换） */
 let favOnly = false;
 let sortDesc = true;
+let sortBookmarksByProgress = false;
 type PendingSelection = Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { anchor?: Anchor };
 let pending: PendingSelection | null = null;
 /** 浮动工具栏当前对应的已有高亮 id（点击已有高亮时有值，新选区时为 null） */
@@ -185,7 +218,6 @@ export function annClear(): void {
   hideBar();
   hideNote();
   panel.hidden = true;
-  filterMenu.hidden = true;
   renderCount();
 }
 
@@ -198,9 +230,9 @@ export function annCurrentFilter(): Filter {
 export function annOpen(next?: Filter): void {
   if (next) filter = next;
   scope = filter === "bm" ? "bm" : "marks";
-  if (scope === "marks") favOnly = false;
+  favOnly = false;
+  inlineEditId = null;
   filterLabel.textContent = FILTER_TEXT[filter];
-  syncFilterMenu();
   ctx?.onPanelOpen?.();
   panel.hidden = false;
   render();
@@ -208,8 +240,8 @@ export function annOpen(next?: Filter): void {
 }
 
 export function annClosePanel(): void {
+  inlineEditId = null;
   panel.hidden = true;
-  filterMenu.hidden = true;
 }
 
 /** 自动关闭阅读内所有标注/查词/AI 浮层与弹窗（点击正文或切页时调用） */
@@ -220,8 +252,8 @@ export function annDismissPopups(): void {
     hideNote();
     editing = null;
   }
+  inlineEditId = null;
   panel.hidden = true;
-  filterMenu.hidden = true;
   closeReadingAi();
   closeDictionary();
 }
@@ -298,14 +330,24 @@ function hideBar(): void {
 
 function hideNote(): void {
   noteBox.hidden = true;
+  inlineEditId = null;
 }
 
 function renderCount(): void {
-  // 标注按钮只数高亮/笔记，书签按钮单独数
-  annCount.textContent = String(highlights.length);
-  annCount.hidden = highlights.length === 0;
-  bmCount.textContent = String(bookmarks.length);
-  bmCount.hidden = bookmarks.length === 0;
+  // 标注按钮只数高亮/笔记，书签按钮单独数；超 99 简写 99+ 保持克制
+  const annTotal = highlights.length;
+  const bmTotal = bookmarks.length;
+  annCount.textContent = annTotal > 99 ? "99+" : String(annTotal);
+  annCount.hidden = annTotal === 0;
+  document.getElementById("annBtn")?.classList.toggle("has-count", annTotal > 0);
+  const annBtnEl = document.getElementById("annBtn");
+  if (annBtnEl) annBtnEl.title = annTotal > 0 ? `标注与笔记（${annTotal}）` : "标注与笔记";
+
+  bmCount.textContent = bmTotal > 99 ? "99+" : String(bmTotal);
+  bmCount.hidden = bmTotal === 0;
+  document.getElementById("bmBtn")?.classList.toggle("has-count", bmTotal > 0);
+  const bmBtnEl = document.getElementById("bmBtn");
+  if (bmBtnEl) bmBtnEl.title = bmTotal > 0 ? `书签（${bmTotal}）` : "书签";
 }
 
 function baseRevIdsFor(h: Highlight): string[] {
@@ -380,10 +422,12 @@ async function toggleBookmarkHere(): Promise<void> {
   if (!handle || !bookId) return;
   const cfi = handle.cfi();
   if (!cfi) return;
+  const owner = bookId;
   const exist = bookmarks.find((b) => !b.sync?.pending && b.cfi === cfi);
   try {
     if (exist) {
-      await removeBookmark(bookId, exist.id, []);
+      await removeBookmark(owner, exist.id, []);
+      if (bookId !== owner) return;
       bookmarks = bookmarks.filter((b) => b.id !== exist.id);
     } else {
       const anchor = handle.capturePointAnchor?.();
@@ -391,7 +435,8 @@ async function toggleBookmarkHere(): Promise<void> {
         showActionError(new Error("无法采集当前书签锚点，请稍后重试。"));
         return;
       }
-      const added = await addBookmark(bookId, anchor);
+      const added = await addBookmark(owner, anchor);
+      if (bookId !== owner) return;
       const idx = bookmarks.findIndex((b) => b.id === added.id);
       if (idx >= 0) bookmarks[idx] = added;
       else bookmarks.push(added);
@@ -438,31 +483,37 @@ function clearSelection(): void {
 }
 
 const ICON_PATH = {
-  highlight: '<path d="M4 17.5 12.2 9.3l2.5 2.5L6.5 20H4zM15.4 6.1l2.5 2.5-1.6 1.6-2.5-2.5z"/>',
-  note: '<path d="M4 4h16v12l-4 4H4zm2 2v10h8l3-3V6z"/>',
-  bookmark: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1z"/>',
-  all: '<path d="M5 4h14v3H5zm0 6h14v3H5zm0 6h9v3H5z"/>',
+  highlight: '<path d="m14.5 5.5 4 4L9 19H5v-4l9.5-9.5zM12.5 7.5l4 4"/>',
+  note: '<path d="M5.5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.2V17A1.5 1.5 0 0 1 4 15.5V6a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8.5 9.2h7M8.5 12.6h4.8"/>',
+  bookmark: '<path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-3.8L5.5 20V5.5a1 1 0 0 1 1-1z"/>',
+  all: '<path d="M5.5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.2V17A1.5 1.5 0 0 1 4 15.5V6a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8.5 9.2h7M8.5 12.6h4.8"/>',
 };
 
 const ICON = {
-  highlight: '<svg viewBox="0 0 24 24"><path d="M4 17.5 12.2 9.3l2.5 2.5L6.5 20H4zM15.4 6.1l2.5 2.5-1.6 1.6-2.5-2.5z"/></svg>',
-  note: '<svg viewBox="0 0 24 24"><path d="M4 4h16v12l-4 4H4zm2 2v10h8l3-3V6z"/></svg>',
-  bookmark: '<svg viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="m15.2 5.2 3.6 3.6L9.4 18.2 5 19l.8-4.4 9.4-9.4z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="m12 4 2.4 5 5.5.8-4 3.8.9 5.5L12 16.5l-4.8 2.6.9-5.5-4-3.8 5.5-.8z"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>',
+  bookmark: '<svg viewBox="0 0 24 24"><path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-3.8L5.5 20V5.5a1 1 0 0 1 1-1z"/></svg>',
 };
 
-/** 列表里的时间用日期（Aquile 的写法：2026/10/22） */
+/** 列表里的时间用日期（2026/10/22） */
 function ymd(ts: number): string {
   const d = new Date(ts);
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 function render(): void {
+  syncFilterMenu();
+  const draft = inlineEditId ? list.querySelector<HTMLTextAreaElement>(".mark-editor textarea") : null;
   list.innerHTML = "";
   const rows: { at: number; build: () => HTMLElement }[] = [];
 
   // 标注视图（全部/高亮/笔记）里不放书签；书签只在书签视图出现
   if (filter === "bm") {
-    for (const b of bookmarks) rows.push({ at: b.createdAt, build: () => bookmarkRow(b) });
+    for (const b of bookmarks) {
+      const at = sortBookmarksByProgress ? percentOf(b.cfi, b.percent) : -b.createdAt;
+      rows.push({ at, build: () => bookmarkRow(b) });
+    }
   } else {
     for (const h of highlights) {
       const isNote = Boolean(h.note) || h.sync?.conflict?.kind === "note-diverged"
@@ -470,57 +521,266 @@ function render(): void {
       if (filter === "note" && !isNote) continue;
       if (filter === "hl" && isNote) continue;
       if (favOnly && !h.fav) continue;
-      rows.push({ at: h.createdAt, build: () => highlightRow(h, isNote) });
+      rows.push({ at: h.createdAt, build: () => highlightRow(h) });
     }
   }
 
-  rows.sort((a, b) => (sortDesc ? b.at - a.at : a.at - b.at));
+  rows.sort((a, b) => filter !== "bm" && sortDesc ? b.at - a.at : a.at - b.at);
   for (const r of rows) list.appendChild(r.build());
+  const editor = list.querySelector<HTMLTextAreaElement>(".mark-editor textarea");
+  if (!editor) inlineEditId = null;
+  if (editor) {
+    if (draft && draft.dataset.id === editor.dataset.id) editor.value = draft.value;
+    const resize = () => {
+      editor.style.height = "auto";
+      editor.style.height = (editor.scrollHeight + 2) + "px";
+    };
+    resize();
+    editor.addEventListener("input", resize);
+  }
+
+  if (countPill) {
+    const total = filter === "bm" ? bookmarks.length : rows.length;
+    countPill.textContent = String(total);
+    countPill.hidden = total === 0;
+  }
 
   emptyBox.hidden = rows.length > 0;
-  // 空状态图标跟着筛选走，别让「笔记」也显示一枚书签
   const emptyIcon = emptyBox.querySelector("svg");
   if (emptyIcon) emptyIcon.innerHTML = filter === "bm" ? ICON_PATH.bookmark : filter === "note" ? ICON_PATH.note : filter === "hl" ? ICON_PATH.highlight : ICON_PATH.all;
-  emptyText.textContent =
-    favOnly
+  if (emptyTitle) {
+    emptyTitle.textContent = favOnly
       ? "还没有收藏的标注"
       : filter === "bm"
-      ? "在此处查找书签"
-      : filter === "note"
-        ? "还没有笔记"
-        : filter === "hl"
-          ? "还没有高亮"
-          : "还没有标注。选中文字即可高亮或写笔记。";
+        ? "还没有书签"
+        : filter === "note"
+          ? "还没有笔记"
+          : filter === "hl"
+            ? "还没有高亮"
+            : "还没有标注";
+  }
+  emptyText.textContent =
+    favOnly
+      ? "点击标注卡片右上角的星标即可加入收藏。"
+      : filter === "bm"
+        ? "点击下方按钮，随时标记当前阅读位置。"
+        : filter === "note"
+          ? "在正文中选中文字并点击「添加批注」，写下你的思考。"
+          : filter === "hl"
+            ? "在正文中选中文字并选择颜色，即可添加高亮。"
+            : "在正文中选中文字，即可添加多色高亮或写下你的想法。";
+  if (emptyAddBtn) emptyAddBtn.hidden = filter !== "bm";
 }
 
-function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
+function highlightRow(h: Highlight): HTMLElement {
+  const isEditing = inlineEditId === h.id && !h.sync?.conflict;
   const li = document.createElement("li");
-  li.className = `mark-row${h.sync?.conflict ? " has-conflict" : ""}${h.sync?.pending ? " is-pending" : ""}`;
+  li.className = `mark-row is-annotation${h.sync?.conflict ? " has-conflict" : ""}${h.sync?.pending ? " is-pending" : ""}${isEditing ? " is-editing" : ""}`;
   li.dataset.color = h.color || "1";
-  li.style.setProperty("--mark-c", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
-
-  const badge = document.createElement("span");
-  badge.className = "mark-badge";
-  badge.style.setProperty("--c", isNote ? "#ffd54a" : HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
-  badge.innerHTML = isNote ? ICON.note : ICON.highlight;
-
-  const body = document.createElement("div");
-  body.className = "mark-body";
-
-  const text = document.createElement("div");
-  text.className = "mark-text";
-  text.textContent = h.text;
-  body.appendChild(text);
 
   const stop = (fn: () => void) => (e: MouseEvent) => { e.stopPropagation(); fn(); };
 
-  if (h.note) {
+  /* 顶部独立标题与右上角操作组（绝不挤压摘录与批注宽度） */
+  const head = document.createElement("div");
+  head.className = "mark-head";
+
+  const fullChapter = ctx?.chapterPath(h.chapter) || "";
+  const chapWrap = document.createElement("span");
+  chapWrap.className = "mark-head-chap";
+  const dot = document.createElement("span");
+  dot.className = "mark-head-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const chap = document.createElement("span");
+  chap.className = "mark-chap";
+  chap.textContent = fullChapter || "正文";
+  chapWrap.append(dot, chap);
+
+  const actGroup = document.createElement("div");
+  actGroup.className = "mark-actions";
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = `mark-act edit${isEditing ? " is-on" : ""}`;
+  editBtn.title = isEditing ? "取消编辑" : "编辑批注";
+  editBtn.setAttribute("aria-label", isEditing ? "取消编辑" : "编辑批注");
+  editBtn.innerHTML = ICON.edit;
+  editBtn.addEventListener("click", stop(() => {
+    if (h.sync?.conflict) {
+      openNote(h);
+      return;
+    }
+    if (inlineEditId === h.id) {
+      inlineEditId = null;
+    } else {
+      inlineEditId = h.id;
+      inlineEditColor = h.color || "1";
+    }
+    render();
+    if (inlineEditId === h.id) {
+      const ta = list.querySelector<HTMLTextAreaElement>(".mark-editor textarea");
+      ta?.focus();
+    }
+  }));
+
+  const star = document.createElement("button");
+  star.type = "button";
+  star.className = `mark-act star mark-star${h.fav ? " on is-fav" : ""}`;
+  star.title = h.fav ? "取消收藏" : "收藏这条标注";
+  star.setAttribute("aria-label", h.fav ? "取消收藏" : "收藏这条标注");
+  star.innerHTML = ICON.star;
+  // 收藏写入也是一条修订，冲突未解决时不能隐式合并多个版本。
+  star.disabled = Boolean(h.sync?.conflict) || isEditing;
+  star.setAttribute("aria-pressed", String(Boolean(h.fav)));
+  star.addEventListener("click", stop(() => {
+    if (!bookId) return;
+    const target = highlights.find((x) => x.id === h.id);
+    if (!target || target.sync?.conflict || star.disabled) return;
+    star.disabled = true;
+    const owner = bookId;
+    const nextFav = !target.fav;
+    void editAnnotation(bookId, target.id, { fav: nextFav }, baseRevIdsFor(target)).then((updated) => {
+      if (bookId !== owner) return;
+      replaceHighlight(updated, target.id);
+      ctx?.handle()?.addHighlight(updated);
+      if (!panel.hidden) render();
+    }).catch(showActionError).finally(() => { star.disabled = false; });
+  }));
+
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "mark-act danger mark-del";
+  del.title = "删除标注";
+  del.setAttribute("aria-label", "删除标注");
+  del.innerHTML = ICON.close;
+  del.addEventListener("click", stop(() => {
+    if (!bookId) return;
+    if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
+    const owner = bookId;
+    void deleteAnnotation(owner, h.id, baseRevIdsFor(h)).then(() => {
+      if (bookId !== owner) return;
+      if (inlineEditId === h.id) inlineEditId = null;
+      highlights = highlights.filter((x) => x.id !== h.id);
+      ctx?.handle()?.removeHighlight(h);
+      renderCount();
+      if (!panel.hidden) render();
+    }).catch(showActionError);
+  }));
+
+  actGroup.append(editBtn, star, del);
+  head.append(chapWrap, actGroup);
+  li.appendChild(head);
+
+  /* 摘录正文：左侧 3px 色条 + 全宽完整摘录（绝不省略） */
+  const bar = document.createElement("span");
+  bar.className = "mark-bar";
+  bar.setAttribute("aria-hidden", "true");
+  const text = document.createElement("div");
+  text.className = "mark-text";
+  text.textContent = h.text;
+  li.append(bar, text);
+
+  /* 完整 Markdown 批注（非内联编辑态显示） */
+  if (h.note && !isEditing) {
     const note = document.createElement("div");
     note.className = "mark-note";
-    renderNoteMarkdown(note, h.note);
-    body.appendChild(note);
+    const noteBody = document.createElement("div");
+    noteBody.className = "mark-note-body";
+    renderNoteMarkdown(noteBody, h.note);
+    note.appendChild(noteBody);
+    note.title = "点击编辑批注";
+    note.addEventListener("click", stop(() => {
+      editBtn.click();
+    }));
+    li.appendChild(note);
   }
 
+  /* 卡片内联编辑区 */
+  if (isEditing) {
+    const editor = document.createElement("div");
+    editor.className = "mark-editor";
+    editor.addEventListener("click", (e) => e.stopPropagation());
+
+    const ta = document.createElement("textarea");
+    ta.dataset.id = h.id;
+    ta.setAttribute("aria-label", "编辑批注");
+    ta.placeholder = "写下你的想法（支持 Markdown）…";
+    ta.value = h.note ?? "";
+
+    const saveInline = () => {
+      if (!bookId || saveBtn.disabled) return;
+      const owner = bookId;
+      saveBtn.disabled = true;
+      const value = ta.value.trim() || undefined;
+      const nextColor = inlineEditColor || h.color;
+      const targetId = h.id;
+      const base = baseRevIdsFor(h);
+      void editAnnotation(owner, targetId, { note: value, color: nextColor }, base).then((updated) => {
+        if (bookId !== owner) return;
+        if (inlineEditId === targetId) inlineEditId = null;
+        replaceHighlight(updated, targetId);
+        ctx?.handle()?.addHighlight(updated);
+        renderCount();
+        if (!panel.hidden) render();
+      }).catch(showActionError).finally(() => { saveBtn.disabled = false; });
+    };
+
+    ta.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        saveInline();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        inlineEditId = null;
+        render();
+      }
+    });
+
+    const barRow = document.createElement("div");
+    barRow.className = "mark-editor-bar";
+    const dots = document.createElement("div");
+    dots.className = "color-dots";
+    for (const [cid, hex] of Object.entries(HIGHLIGHT_COLORS)) {
+      const cbtn = document.createElement("button");
+      cbtn.type = "button";
+      cbtn.className = `color-dot${inlineEditColor === cid ? " on" : ""}`;
+      cbtn.style.background = hex;
+      cbtn.title = "切换高亮颜色 " + cid;
+      cbtn.setAttribute("aria-pressed", String(inlineEditColor === cid));
+      cbtn.addEventListener("click", () => {
+        inlineEditColor = cid;
+        li.dataset.color = cid;
+        for (const d of dots.querySelectorAll("button")) {
+          d.classList.toggle("on", d === cbtn);
+          d.setAttribute("aria-pressed", String(d === cbtn));
+        }
+      });
+      dots.appendChild(cbtn);
+    }
+
+    const btns = document.createElement("div");
+    btns.className = "mark-editor-btns";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn-sm";
+    cancelBtn.textContent = "取消";
+    cancelBtn.addEventListener("click", () => {
+      inlineEditId = null;
+      render();
+    });
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn-sm primary";
+    saveBtn.textContent = "保存";
+    saveBtn.addEventListener("click", saveInline);
+    btns.append(cancelBtn, saveBtn);
+
+    barRow.append(dots, btns);
+    editor.append(ta, barRow);
+    li.appendChild(editor);
+  }
+
+  /* 跨设备同步冲突 */
   if (h.sync?.conflict) {
     const conflict = h.sync.conflict;
     const box = document.createElement("div");
@@ -604,9 +864,10 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
       }, "danger");
     }
     box.appendChild(actions);
-    body.appendChild(box);
+    li.appendChild(box);
   }
 
+  /* 跨版本待重定位 */
   if (h.sync?.pending) {
     const box = document.createElement("div");
     box.className = "mark-pending";
@@ -656,60 +917,23 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
       addAction("稍后再说", () => hideNote());
     }
     box.appendChild(actions);
-    body.appendChild(box);
+    li.appendChild(box);
   }
 
-  const sub = document.createElement("div");
-  sub.className = "mark-sub";
-  sub.textContent = ctx?.chapterPath(h.chapter) || "—";
-  body.appendChild(sub);
-
-  const time = document.createElement("div");
+  /* 安静底栏：仅日期 + 进度百分比 */
+  const foot = document.createElement("div");
+  foot.className = "mark-foot";
+  const time = document.createElement("span");
   time.className = "mark-time";
   time.textContent = ymd(h.createdAt);
-  body.appendChild(time);
-
   const pct = document.createElement("span");
   pct.className = "mark-pct";
-  pct.textContent = `${Math.round(percentOf(h.cfi, h.percent) * 100)} %`;
+  pct.textContent = `${Math.round(percentOf(h.cfi, h.percent) * 100)}%`;
+  foot.append(time, pct);
+  li.appendChild(foot);
 
-  const star = document.createElement("button");
-  star.className = `mark-star${h.fav ? " on" : ""}`;
-  star.title = h.fav ? "取消收藏" : "收藏这条标注";
-  star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
-  star.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!bookId) return;
-    const target = highlights.find((x) => x.id === h.id);
-    if (!target) return;
-    const nextFav = !target.fav;
-    void editAnnotation(bookId, target.id, { fav: nextFav }, baseRevIdsFor(target)).then((updated) => {
-      replaceHighlight(updated, target.id);
-      ctx?.handle()?.addHighlight(updated);
-      if (favOnly) { if (!panel.hidden) render(); return; }
-      star.classList.toggle("on", Boolean(updated.fav));
-      star.title = updated.fav ? "取消收藏" : "收藏这条标注";
-    }).catch(showActionError);
-  });
-
-  const del = document.createElement("button");
-  del.className = "mark-del";
-  del.title = "删除";
-  del.textContent = "✕";
-  del.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!bookId) return;
-    if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
-    void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
-      highlights = highlights.filter((x) => x.id !== h.id);
-      ctx?.handle()?.removeHighlight(h);
-      renderCount();
-      if (!panel.hidden) render();
-    }).catch(showActionError);
-  });
-
-  li.append(badge, body, pct, star, del);
   li.addEventListener("click", () => {
+    if (isEditing) return;
     if (h.sync?.pending || h.sync?.conflict) {
       openNote(h);
       return;
@@ -723,57 +947,72 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
 
 function bookmarkRow(b: Bookmark): HTMLElement {
   const li = document.createElement("li");
-  li.className = "mark-row";
-
-  const badge = document.createElement("span");
-  badge.className = "mark-badge";
-  badge.style.setProperty("--c", "#1a73e8");
-  badge.innerHTML = ICON.bookmark;
-
-  const body = document.createElement("div");
-  body.className = "mark-body";
+  li.className = "mark-row is-bookmark";
 
   const pctValue = Math.round(percentOf(b.cfi, b.percent) * 100);
+  const fullChapter = ctx?.chapterPath(b.chapter) || "此处书签";
 
-  const text = document.createElement("div");
-  text.className = "mark-text";
-  text.textContent = ctx?.chapterPath(b.chapter) || "此处书签";
-  body.appendChild(text);
+  const head = document.createElement("div");
+  head.className = "bm-head";
 
-  const sub = document.createElement("div");
-  sub.className = "mark-sub";
-  sub.textContent = b.sync?.pending
-    ? `待定位 · ${reasonLabel(b.sync.pendingReason)}`
-    : `读到 ${pctValue}%`;
-  body.appendChild(sub);
-
-  if (b.sync?.deleteConflict) {
-    const warn = document.createElement("div");
-    warn.className = "mark-conflict";
-    warn.textContent = "另一设备曾删除这个书签，已保留。再次删除将覆盖该删除记录。";
-    body.appendChild(warn);
-  }
-
-  const time = document.createElement("div");
-  time.className = "mark-time";
-  time.textContent = ymd(b.createdAt);
-  body.appendChild(time);
+  const headLeft = document.createElement("div");
+  headLeft.className = "bm-head-left";
+  const ico = document.createElement("span");
+  ico.className = "bm-ico";
+  ico.setAttribute("aria-hidden", "true");
+  ico.innerHTML = ICON.bookmark;
+  const title = document.createElement("span");
+  title.className = "bm-title";
+  title.textContent = fullChapter;
+  headLeft.append(ico, title);
 
   const del = document.createElement("button");
-  del.className = "mark-del";
+  del.type = "button";
+  del.className = "bm-del mark-del";
   del.title = "删除书签";
-  del.textContent = "✕";
+  del.setAttribute("aria-label", "删除书签");
+  del.innerHTML = ICON.close;
   del.addEventListener("click", (e) => {
     e.stopPropagation();
     if (!bookId) return;
-    void removeBookmark(bookId, b.id, []).then(() => {
+    const owner = bookId;
+    void removeBookmark(owner, b.id, []).then(() => {
+      if (bookId !== owner) return;
       bookmarks = bookmarks.filter((x) => x.id !== b.id);
       renderCount();
       if (!panel.hidden) render();
     }).catch(showActionError);
   });
 
-  li.append(badge, body, del);
+  head.append(headLeft, del);
+  li.appendChild(head);
+
+  const preview = b.sync?.anchor.contextAfter?.trim();
+  if (preview) {
+    const excerpt = document.createElement("div");
+    excerpt.className = "bm-preview";
+    excerpt.textContent = preview;
+    li.appendChild(excerpt);
+  }
+
+  if (b.sync?.deleteConflict) {
+    const warn = document.createElement("div");
+    warn.className = "mark-conflict";
+    warn.textContent = "另一设备曾删除这个书签，已保留。再次删除将覆盖该删除记录。";
+    li.appendChild(warn);
+  }
+
+  const foot = document.createElement("div");
+  foot.className = "bm-foot";
+  const sub = document.createElement("span");
+  sub.textContent = b.sync?.pending
+    ? `待定位 · ${reasonLabel(b.sync.pendingReason)}`
+    : `读到 ${pctValue}%`;
+  const time = document.createElement("span");
+  time.textContent = ymd(b.createdAt);
+  foot.append(sub, time);
+  li.appendChild(foot);
+
   li.addEventListener("click", () => {
     if (b.sync?.pending || !b.cfi) return;
     ctx?.handle()?.display(b.cfi);
@@ -925,47 +1164,44 @@ function wireOnce(): void {
     editing = null;
   });
 
-  /* 面板头部 */
-  $<HTMLElement>("#marksFilter").addEventListener("click", (e) => {
+  /* 面板头部与分段筛选 */
+  marksSeg?.addEventListener("click", (e) => {
     e.stopPropagation();
-    filterMenu.hidden = !filterMenu.hidden;
-  });
-
-  filterMenu.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const btn = (e.target as HTMLElement).closest("button") as HTMLElement | null;
+    const btn = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
     const f = btn?.dataset.filter as Filter | undefined;
-    if (btn && btn.dataset.scope !== scope) return;
-    filterMenu.hidden = true;
-    if (!f) return;
+    if (!f || f === "bm") return;
     filter = f;
-    filterLabel.textContent = FILTER_TEXT[f];
+    inlineEditId = null;
     render();
   });
 
   $<HTMLElement>("#marksSort").addEventListener("click", (e) => {
     e.stopPropagation();
-    sortDesc = !sortDesc;
+    if (scope === "bm") sortBookmarksByProgress = !sortBookmarksByProgress;
+    else sortDesc = !sortDesc;
     render();
   });
 
   $<HTMLElement>("#marksAdd").addEventListener("click", (e) => {
     e.stopPropagation();
-    toggleBookmarkHere();
+    void toggleBookmarkHere();
   });
 
-  // 收藏筛选：标注视图里替代了原来的「加书签」
+  emptyAddBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void toggleBookmarkHere();
+  });
+
   $<HTMLElement>("#marksFav").addEventListener("click", (e) => {
     e.stopPropagation();
     favOnly = !favOnly;
-    $<HTMLElement>("#marksFav").classList.toggle("on", favOnly);
     render();
   });
 
   $<HTMLElement>("#annClose").addEventListener("click", (e) => {
     e.stopPropagation();
+    inlineEditId = null;
     panel.hidden = true;
-    filterMenu.hidden = true;
   });
 
   /* AI 理解：原选区快照独立于之后的选择和翻页。 */
@@ -1048,12 +1284,9 @@ function wireOnce(): void {
       hideNote();
       editing = null;
     }
-    if (!filterMenu.hidden && t && !filterMenu.contains(t) && !(t instanceof Element && t.closest("#marksFilter"))) {
-      filterMenu.hidden = true;
-    }
     if (!panel.hidden && t && !panel.contains(t) && !(t instanceof Element && t.closest("#annBtn, #bmBtn, #moreMenu"))) {
+      inlineEditId = null;
       panel.hidden = true;
-      filterMenu.hidden = true;
     }
   });
 
@@ -1075,9 +1308,14 @@ function wireOnce(): void {
         e.preventDefault();
         return;
       }
+      if (panelOpen && inlineEditId) {
+        inlineEditId = null;
+        render();
+        e.preventDefault();
+        return;
+      }
       if (panelOpen) {
         panel.hidden = true;
-        filterMenu.hidden = true;
         e.preventDefault();
       }
     },

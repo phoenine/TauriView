@@ -3,8 +3,8 @@ import { platform, isTauri } from "../platform";
 const APP_NAME = "TauriView";
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
-const ICON_ENTER_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zm16 0h-2V6h-3V4h5zM4 15h2v3h3v2H4zm16 0v5h-5v-2h3v-3z"/></svg>';
-const ICON_EXIT_FS = '<svg viewBox="0 0 24 24"><path d="M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z"/></svg>';
+const ICON_ENTER_FS = '<svg viewBox="0 0 24 24"><path d="M5 9.5V5h4.5M19 9.5V5h-4.5M5 14.5V19h4.5M19 14.5V19h-4.5"/></svg>';
+const ICON_EXIT_FS = '<svg viewBox="0 0 24 24"><path d="M9.5 5v4.5H5M14.5 5v4.5H19M9.5 19v-4.5H5M14.5 19v-4.5H19"/></svg>';
 
 let fullscreenActive = false;
 let fsHideTimer: number | undefined;
@@ -168,6 +168,18 @@ export interface WindowChromeOptions {
 export function initWindowChrome(opts?: WindowChromeOptions): void {
   if (chromeWired) return;
   chromeWired = true;
+  $("#saveNoteShortcut").textContent = platform.saveNoteShortcut;
+  const shortcuts = $("#readerShortcuts");
+  for (const [label, keys] of [
+    ["翻页", "← / →"], ["下一处匹配", "Enter"], ["上一处匹配", "Shift + Enter"],
+    ["保存批注", platform.saveNoteShortcut], ["全屏", platform.fullscreenShortcut], ["关闭浮层 / 返回", "Esc"],
+  ]) {
+    const term = document.createElement("dt");
+    const value = document.createElement("dd");
+    term.textContent = label;
+    value.textContent = keys;
+    shortcuts.append(term, value);
+  }
   platform.bindWindow({
     getWindow: tauriWindow,
     beforeClose: opts?.onBeforeClose,

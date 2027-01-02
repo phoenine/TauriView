@@ -3,6 +3,8 @@ const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel)
 export interface LibMenuEntry {
   label: string;
   on: boolean;
+  danger?: boolean;
+  separatorBefore?: boolean;
   run: () => void;
 }
 
@@ -114,8 +116,14 @@ export function openLibMenu(
   closeLibMenu();
   libMenu.innerHTML = "";
   for (const entry of entries) {
+    if (entry.separatorBefore) {
+      const sep = document.createElement("div");
+      sep.className = "lib-menu-sep";
+      sep.setAttribute("aria-hidden", "true");
+      libMenu.appendChild(sep);
+    }
     const item = document.createElement("button");
-    item.className = `lib-menu-item${entry.on ? " on" : ""}`;
+    item.className = `lib-menu-item${entry.on ? " on" : ""}${entry.danger ? " danger" : ""}`;
     item.type = "button";
     const label = document.createElement("span");
     label.textContent = entry.label;

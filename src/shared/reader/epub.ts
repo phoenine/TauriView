@@ -1079,11 +1079,13 @@ async function openText(
             if (r) opts.onHighlightHover?.({ id: h.id, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
           };
           const onLeave = () => opts.onHighlightHover?.(null);
-          mark.element.addEventListener("mouseenter", onEnter);
-          mark.element.addEventListener("mouseleave", onLeave);
+          // epub.js clears mark.element on detach, before our cleanup may run.
+          const element = mark.element;
+          element.addEventListener("mouseenter", onEnter);
+          element.addEventListener("mouseleave", onLeave);
           cleanups.push(() => {
-            mark.element.removeEventListener("mouseenter", onEnter);
-            mark.element.removeEventListener("mouseleave", onLeave);
+            element.removeEventListener("mouseenter", onEnter);
+            element.removeEventListener("mouseleave", onLeave);
           });
         }
         if (cleanups.length) noteMarkers.set(h.cfi, () => { for (const fn of cleanups) fn(); });
@@ -1181,30 +1183,41 @@ async function openText(
 
   let searchIndex: IndexedSection[] | null = null;
   let searchMarks: string[] = [];
+  let revealVersion = 0;
 
   /** 建索引：逐章 load 后取纯文本，比每次搜索都重新解析便宜得多 */
   const buildSearchIndex = async (onProgress?: (done: number, total: number) => void): Promise<IndexedSection[]> => {
     if (searchIndex) return searchIndex;
     const items: any[] = (book.spine as any).spineItems ?? [];
     const out: IndexedSection[] = [];
+    const labels = new Map<number, string>();
+    for (const entry of tocEntries()) {
+      const section = resolveTocTarget(entry.href)?.section;
+      if (section !== undefined && !labels.has(section)) labels.set(section, entry.label);
+    }
     for (let i = 0; i < items.length; i++) {
       try {
         const doc: any = await withTimeoutMs(Promise.resolve(book.load(items[i].href)) as Promise<any>, 4000, null);
-        const text = doc?.body ? String(doc.body.textContent ?? "") : "";
-        const label = (items[i].href.split("/").pop() ?? "").replace(/\.x?html?$/i, "");
-        out.push({ i, href: items[i].href, label, text });
+        if (doc?.body) {
+          const text = String(doc.body.textContent ?? "");
+          const label = labels.get(i) || (items[i].href.split("/").pop() ?? "").replace(/\.x?html?$/i, "");
+          out.push({ i, href: items[i].href, label, text });
+        }
       } catch {
         /* 单章读不出就跳过，不影响其余章节命中 */
       }
       onProgress?.(i + 1, items.length);
       if (i % 6 === 5) await idle();
     }
+    if (!out.length && items.length) throw new Error("未能读取章节");
     searchIndex = out;
     return out;
   };
 
   const clearSearchMarks = () => {
+    ++revealVersion;
     for (const cfiStr of searchMarks) {
+      if (applied.has(cfiStr)) continue;
       try { rendition.annotations.remove(cfiStr, "highlight"); } catch { /* 章节已卸载 */ }
     }
     searchMarks = [];
@@ -1221,13 +1234,13 @@ async function openText(
     const idx = await buildSearchIndex(onProgress);
     const limit = opts?.limit ?? 200;
     const needleRaw = q.replace(/\s+/g, " ");
-    const hay = (s: string) => (opts?.caseSensitive ? s : s.toLowerCase()).replace(/\s+/g, " ");
     const needle = opts?.caseSensitive ? needleRaw : needleRaw.toLowerCase();
     const hits: SearchHit[] = [];
 
     for (const sec of idx) {
       if (typeof opts?.scopeIndex === "number" && sec.i !== opts.scopeIndex) continue;
-      const text = hay(sec.text);
+      const original = sec.text.replace(/\s+/g, " ");
+      const text = opts?.caseSensitive ? original : original.toLowerCase();
       let from = 0;
       let ordinal = 0;
       while (hits.length < limit) {
@@ -1243,8 +1256,8 @@ async function openText(
             sectionIndex: sec.i,
             href: sec.href,
             label: sec.label,
-            snippet: `${start > 0 ? "…" : ""}${text.slice(start, at)}【${text.slice(at, at + needle.length)}】${text.slice(at + needle.length, end)}${end < text.length ? "…" : ""}`,
-            ordinal: ordinal,
+            snippet: `${start > 0 ? "…" : ""}${original.slice(start, at)}【${original.slice(at, at + needle.length)}】${original.slice(at + needle.length, end)}${end < text.length ? "…" : ""}`,
+            ordinal, caseSensitive: opts?.caseSensitive, wholeWord: opts?.wholeWord,
           });
           ordinal++;
         }
@@ -1258,9 +1271,11 @@ async function openText(
   /** 跳到某条结果，并把命中处标出来 */
   const revealHit = async (hit: SearchHit, query: string): Promise<void> => {
     clearSearchMarks();
+    const version = revealVersion;
     await rendition.display(hit.href);
     await new Promise<void>((r) => window.setTimeout(r, 150));
 
+    if (gone || version !== revealVersion) return;
     const contents = (rendition.getContents() as unknown as any[])?.[0];
     const doc: Document | undefined = contents?.document;
     if (!doc?.body) return;
@@ -1281,7 +1296,7 @@ async function openText(
     const pattern = query.trim().split(/\s+/).map(escapeRe).join("\\s+");
     let re: RegExp;
     try {
-      re = new RegExp(pattern, "gi");
+      re = new RegExp(pattern, hit.caseSensitive ? "g" : "gi");
     } catch {
       return;
     }
@@ -1290,6 +1305,7 @@ async function openText(
     for (let guard = 0; guard < 5000; guard++) {
       const next = re.exec(concat);
       if (!next) break;
+      if (hit.wholeWord && /[\p{L}\p{N}]/u.test((concat[next.index - 1] ?? " ") + (concat[re.lastIndex] ?? " "))) continue;
       if (++seen === hit.ordinal) {
         m = next;
         break;
@@ -1310,12 +1326,15 @@ async function openText(
       range.setStart(startPos.node, startPos.offset);
       range.setEnd(endPos.node, Math.min(endPos.node.data.length, endPos.offset + 1));
       const cfiRange = contents.cfiFromRange(range);
-      rendition.annotations.highlight(cfiRange, { search: true }, () => {}, "tv-search-hit", {
-        fill: "#ffb300",
-        "fill-opacity": typo.theme === "dark" ? "0.34" : "0.45",
-        "mix-blend-mode": typo.theme === "dark" ? "screen" : "multiply",
-      });
-      searchMarks.push(cfiRange);
+      // epub.js keys annotations by type + CFI. Never replace a reader's mark.
+      if (!applied.has(cfiRange)) {
+        rendition.annotations.highlight(cfiRange, { search: true }, () => {}, "tv-search-hit", {
+          fill: "#ffb300",
+          "fill-opacity": typo.theme === "dark" ? "0.34" : "0.45",
+          "mix-blend-mode": typo.theme === "dark" ? "screen" : "multiply",
+        });
+        searchMarks.push(cfiRange);
+      }
     } catch {
       /* 标不出来也至少跳到了这一章 */
     }
@@ -1498,6 +1517,7 @@ async function openText(
     cfi: () => last.cfi,
     search: (q, onProgress, opts) => search(q, onProgress, opts),
     revealHit: (hit, q) => revealHit(hit, q),
+    clearSearchMarks,
     percentFor: (cfi: string) => {
       const m = /^epubcfi\(\/(\d+)\/(\d+)/.exec(cfi);
       if (!m) return 0;

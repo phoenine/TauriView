@@ -165,5 +165,11 @@ export function speechSettings(stop: () => void, preview: () => void) {
       return request();
     }
   }
-  return { system, generate, cancel: () => { generation++; }, refreshSettings, previewState, preload: () => Number(preload.value) };
+  const engineLabel = () => system() ? "系统朗读" : cosy() ? "CosyVoice3" : "本机服务";
+  const useSystem = () => {
+    if (system()) return;
+    engine.value = "system";
+    engine.dispatchEvent(new Event("change"));
+  };
+  return { system, engineLabel, useSystem, generate, cancel: () => { generation++; }, refreshSettings, previewState, preload: () => Number(preload.value) };
 }

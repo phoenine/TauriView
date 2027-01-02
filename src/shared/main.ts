@@ -13,7 +13,7 @@ import {
 } from "./about/ui";
 import type { BookSyncStatus, SyncStatusSnapshot } from "./drive-sync/types";
 import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive, stopListening } from "./listening/ui";
-import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
+import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen, toggleFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
 import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
 import {
@@ -25,7 +25,7 @@ import {
   shortChapterLabel,
 } from "./ann-layout";
 import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
-import { initSearchUI, toggleSearch } from "./search-ui";
+import { initSearchUI, toggleSearch, closeSearch } from "./search-ui";
 import {
   initSettingsUI,
   showSettings,
@@ -1506,7 +1506,7 @@ function showLibrary(): void {
   annClear();
   tocPanel.hidden = true;
   settingsPop.hidden = true;
-  $<HTMLElement>("#searchPanel").hidden = true;
+  closeSearch(true);
   readerView.hidden = true;
   libraryView.hidden = false;
   topline.hidden = false;
@@ -1531,7 +1531,7 @@ function closeReader(): void {
   tocPanel.hidden = true;
   settingsPop.hidden = true;
   moreMenu.hidden = true;
-  $<HTMLElement>("#searchPanel").hidden = true;
+  closeSearch(true);
   backToText.hidden = true;
   footnotePop.hidden = true;
   readerView.hidden = true;
@@ -1615,6 +1615,8 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
   const active = () => session === readerSession;
   handle?.destroy();
   handle = null;
+  closeReaderSheets();
+  closeSearch(true);
   annClear();
   refreshTocCache();
   currentId = id;
@@ -1631,6 +1633,7 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
   document.body.classList.add("reading");
   void setWindowTitle(meta.title);
   docTitle.textContent = meta.title;
+  docTitle.title = meta.title;
   viewer.innerHTML = "";
   // 每次打开使用独立容器，过期的引擎只能修改已移除的容器。
   const mount = document.createElement("div");
@@ -1711,6 +1714,7 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
           await upsertBook({ ...latest, title: nextTitle, author: author || meta.author });
           if (!active()) return;
           docTitle.textContent = nextTitle;
+          docTitle.title = nextTitle;
         },
         onPageMap: (m) => {
           if (!active()) return;
@@ -2143,8 +2147,52 @@ async function unlinkComponentLinks(bookId: string): Promise<void> {
 function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?: { x: number; y: number }): void {
   const items = [
     {
+      label: isCloudBook(book) ? "下载到本机并阅读" : "打开阅读",
+      on: false,
+      run: () => { void openBook(book.id); },
+    },
+    {
+      label: "编辑书名…",
+      on: false,
+      run: () => { openRename(book.id); },
+    },
+    {
+      label: book.fav ? "取消收藏" : "收藏",
+      on: false,
+      run: () => {
+        void setFavorite(book.id, !book.fav).then(() => renderShelf()).catch((err) => alert(String(err)));
+      },
+    },
+    {
+      label: "与其他书视为同一本…",
+      on: false,
+      separatorBefore: true,
+      run: () => { void pickAndConfirmSameWork(book.id); },
+    },
+    {
+      label: "取消视为同一本",
+      on: false,
+      run: () => { void unlinkComponentLinks(book.id); },
+    },
+    {
+      label: "移除本机副本",
+      on: false,
+      separatorBefore: true,
+      run: () => {
+        if (prefs.confirmRemove && !window.confirm(`从本机移除《${book.title}》？本机副本会被删除。`)) return;
+        void (async () => {
+          if (currentId === book.id) closeReader();
+          await removeLocalBook(book.id);
+          revokeCover(book.id);
+          selectedIds.delete(book.id);
+          renderShelf();
+        })();
+      },
+    },
+    {
       label: "从所有设备删除（保留批注）",
       on: false,
+      danger: true,
       run: () => {
         if (!window.confirm(`从所有设备删除《${book.title}》？\n所有设备都会隐藏这本书，批注与进度默认保留。`)) return;
         void (async () => {
@@ -2159,35 +2207,6 @@ function openCardContextMenu(book: BookMeta, anchorEl: HTMLElement, point?: { x:
           } catch (error) {
             alert(`删除失败：${error instanceof Error ? error.message : String(error)}`);
           }
-        })();
-      },
-    },
-    {
-      label: "添加为本书另一版本…",
-      on: false,
-      run: () => { void addAsAnotherVersion(book.id); },
-    },
-    {
-      label: "与其他书视为同一本…",
-      on: false,
-      run: () => { void pickAndConfirmSameWork(book.id); },
-    },
-    {
-      label: "取消视为同一本",
-      on: false,
-      run: () => { void unlinkComponentLinks(book.id); },
-    },
-    {
-      label: "移除本机副本",
-      on: false,
-      run: () => {
-        if (prefs.confirmRemove && !window.confirm(`从本机移除《${book.title}》？本机副本会被删除。`)) return;
-        void (async () => {
-          if (currentId === book.id) closeReader();
-          await removeLocalBook(book.id);
-          revokeCover(book.id);
-          selectedIds.delete(book.id);
-          renderShelf();
         })();
       },
     },
@@ -2407,7 +2426,7 @@ window.addEventListener("keydown", (e) => {
     closeReader();
     return;
   }
-  if (!handle) return;
+  if (!handle || tag === "SELECT" || (tag === "BUTTON" && e.key === " ")) return;
   if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
     e.preventDefault();
     handle.next();
@@ -2426,7 +2445,7 @@ function closeReaderSheets(except?: HTMLElement): void {
   if (except !== tocPanel) tocPanel.hidden = true;
   if (except !== settingsPop) settingsPop.hidden = true;
   if (except !== moreMenu) moreMenu.hidden = true;
-  if (except !== searchPanel) searchPanel.hidden = true;
+  if (except !== searchPanel) closeSearch();
   if (except !== $<HTMLElement>("#annPanel")) annClosePanel();
 }
 
@@ -2435,7 +2454,7 @@ function closeReaderPopups(): void {
   tocPanel.hidden = true;
   settingsPop.hidden = true;
   moreMenu.hidden = true;
-  searchPanel.hidden = true;
+  closeSearch();
   footnotePop.hidden = true;
   closeListeningMenu();
   annDismissPopups();
@@ -2445,7 +2464,7 @@ document.addEventListener("mousedown", (e) => {
   const t = e.target as Node | null;
   if (!t) return;
   if (!searchPanel.hidden && !searchPanel.contains(t) && !(t instanceof Element && t.closest("#searchBtn"))) {
-    searchPanel.hidden = true;
+    closeSearch();
   }
   if (!footnotePop.hidden && !footnotePop.contains(t)) {
     footnotePop.hidden = true;
@@ -2459,18 +2478,19 @@ document.addEventListener("mousedown", (e) => {
 document.addEventListener(
   "keydown",
   (e) => {
-    if (e.key !== "Escape" || readerView.hidden) return;
+    if (e.key !== "Escape") return;
     if (!renameWrap.hidden) {
       closeRename();
       e.preventDefault();
       e.stopPropagation();
       return;
     }
+    if (readerView.hidden) return;
     const closers: Array<[HTMLElement, () => void]> = [
       [moreMenu, () => { moreMenu.hidden = true; }],
       [settingsPop, () => { settingsPop.hidden = true; }],
       [tocPanel, () => { tocPanel.hidden = true; }],
-      [searchPanel, () => { searchPanel.hidden = true; }],
+      [searchPanel, () => { closeSearch(); }],
       [footnotePop, () => { footnotePop.hidden = true; }],
     ];
     for (const [el, close] of closers) {
@@ -2485,24 +2505,45 @@ document.addEventListener(
   true,
 );
 
-/** 同步阅读浮层打开状态：打开时让正文 iframe 透传点击，保证 WKWebView 点正文即可关闭侧栏/浮层 */
+/** 同步阅读浮层打开状态与顶栏按钮激活态：打开时让正文 iframe 透传点击，保证 WKWebView 点正文即可关闭侧栏/浮层 */
 function watchReaderSheets(): void {
+  const annPanelEl = document.getElementById("annPanel");
+  const listenPlayerEl = document.getElementById("listenPlayer");
+  const listenPillEl = document.getElementById("listenPill");
   const sheets = [
     tocPanel,
-    document.getElementById("annPanel"),
+    annPanelEl,
     settingsPop,
     searchPanel,
     moreMenu,
     footnotePop,
   ].filter((el): el is HTMLElement => Boolean(el));
+  const setBtnState = (id: string, active: boolean) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-expanded", String(active));
+  };
   const sync = () => {
     const open = sheets.some((el) => !el.hidden);
     readerView.classList.toggle("reader-sheet-open", open);
+    const annOpenNow = Boolean(annPanelEl && !annPanelEl.hidden);
+    const annIsBm = annOpenNow && annPanelEl?.dataset.scope === "bm";
+    setBtnState("tocBtn", !tocPanel.hidden);
+    setBtnState("bmBtn", annIsBm);
+    setBtnState("annBtn", annOpenNow && !annIsBm);
+    setBtnState("searchBtn", !searchPanel.hidden);
+    setBtnState("readerSettings", !settingsPop.hidden);
+    setBtnState("moreBtn", !moreMenu.hidden);
+    setBtnState("listenBtn", Boolean((listenPlayerEl && !listenPlayerEl.hidden) || (listenPillEl && !listenPillEl.hidden)));
   };
   sync();
   const observer = new MutationObserver(sync);
   for (const el of sheets) {
-    observer.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+    observer.observe(el, { attributes: true, attributeFilter: ["hidden", "data-scope"] });
+  }
+  for (const el of [listenPlayerEl, listenPillEl]) {
+    if (el) observer.observe(el, { attributes: true, attributeFilter: ["hidden"] });
   }
   // 顶栏空白区域带 data-tauri-drag-region 时 Tauri 会在冒泡阶段拦截 mousedown；在捕获阶段先关闭浮层。
   document.getElementById("readerBar")?.addEventListener("mousedown", (e) => {
@@ -2518,7 +2559,11 @@ function watchReaderSheets(): void {
 
 function toggleMore(): void {
   const next = moreMenu.hidden;
-  if (next) closeReaderSheets(moreMenu);
+  if (next) {
+    closeReaderSheets(moreMenu);
+    $("#readerShortcuts").hidden = true;
+    moreMenu.querySelector('[data-act="shortcuts"]')?.setAttribute("aria-expanded", "false");
+  }
   moreMenu.hidden = !next;
   if (!moreMenu.hidden) moreMenu.focus?.({ preventScroll: true });
 }
@@ -2530,10 +2575,13 @@ $<HTMLElement>("#moreBtn").addEventListener("click", (e) => {
 
 const renameWrap = $<HTMLElement>("#renameWrap");
 const renameInput = $<HTMLInputElement>("#renameInput");
+let renameTargetId: string | null = null;
 
-function openRename(): void {
-  const meta = listBooks().find((b) => b.id === currentId);
+function openRename(targetId?: string): void {
+  const id = targetId ?? currentId;
+  const meta = listBooks().find((b) => b.id === id);
   if (!meta) return;
+  renameTargetId = meta.id;
   renameInput.value = meta.title;
   renameWrap.hidden = false;
   renameInput.focus();
@@ -2542,15 +2590,20 @@ function openRename(): void {
 
 function closeRename(): void {
   renameWrap.hidden = true;
+  renameTargetId = null;
 }
 
 async function applyRename(title: string, edited: boolean): Promise<void> {
-  const meta = listBooks().find((b) => b.id === currentId);
+  const id = renameTargetId ?? currentId;
+  const meta = listBooks().find((b) => b.id === id);
   if (!meta) return;
   const original = meta.originalTitle ?? meta.title;
   await upsertBook({ ...meta, title, titleEdited: edited, originalTitle: original });
-  docTitle.textContent = title;
-  void setWindowTitle(title);
+  if (currentId === meta.id) {
+    docTitle.textContent = title;
+    docTitle.title = title;
+    void setWindowTitle(title);
+  }
   closeRename();
   renderShelf();
 }
@@ -2562,7 +2615,8 @@ $<HTMLElement>("#renameSave").addEventListener("click", () => {
   void applyRename(value, true);
 });
 $<HTMLElement>("#renameReset").addEventListener("click", () => {
-  const meta = listBooks().find((b) => b.id === currentId);
+  const id = renameTargetId ?? currentId;
+  const meta = listBooks().find((b) => b.id === id);
   if (!meta) return;
   const original = meta.originalTitle ?? meta.title;
   void applyRename(original, false);
@@ -2577,18 +2631,29 @@ renameWrap.addEventListener("mousedown", (e) => {
 
 moreMenu.addEventListener("click", (e) => {
   e.stopPropagation();
-  const act = (e.target as HTMLElement).closest("button")?.dataset.act;
+  const btn = (e.target as HTMLElement).closest("button");
+  const act = btn?.dataset.act;
+  if (!act) return;
+  if (act === "shortcuts") {
+    const shortcuts = $("#readerShortcuts");
+    shortcuts.hidden = !shortcuts.hidden;
+    btn.setAttribute("aria-expanded", String(!shortcuts.hidden));
+    return;
+  }
   moreMenu.hidden = true;
-  if (act === "toc") {
-    toggleToc();
-  } else if (act === "ann") {
-    $<HTMLElement>("#annBtn").click();
-  } else if (act === "typo") {
-    toggleSettings();
-  } else if (act === "rename") {
+  if (act === "rename") {
     openRename();
-  } else if (act === "add-edition") {
-    if (currentId) void addAsAnotherVersion(currentId);
+  } else if (act === "export") {
+    if (!currentId || !listBooks().some((book) => book.id === currentId)) return;
+    annFilterBook = currentId;
+    annOnlyFav = annFavOnly.checked = false;
+    annFilterKind = "all";
+    annKindLabel.textContent = ANN_KIND_LABEL.all;
+    closeReader();
+    showAnnView();
+    annExport.click();
+  } else if (act === "fullscreen") {
+    void toggleFullscreen();
   }
 });
 

@@ -231,7 +231,7 @@ function mainContext(overrides = {}) {
     window: { setTimeout, clearTimeout },
     listBooks: () => ["a", "b"].map((id) => ({ id, kind: "pdf", title: id })),
     getProgress: () => ({}), getBytes: async () => new ArrayBuffer(0),
-    annClear() {}, annLoadFor: async () => [], setProgressBar() {}, beginSession() {}, flushSession() {}, noteReadingActivity() {},
+    closeReaderSheets() {}, closeSearch() {}, annClear() {}, annLoadFor: async () => [], setProgressBar() {}, beginSession() {}, flushSession() {}, noteReadingActivity() {},
     isFullscreen: () => false, exitFullscreen: async () => {},
     setWindowTitle: async () => {}, refreshTocCache() {}, persistTocMap: async () => {},
     renderShelf() {}, renderAnnView: async () => {}, setProgress: async () => {},
@@ -611,8 +611,8 @@ test("macOS appearance resolver, drag regions, fullscreen layering and sage them
 
   const nativeCss = read("src/macos/native.css");
   assert.match(nativeCss, /body\.fullscreen #readerBar[\s\S]*?z-index:\s*64/);
-  assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.toc-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
-  assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.marks-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
+  assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.toc-sheet[\s\S]*?top:\s*calc\(var\(--mac-titlebar-h\) \+ 10px\)/);
+  assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.marks-sheet[\s\S]*?top:\s*calc\(var\(--mac-titlebar-h\) \+ 10px\)/);
   assert.match(nativeCss, /#annView > #annBulkList[\s\S]*?max-width:\s*1352px/);
   assert.match(nativeCss, /\.ab-body[\s\S]*?--ann-masonry-cols:\s*2/);
   assert.match(nativeCss, /\.ann-masonry-cols\[data-cols="2"\][\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
@@ -631,11 +631,19 @@ test("macOS appearance resolver, drag regions, fullscreen layering and sage them
   }
 
   const indexHtml = read("index.html");
-  // #macSidebarExpand must live outside #topbar and #rail so collapsing on Settings still shows it
-  const expandIdx = indexHtml.indexOf('id="macSidebarExpand"');
-  const appIdx = indexHtml.indexOf('id="app"');
-  assert.ok(expandIdx > 0 && expandIdx < appIdx, "#macSidebarExpand must be outside #app/#topbar/#rail");
-  assert.match(indexHtml, /id="macSidebarExpand"[^>]*data-tauri-drag-region="false"/);
+  const controls = new Map();
+  const mountCtx = vm.createContext({ document: {
+    getElementById(id) {
+      assert.ok(indexHtml.includes(`id="${id}"`), `missing mount point #${id}`);
+      return { insertAdjacentHTML: (where, html) => controls.set(`${id}:${where}`, html) };
+    },
+  } });
+  run(functions("src/macos/chrome.ts", ["mountMacControls"]), mountCtx);
+  mountCtx.mountMacControls();
+  assert.match(controls.get("app:beforebegin"), /id="macSidebarExpand"[^>]*data-tauri-drag-region="false"/);
+  assert.match(controls.get("rail:afterbegin"), /id="macRailTop"[\s\S]*id="macSidebarToggle"/);
+  assert.match(controls.get("railSettings:beforeend"), /⌘,/);
+  assert.match(controls.get("backToShelf:beforeend"), /mac-back-label/);
 
   const navBlock = indexHtml.match(/<aside id="settingsNav">([\s\S]*?)<\/aside>/);
   assert.ok(navBlock, "missing #settingsNav block");
@@ -881,4 +889,121 @@ test("epub rendered handler only references bindings declared before rendition.o
     const idx = epubTs.indexOf(decl);
     assert.ok(idx > 0 && idx < renderedIdx, `${decl} must be declared before rendition.on("rendered") to avoid TDZ on startCfi reopen`);
   }
+});
+
+test("reader chrome redesign: topbar centering, Aa button, inline counts, floating cards, search well, and menu cleanup", () => {
+  const html = read("index.html");
+  const stylesCss = read("src/shared/styles.css");
+  const nativeCss = read("src/macos/native.css");
+  const mainTs = read("src/shared/main.ts");
+  const annTs = read("src/shared/annotations-ui.ts");
+
+  // 1) Reader topbar: truly centered title grid, inline counters, Aa typography icon, narrow fallback
+  assert.match(stylesCss, /#readerBar\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\)/);
+  assert.match(nativeCss, /#readerBar\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\)/);
+  assert.match(stylesCss, /@media \(max-width:\s*860px\)[\s\S]*?#readerBar[\s\S]*?grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+auto/);
+  assert.match(stylesCss, /\.ann-count\s*\{[^}]*position:\s*static/);
+  assert.match(html, /id="readerSettings"[^>]*class="icon-btn rb-aa"[^>]*>Aa<\/button>/);
+  assert.match(html, /id="searchBtn"[\s\S]{0,400}id="listenBtn"/);
+
+  // 2) Floating adaptive-height cards (not stretched to bottom: 0), bookmarks left / annotations right, unclamped full quote, top-right actions
+  assert.match(nativeCss, /\.toc-sheet\s*\{[^}]*height:\s*auto;[^}]*max-height:\s*min\(680px,\s*calc\(100vh - var\(--mac-titlebar-h\) - 36px\)\);[^}]*border-radius:\s*14px/);
+  assert.match(nativeCss, /\.toc-sheet\s*\{[^}]*bottom:\s*auto/);
+  assert.match(nativeCss, /\.marks-sheet\s*\{[^}]*right:\s*12px;[^}]*bottom:\s*auto;[\s\S]*?height:\s*auto;[\s\S]*?border-radius:\s*14px/);
+  assert.match(nativeCss, /\.marks-sheet\[data-scope="bm"\]\s*\{[^}]*left:\s*12px;[^}]*right:\s*auto/);
+  assert.match(stylesCss, /\.toc-label\s*\{[^}]*white-space:\s*normal/);
+  assert.match(stylesCss, /\.mark-text\s*\{[^}]*white-space:\s*normal/);
+  assert.doesNotMatch(stylesCss, /\.mark-text\s*\{[^}]*-webkit-line-clamp/);
+  assert.doesNotMatch(nativeCss, /\.mark-text\s*\{[^}]*-webkit-line-clamp/);
+  assert.match(annTs, /head\.append\(chapWrap,\s*actGroup\)/);
+  assert.match(annTs, /actGroup\.append\(editBtn,\s*star,\s*del\)/);
+  assert.match(annTs, /head\.append\(headLeft,\s*del\)/);
+
+  // 3) Search panel: Search Well, clear button, Aa/Ab, segmented scope, paired prev/next, empty/error fallback
+  for (const id of ["searchClear", "searchScopeSeg", "searchPrev", "searchNext", "searchProgress", "searchEmpty", "searchFallbackBtn", "searchHintBar"]) {
+    assert.ok(html.includes(`id="${id}"`), `search panel missing #${id}`);
+  }
+  assert.match(stylesCss, /\.search-well\s*\{/);
+
+  // 4) Listening player: draggable handle, guidance banner separated from quote, quote hidden by default, caption menu toggle, minimized pill
+  for (const id of ["listenGrab", "listenBanner", "listenOpenSettings", "listenRetry", "listenCaptionToggle", "listenSpeedBtn", "listenSpeedMenu", "listenLocate", "listenPill", "listenPillPlay", "listenPillExpand", "listenPillClose"]) {
+    assert.ok(html.includes(`id="${id}"`), `listening UI missing #${id}`);
+  }
+  assert.match(read("src/macos/listening.ts"), /id="listenUseSystem"/);
+  assert.match(html, /id="listenQuote"[^>]*hidden/);
+
+  // 5) Menu cleanup: remove "添加为本书另一版本" from both shelf context menu and reader more menu, keep same-work merge/unlink, zero prototype text
+  const moreMenuMatch = html.match(/<div id="moreMenu"[\s\S]*?<\/div>/);
+  assert.ok(moreMenuMatch, "missing #moreMenu");
+  assert.ok(!moreMenuMatch[0].includes("add-edition"), "#moreMenu must not include add-edition");
+  assert.ok(!moreMenuMatch[0].includes("添加为本书另一版本"), "#moreMenu must not include 添加为本书另一版本");
+  assert.ok(!moreMenuMatch[0].includes("原型"), "#moreMenu must not include prototype labels");
+
+  const ctxMenuStart = mainTs.indexOf("function openCardContextMenu(");
+  const ctxMenuEnd = mainTs.indexOf("openLibMenu(anchorEl", ctxMenuStart);
+  assert.ok(ctxMenuStart > 0 && ctxMenuEnd > ctxMenuStart, "missing openCardContextMenu");
+  const ctxMenuSrc = mainTs.slice(ctxMenuStart, ctxMenuEnd);
+  assert.ok(!ctxMenuSrc.includes("添加为本书另一版本"), "shelf context menu must not include 添加为本书另一版本");
+  assert.ok(ctxMenuSrc.includes("与其他书视为同一本"), "shelf context menu must retain merge action");
+  assert.ok(ctxMenuSrc.includes("取消视为同一本"), "shelf context menu must retain unlink action");
+});
+
+test("closing search discards late results and a new failed search offers retry", async () => {
+  const pending = deferred();
+  let reveals = 0;
+  const reader = { search: () => pending.promise, revealHit() { reveals++; } };
+  const ctx = vm.createContext({
+    ctx: { handle: () => reader }, window: { clearTimeout },
+    searchPanel: { hidden: false }, searchInput: { value: "Holmes" }, searchScope: { value: "book" },
+    searchClear: {}, searchStatus: {}, searchProgress: {}, searchProgressFill: { style: {} },
+    searchPrev: {}, searchNext: {}, searchList: {}, searchEmpty: {}, searchEmptyTitle: {},
+    searchEmptyDesc: {}, searchFallbackBtn: {}, searchHintBar: {},
+    searchEpoch: 0, searchTimer: undefined, searchCase: false, searchWord: false,
+    searchQuery: "", searchHits: [], searchCursor: -1, lastFailed: false, renderSearchResults() {},
+  });
+  run(functions("src/shared/search-ui.ts", [
+    "runSearch", "invalidateSearch", "showIdleState", "showEmptyState", "closeSearch", "revealResult",
+  ]), ctx);
+  const request = ctx.runSearch();
+  assert.equal(ctx.searchProgress.hidden, false);
+  ctx.closeSearch();
+  pending.resolve([{ snippet: "【Holmes】" }]);
+  await request;
+  assert.equal(reveals, 0);
+  assert.equal(ctx.searchHits.length, 0);
+  assert.equal(ctx.searchStatus.textContent, "");
+
+  ctx.searchPanel.hidden = false;
+  reader.search = async () => { throw new Error("unreadable chapter"); };
+  await ctx.runSearch();
+  assert.equal(ctx.searchProgress.hidden, true);
+  assert.equal(ctx.searchFallbackBtn.hidden, false);
+  assert.equal(ctx.searchFallbackBtn.textContent, "重试");
+  assert.equal(ctx.searchNext.disabled, true);
+});
+
+test("listening player drag clamp and progress percentage helpers handle bounds cleanly", () => {
+  const ctx = vm.createContext({ exports: {} });
+  run(read("src/shared/listening/player-ui.ts"), ctx);
+  const { clampPlayerPosition, computeRangePercent } = ctx.exports;
+
+  // Normal inside viewport
+  assert.deepEqual(
+    { ...clampPlayerPosition(400, 300, 376, 180, 1280, 840) },
+    { left: 400, top: 300 },
+  );
+  // Clamps negative and overflow edges to 12px safe margin
+  assert.deepEqual(
+    { ...clampPlayerPosition(-80, -40, 376, 180, 1280, 840) },
+    { left: 12, top: 12 },
+  );
+  assert.deepEqual(
+    { ...clampPlayerPosition(1200, 900, 376, 180, 1280, 840) },
+    { left: 892, top: 648 },
+  );
+  // Progress percentage handles zero-span, normal, and out-of-range values
+  assert.equal(computeRangePercent(0, 0, 0), 0);
+  assert.equal(computeRangePercent(25, 0, 50), 50);
+  assert.equal(computeRangePercent(80, 0, 50), 100);
+  assert.equal(computeRangePercent(-5, 0, 50), 0);
 });

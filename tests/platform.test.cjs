@@ -39,12 +39,32 @@ test("desktop builds remove the unselected platform's menu, window and speech co
   try {
     for (const target of ["windows", "macos"]) {
       process.env.TAURI_ENV_PLATFORM = target;
-      const { output } = await build({ root, logLevel: "error", build: { write: false, minify: false } });
+      const other = target === "macos" ? "windows" : "macos";
+      const { output } = await build({
+        root, logLevel: "error", build: { write: false, minify: false },
+        plugins: [{
+          name: "check-platform-inputs",
+          generateBundle() {
+            const inputs = [...this.getModuleIds()].map(id => id.replaceAll("\\", "/"));
+            assert.ok(inputs.some(id => id.endsWith(`/src/${target}/index.ts`)));
+            assert.deepEqual(inputs.filter(id => id.includes(`/src/${other}/`)), [], target);
+          },
+        }],
+      });
       const code = output.filter(asset => asset.type === "chunk").map(chunk => chunk.code).join("\n");
       const css = output
         .filter(asset => asset.type === "asset" && asset.fileName.endsWith(".css"))
         .map(asset => String(asset.source))
         .join("\n");
+      const html = output.find(asset => asset.fileName === "index.html").source;
+      const bundle = [html, css, code].join("\n");
+      for (const marker of ["#titlebar", ".tb-btn-win", ".rz-nw", "Ctrl+Enter"]) {
+        assert.equal(bundle.includes(marker), target === "windows", `${target}: ${marker}`);
+      }
+      for (const marker of ["macSidebarExpand", "macSidebarToggle", "macRailTop", "mac-back-label",
+        "listenUseSystem", "改用系统朗读", "mac-speech-actions", "macSpeechService", "⌘,", "⌘Enter"]) {
+        assert.equal(bundle.includes(marker), target === "macos", `${target}: ${marker}`);
+      }
       for (const marker of ["winMin", "tts_request", "NVIDIA CUDA"]) {
         assert.equal(code.includes(marker), target === "windows", `${target}: ${marker}`);
       }

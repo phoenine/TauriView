@@ -90,6 +90,9 @@ export function attachDragRegions(doc: Document = document): void {
     const el = doc.getElementById(id);
     if (el) el.setAttribute("data-tauri-drag-region", "deep");
   }
+  for (const id of ["backToShelf", "tocBtn", "bmBtn", "annBtn", "searchBtn", "listenBtn", "readerSettings", "fullBtn", "moreBtn"]) {
+    doc.getElementById(id)?.setAttribute("data-tauri-drag-region", "false");
+  }
   for (const id of ["libSearchWrap", "libFilterSeg", "macSidebarToggle", "macSidebarExpand"]) {
     const el = doc.getElementById(id);
     if (el) el.setAttribute("data-tauri-drag-region", "false");
@@ -113,6 +116,21 @@ function wireScrollEdgeEffect(): void {
   rail?.addEventListener("click", () => window.requestAnimationFrame(() => update()));
 }
 
+function mountMacControls(): void {
+  const sidebarIcon = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>';
+  // 展开按钮必须留在侧栏和主视图之外，设置页收起侧栏后仍能操作。
+  document.getElementById("app")!.insertAdjacentHTML("beforebegin", `
+    <button id="macSidebarExpand" class="mac-sidebar-btn" type="button" data-tauri-drag-region="false"
+      title="显示侧边栏（⌘⌥S）" aria-label="显示侧边栏" hidden>${sidebarIcon}</button>`);
+  document.getElementById("rail")!.insertAdjacentHTML("afterbegin", `
+    <div id="macRailTop" class="rail-top-drag">
+      <button id="macSidebarToggle" class="mac-sidebar-btn" type="button"
+        title="隐藏侧边栏（⌘⌥S）" aria-label="隐藏侧边栏" aria-expanded="true">${sidebarIcon}</button>
+    </div>`);
+  document.getElementById("railSettings")!.insertAdjacentHTML("beforeend", '<span class="rail-badge">⌘,</span>');
+  document.getElementById("backToShelf")!.insertAdjacentHTML("beforeend", '<span class="mac-back-label">书架</span>');
+}
+
 export function initMacChrome(): void {
   if (initialized) return;
   initialized = true;
@@ -124,6 +142,7 @@ export function initMacChrome(): void {
     document.head.appendChild(style);
   }
   document.documentElement.dataset.desktopChrome = "macos";
+  mountMacControls();
   mediaQuery = typeof window.matchMedia === "function"
     ? window.matchMedia("(prefers-color-scheme: dark)")
     : null;

@@ -127,6 +127,7 @@ export function applyChrome(): void {
       : sage
         ? { bg: "#eef5ec", fg: "#1e2c20", sub: "#526655", time: "#6d8070", line: "rgba(34,58,38,.12)", hover: "rgba(34,58,38,.06)", danger: "#a63228", shadow: "0 12px 32px rgba(24,44,28,.16)" }
         : { bg: "#faf8f3", fg: "#14161a", sub: "#6b6b6b", time: "#8d8d8d", line: "rgba(0,0,0,.06)", hover: "rgba(0,0,0,.05)", danger: "#b42318", shadow: "0 12px 32px rgba(39,32,20,.16)" };
+  root.setProperty("--note-ink", dark ? "#ea9487" : "#a83d2d");
   root.setProperty("--sheet-bg", sheet.bg);
   root.setProperty("--sheet-fg", sheet.fg);
   root.setProperty("--sheet-sub", sheet.sub);

@@ -13,5 +13,4 @@ declare module "*.css?raw" {
   export default styles;
 }
 
-declare const __DESKTOP_TARGET__: "macos" | "windows" | "browser";
 declare const __APP_VERSION__: string;

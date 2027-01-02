@@ -21,6 +21,17 @@ window.addEventListener("load", async () => {
       throw new Error("Windows controls in macOS build");
     }
     document.getElementById("railSettings").click();
+    const expand = document.getElementById("macSidebarExpand");
+    const toggle = document.querySelector("#rail #macSidebarToggle");
+    if (!expand || !toggle || expand.parentElement !== document.body ||
+        expand.getAttribute("data-tauri-drag-region") !== "false" ||
+        document.getElementById("saveNoteShortcut").textContent !== "⌘Enter") {
+      throw Error("missing macOS controls or invalid expand button position");
+    }
+    toggle.click();
+    if (!expand.getBoundingClientRect().width) throw Error("sidebar cannot be restored in settings");
+    expand.click();
+    if (!expand.hidden || !toggle.getBoundingClientRect().width) throw Error("sidebar did not reopen");
     document.querySelector('.sn-item[data-pane="ai"]').click();
     const ai = name => document.getElementById("setAi" + name);
     function edit(name, value) {
@@ -89,6 +100,9 @@ window.addEventListener("load", async () => {
     window.__TAURI_INTERNALS__ = speechBridge;
     document.querySelector('.sn-item[data-pane="listening"]').click();
     change("macEngine", "cosy");
+    if (getComputedStyle(document.querySelector("#macSpeechService .mac-speech-actions")).display !== "flex") {
+      throw Error("macOS speech controls lost their layout");
+    }
     if (!control("macSystemVoice").hidden || control("macSpeechService").hidden) throw Error("missing voice profile");
     if (!control("macSpeechBaseRow").hidden || !control("macSpeechModelRow").hidden) {
       throw Error("redundant base/model rows visible in cosy preset");
@@ -211,6 +225,15 @@ window.addEventListener("load", async () => {
       await until(() => btn("ToNote").textContent === "已补充", "deeper answer not saved");
       btn("Close").click();
     } finally { window.fetch = originalFetch; }
+    // Check the rendered title against the viewport, including traffic-light space.
+    const titleBounds = control("docTitle").getBoundingClientRect();
+    if (Math.abs(titleBounds.left + titleBounds.right - innerWidth) > 1 ||
+        control("backToShelf").getBoundingClientRect().left < 80 ||
+        control("annBtn").getAttribute("data-tauri-drag-region") !== "false") throw Error("reader toolbar alignment");
+    control("moreBtn").click();
+    document.querySelector('#moreMenu [data-act="shortcuts"]').click();
+    if (!control("readerShortcuts").innerText.includes("⌘Enter")) throw Error("keyboard shortcuts");
+    control("moreBtn").click();
     // Regression: reader drawers (TOC & annotations) close via close button, outside click on viewer, Escape, and toggle button.
     const tocPanel = document.getElementById("tocPanel");
     const annPanel = document.getElementById("annPanel");
@@ -218,6 +241,11 @@ window.addEventListener("load", async () => {
     const readerViewEl = document.getElementById("readerView");
     document.getElementById("tocBtn").click();
     await until(() => !tocPanel.hidden && readerViewEl.classList.contains("reader-sheet-open"), "TOC did not open");
+    if (document.querySelectorAll(".toc-row.current").length !== 1) throw Error("expected a single current chapter");
+    control("tocExpandAll").click();
+    if (document.querySelector(".toc-caret[aria-expanded=false]")) throw Error("expand all");
+    control("tocExpandAll").click();
+    if (document.querySelector(".toc-caret[aria-expanded=true]")) throw Error("collapse all");
     document.getElementById("tocClose").click();
     await until(() => tocPanel.hidden && !readerViewEl.classList.contains("reader-sheet-open"), "TOC close button failed");
     document.getElementById("tocBtn").click();
@@ -234,6 +262,39 @@ window.addEventListener("load", async () => {
     await until(() => tocPanel.hidden, "TOC toolbar button toggle did not close");
     document.getElementById("annBtn").click();
     await until(() => !annPanel.hidden && readerViewEl.classList.contains("reader-sheet-open"), "annotations panel did not open");
+    await delay(220);
+    const annBounds = annPanel.getBoundingClientRect();
+    if (innerWidth - annBounds.right > 14 || annBounds.bottom > innerHeight - 25 ||
+        control("annBtn").getAttribute("aria-expanded") !== "true") throw Error("annotations anchor");
+    const mark = selector => annPanel.querySelector(selector);
+    if (!mark(".mark-note")?.textContent.includes("回答4")) throw Error("missing saved AI answer");
+    mark(".mark-head .edit").click();
+    const inline = mark(".mark-editor textarea");
+    const fullNote = inline.value + "\n\n**重点**\n- <i>原样显示</i>\n- " + "长文本".repeat(120);
+    inline.value = fullNote;
+    inline.dispatchEvent(new Event("input"));
+    inline.dispatchEvent(new KeyboardEvent("keydown", { key:"Enter", metaKey:true, bubbles:true }));
+    await until(() => mark(".mark-note strong")?.textContent === "重点", "inline note save failed");
+    const note = mark(".mark-note");
+    if (note.querySelector("i") || note.querySelectorAll("li").length !== 2 ||
+        !note.textContent.endsWith("长文本".repeat(120)) || note.scrollHeight > note.clientHeight + 1 ||
+        annPanel.scrollWidth > annPanel.clientWidth + 1) throw Error("unsafe or truncated note");
+    mark(".mark-head .star").click();
+    await until(() => mark(".mark-head .star.is-fav"), "favorite failed");
+    control("marksFav").click();
+    if (!mark(".mark-row")) throw Error("favorite filter");
+    control("bmBtn").click();
+    await delay(220);
+    if (annPanel.dataset.scope !== "bm" || annPanel.getBoundingClientRect().left > 14 ||
+        annPanel.offsetHeight >= innerHeight / 2 || control("marksEmptyTitle").textContent !== "还没有书签") {
+      throw Error("bookmark empty state or anchoring");
+    }
+    control("marksEmptyAdd").click();
+    await until(() => mark(".bm-head .bm-del"), "add bookmark");
+    if (control("bmCount").hidden || !control("marksAdd").classList.contains("is-saved")) throw Error("bookmark counter");
+    mark(".bm-head .bm-del").click();
+    await until(() => control("bmCount").hidden && !mark(".bm-del"), "delete bookmark");
+    control("annBtn").click();
     document.getElementById("annClose").click();
     await until(() => annPanel.hidden, "annotations close button failed");
     document.getElementById("annBtn").click();
@@ -248,6 +309,31 @@ window.addEventListener("load", async () => {
     await until(() => !annPanel.hidden, "annotations reopen for toggle failed");
     document.getElementById("annBtn").click();
     await until(() => annPanel.hidden, "annotations toolbar button toggle did not close");
+    control("searchBtn").click();
+    const query = value => {
+      control("searchInput").value = value;
+      control("searchInput").dispatchEvent(new Event("input"));
+      control("searchInput").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    };
+    document.querySelector('#searchScopeSeg [data-scope="chapter"]').click();
+    query("zzzz_no_such_text_zzzz");
+    await until(() => !control("searchFallbackBtn").hidden && !control("searchEmpty").hidden, "no chapter fallback");
+    control("searchFallbackBtn").click();
+    await until(() => control("searchScope").value === "book" && !control("searchEmpty").hidden, "book search fallback");
+    control("caseToggle").click();
+    control("wordToggle").click();
+    query("Sherlock");
+    await until(() => document.querySelectorAll(".search-hit").length > 1, "no search hits");
+    control("searchNext").click();
+    if (!control("searchStatus").textContent.startsWith("2 /")) throw Error("next hit");
+    control("searchPrev").click();
+    if (!control("searchStatus").textContent.startsWith("1 /")) throw Error("previous hit");
+    control("searchSide").click();
+    if (control("searchPanel").getBoundingClientRect().left > 16) throw Error("left search dock");
+    control("searchClear").click();
+    if (!control("searchNext").disabled || !control("searchList").hidden || control("searchInput").value) throw Error("clear search");
+    control("searchClose").click();
+    await delay(400);
     // Regression: in a real text chapter, creating a highlight and clicking its SVG mark opens #hlBar with delete and removes it.
     const bookId = window.__tauriview.listBooks()[0].id;
     await window.__tauriview.openBook(bookId, target);
@@ -319,6 +405,18 @@ window.addEventListener("load", async () => {
     await until(() => control("listenStatus").textContent === "正在朗读", "start listening");
     control("listenPlay").click();
     if (control("listenStatus").textContent !== "已暂停" || control("listenSpeed").value !== "1.25") throw Error("pause/speed");
+    if (!control("listenQuote").hidden || !control("listenBanner").hidden) throw Error("default player visibility");
+    control("listenMore").click();
+    control("listenCaptionToggle").click();
+    if (control("listenQuote").offsetHeight !== 36 || !control("listenMenu").hidden) throw Error("caption toggle");
+    control("listenSpeedBtn").click();
+    document.querySelector('#listenSpeedMenu [data-speed="1.5"]').click();
+    if (control("macSpeechRate").value !== "1.5" || !control("listenSpeedMenu").hidden) throw Error("speed menu");
+    change("macSpeechRate", "1.25");
+    control("listenHide").click();
+    if (!control("listenPlayer").hidden || control("listenPill").hidden) throw Error("minimize player");
+    control("listenPillExpand").click();
+    if (control("listenPlayer").hidden || !control("listenPill").hidden || control("listenSpeedBtn").textContent !== "1.25×") throw Error("expand player");
     const first = control("listenSeek").value;
     if (control("listenNext").disabled) throw Error("expected multiple listening segments");
     await until(() => [...document.querySelectorAll("#viewer iframe")].some(
@@ -339,6 +437,14 @@ window.addEventListener("load", async () => {
     if (control("listenSeek").value === next || control("listenQuote").textContent !== continuedText) throw Error("stale audio after seek");
     control("listenClose").click();
     if (!control("listenPlayer").hidden) throw Error("player close");
+    speechBridge.invoke = async () => { throw Error("测试服务不可用"); };
+    control("listenBtn").click();
+    await until(() => !control("listenBanner").hidden, "missing voice service guidance");
+    if (!control("listenQuote").hidden || control("listenUseSystem").hidden ||
+        !control("listenBannerText").textContent.includes("测试服务不可用")) throw Error("error mixed with caption");
+    control("listenHide").click();
+    control("listenPillClose").click();
+    if (!control("listenPill").hidden || !control("listenPlayer").hidden) throw Error("pill close");
     delete window.__TAURI_INTERNALS__;
     await until(() => window.speechSynthesis?.getVoices().some(v => v.localService), "no local voice");
     if (typeof crypto.randomUUID !== "function") throw Error("missing UUID support");

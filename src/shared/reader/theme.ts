@@ -53,6 +53,8 @@ export interface SearchHit {
   snippet: string;
   /** 在该章节文本中第几次出现（用于定位与高亮） */
   ordinal: number;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
 }
 
 export interface TocEntry {
@@ -201,6 +203,7 @@ export interface EpubHandle {
   ): Promise<SearchHit[]>;
   /** 跳到某条结果并在页面上标出来 */
   revealHit(hit: SearchHit, query: string): Promise<void>;
+  clearSearchMarks?(): void;
   /** 采集当前位置的点书签锚点（空 quote，含 position/context/CFI） */
   capturePointAnchor?(): Anchor | undefined;
   /** 在当前 edition 上对给定锚点执行重定位（纯逻辑 + DOM 适配，失败返回 pending） */

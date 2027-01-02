@@ -1,13 +1,15 @@
 import type { ListeningContext, ListeningController } from "../contracts";
+import { initListeningPlayerChrome, type PlayerChromeHandle } from "../shared/listening/player-ui";
 import settingsHtml from "./listening-settings.html?raw";
 import { listeningRequest as rpc } from './client';
 import type { ListeningConfig, ListeningSnapshot } from './listening-types';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const playIcon = '<path d="m8 5 11 7-11 7z"/>';
-const pauseIcon = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+const playIcon = '<path d="m8.5 5.5 10.5 6.5-10.5 6.5z"/>';
+const pauseIcon = '<path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/>';
 const bytes = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.round(n / 1024 ** 2)} MB`;
 const clock = (n: number) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
 let ctx: ListeningContext;
+let chrome: PlayerChromeHandle | null = null;
 let state: ListeningSnapshot | null = null;
 let config: ListeningConfig | null = null;
 let audio: HTMLAudioElement;
@@ -24,7 +26,10 @@ function stopped(): void {
   if (loaded) URL.revokeObjectURL(loaded.url);
   loaded = null; audio.removeAttribute('src'); audio.load();
 }
-function showPlayer(): void { $('listenPlayer').hidden = false; }
+function showPlayer(): void {
+  if (chrome) chrome.expand();
+  else $('listenPlayer').hidden = false;
+}
 function report(error: unknown): void {
   playerError = String((error as Error)?.message || error);
   showPlayer(); render();
@@ -156,14 +161,19 @@ let stopping = false;
 async function stopListening(): Promise<void> {
   if (stopping) return;
   stopping = true;
+  prepareVersion++;
+  preparing = false;
   try {
     wantsPlay = false;
     try { audio.pause(); } catch { /* 还没初始化 */ }
     await persist(false).catch(() => {});
     stopped();
     clearHighlight();
-    $('listenMenu').hidden = true;
-    $('listenPlayer').hidden = true;
+    if (chrome) chrome.hideAll();
+    else {
+      $('listenMenu').hidden = true;
+      $('listenPlayer').hidden = true;
+    }
     state = null;
     await rpc({ action: 'shutdown' }).catch(() => {});
     if (initialized) render();
@@ -188,6 +198,7 @@ function renderPlaybackProgress(): void {
   const current = loaded?.task === task?.id && loaded?.index === task?.listenIndex ? audio.currentTime : task?.offset || 0;
   if (document.activeElement !== range) range.value = String(current);
   $('listenTime').textContent = `${clock(Number(range.value))} / ${clock(duration)}`;
+  chrome?.syncRange();
 }
 
 function render(): void {
@@ -198,22 +209,41 @@ function render(): void {
   $('listenPlayer').title = task ? `${task.title} · ${task.chapter}` : '听书';
   const waiting = wantsPlay && !segment?.ready;
   const progress = task ? `第 ${task.listenIndex + 1} / ${task.total} 段 · 已准备 ${task.completed} 段` : '';
-  const status = playerError || (preparing ? '正在读取正文…' : finished ? '本章已听完' : task?.error ||
+  const errText = playerError || task?.error || '';
+  const status = errText ? '朗读未就绪' : (preparing ? '正在读取正文…' : finished ? '本章已听完' :
     (waiting ? (state?.engine.message || '正在准备这一段…') : progress || '选择正文，点击「从这里听」开始。'));
   $('listenStatus').textContent = status;
-  $('listenStatus').classList.toggle('error', !!playerError || !!task?.error);
+  $('listenStatus').classList.toggle('error', !!errText);
+  const playLabel = wantsPlay ? '暂停朗读' : '播放朗读';
   $('listenPlay').innerHTML = `<svg viewBox="0 0 24 24">${wantsPlay ? pauseIcon : playIcon}</svg>`;
-  $('listenPlay').setAttribute('aria-label', wantsPlay ? '暂停朗读' : '播放朗读');
-  $('listenPlay').title = wantsPlay ? '暂停朗读' : '播放朗读';
+  $('listenPlay').setAttribute('aria-label', playLabel);
+  $('listenPlay').title = playLabel;
   $<HTMLButtonElement>('listenPlay').disabled = preparing;
   $<HTMLButtonElement>('listenPrev').disabled = !task || task.listenIndex === 0;
   $<HTMLButtonElement>('listenNext').disabled = !task || task.listenIndex >= task.total - 1;
   $('listenQuote').textContent = segment?.text || '';
   renderPlaybackProgress();
   const generating = task?.status === 'preparing' || task?.status === 'queued';
-  $('listenPrepare').textContent = generating ? '暂停准备' : task?.status === 'ready' ? '本章已准备' : '继续准备';
+  const prepBtn = $('listenPrepare');
+  const prepLabel = generating ? '暂停准备' : task?.status === 'ready' ? '本章已准备' : '继续准备';
+  const prepSpan = prepBtn.querySelector('span');
+  if (prepSpan) prepSpan.textContent = prepLabel;
+  else prepBtn.textContent = prepLabel;
   $<HTMLButtonElement>('listenPrepare').disabled = !task || task.status === 'ready';
   $('listenBtn').classList.toggle('on', wantsPlay);
+  chrome?.sync({
+    playing: wantsPlay,
+    preparing,
+    active: Boolean(task) || wantsPlay || preparing,
+    engineLabel: '本地语音',
+    pillLabel: task ? `${task.listenIndex + 1} / ${task.total} 段` : '听书',
+    playAriaLabel: playLabel,
+    bannerText: errText,
+    showUseSystem: false,
+    showRetry: Boolean(errText),
+    canLocate: Boolean(segment),
+    playDisabled: preparing,
+  });
   syncHighlight();
   renderSettings();
 }
@@ -248,6 +278,8 @@ async function poll(): Promise<void> {
 }
 
 async function open(): Promise<void> {
+  if (!$('listenPlayer').hidden) { chrome?.minimize(); return; }
+  if (!$('listenPill').hidden) { chrome?.expand(); return; }
   showPlayer();
   try {
     state = await rpc<ListeningSnapshot>({ action: 'snapshot' });
@@ -270,21 +302,45 @@ export function createListening(context: ListeningContext): ListeningController 
   initialized = true;
   audio = new Audio(); audio.preload = 'auto';
   const safe = (fn: () => Promise<unknown>) => () => { void fn().catch(report); };
+  chrome = initListeningPlayerChrome({
+    onPlayToggle: safe(toggle),
+    onLocate: () => {
+      const seg = state?.task?.segments?.[state.task.listenIndex];
+      if (seg) {
+        highlightKey = seg.key;
+        ctx.current()?.reader?.setListenHighlight?.(seg.cfi, true);
+      }
+    },
+    onOpenSettings: () => {
+      chrome?.hideAll();
+      ctx.settings();
+    },
+    onRetry: safe(async () => {
+      playerError = '';
+      if (state?.task) {
+        wantsPlay = true;
+        await command({ action: 'resume', id: state.task.id });
+        await playReady();
+      }
+      else await listenFrom();
+    }),
+    onClose: () => { void stopListening().catch(report); },
+    onExpand: () => { chrome?.expand(); },
+  });
   $('listenBtn').addEventListener('click', safe(open));
   $('listenPlay').addEventListener('click', safe(toggle));
   $('listenPrev').addEventListener('click', safe(() => seek((state?.task?.listenIndex || 0) - 1)));
   $('listenNext').addEventListener('click', safe(() => seek((state?.task?.listenIndex || 0) + 1)));
-  $('listenHide').addEventListener('click', () => { $('listenPlayer').hidden = true; });
-  $('listenMore').addEventListener('click', () => { $('listenMenu').hidden = !$('listenMenu').hidden; });
-  $('listenHere').addEventListener('click', safe(async () => { $('listenMenu').hidden = true; await listenFrom(); }));
-  $('listenChapter').addEventListener('click', safe(async () => { $('listenMenu').hidden = true; await listenFrom(undefined, true, true); }));
+  $('listenHide').addEventListener('click', () => { chrome?.minimize(); });
+  $('listenHere').addEventListener('click', safe(async () => { chrome?.closeMenus(); await listenFrom(); }));
+  $('listenChapter').addEventListener('click', safe(async () => { chrome?.closeMenus(); await listenFrom(undefined, true, true); }));
   $('listenPrepare').addEventListener('click', safe(async () => {
+    chrome?.closeMenus();
     if (state?.task) await command({ action: ['queued', 'preparing'].includes(state.task.status) ? 'pause_generation' : 'resume', id: state.task.id });
   }));
   $('listenClose').addEventListener('click', () => { void stopListening().catch(report); });
   $('listenSettings').addEventListener('click', () => {
-    $('listenMenu').hidden = true;
-    $('listenPlayer').hidden = true;
+    chrome?.hideAll();
     ctx.settings();
   });
   $('listenSpeed').addEventListener('change', () => { audio.playbackRate = Number($<HTMLSelectElement>('listenSpeed').value); });
@@ -302,20 +358,6 @@ export function createListening(context: ListeningContext): ListeningController 
     else { wantsPlay = false; await persist(false); finished = true; render(); }
   }));
   audio.addEventListener('error', () => { if (loaded) { wantsPlay = false; report(new Error('音频播放失败，请重试这一段。')); } });
-  document.addEventListener('mousedown', event => {
-    const menu = $('listenMenu');
-    const target = event.target as Node | null;
-    if (!menu.hidden && target && !menu.contains(target) && !(target instanceof Element && target.closest('#listenMore'))) {
-      menu.hidden = true;
-    }
-  });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !$('listenMenu').hidden) {
-      event.preventDefault();
-      event.stopPropagation();
-      $('listenMenu').hidden = true;
-    }
-  }, true);
   window.addEventListener('pagehide', () => {
     audio.pause();
     void persist(false).catch(() => {});
@@ -329,7 +371,8 @@ export function createListening(context: ListeningContext): ListeningController 
   if (readerView) {
     new MutationObserver(() => {
       if (!readerView.hidden) return;
-      if ($('listenPlayer').hidden && !state) return;
+      const pill = document.getElementById('listenPill');
+      if ($('listenPlayer').hidden && (!pill || pill.hidden) && !state) return;
       void stopListening().catch(() => {});
     }).observe(readerView, { attributes: true, attributeFilter: ['hidden'] });
   }

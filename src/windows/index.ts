@@ -1,4 +1,4 @@
-import type { DesktopPlatform } from "../contracts";
+import type { DesktopPlatform, ReaderHooks } from "../contracts";
 import { createListening } from "./listening";
 import titlebar from "./titlebar.html?raw";
 import "./titlebar.css";
@@ -8,9 +8,12 @@ function sourceKey(path: string): string {
   return path.trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
-export const windows: DesktopPlatform = {
+export const readerHooks: ReaderHooks = {};
+
+export const platform: DesktopPlatform = {
   fallbackFonts: ["Segoe UI", "Microsoft YaHei", "SimSun", "SimHei", "KaiTi", "Georgia", "Arial"],
   fullscreenShortcut: "F11",
+  saveNoteShortcut: "Ctrl+Enter",
   createListening,
   sourceKey,
 

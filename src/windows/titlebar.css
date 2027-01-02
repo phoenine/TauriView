@@ -7,7 +7,7 @@
   justify-content: space-between;
   height: 40px;
   padding-left: 14px;
-  background: var(--titlebar);
+  background: #12151c;
   border-bottom: 1px solid rgba(255, 255, 255, .06);
   user-select: none;
 }

@@ -26,4 +26,8 @@ export function refreshListeningSettings() {
 export function closeListeningMenu(): void {
   const menu = document.getElementById("listenMenu");
   if (menu) menu.hidden = true;
+  const speedMenu = document.getElementById("listenSpeedMenu");
+  if (speedMenu) speedMenu.hidden = true;
+  document.getElementById("listenMore")?.setAttribute("aria-expanded", "false");
+  document.getElementById("listenSpeedBtn")?.setAttribute("aria-expanded", "false");
 }

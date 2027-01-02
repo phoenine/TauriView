@@ -1,6 +1,6 @@
 /* =====================================================================
    macOS 原生 System Settings Grouped Inset 设置页风格
-   仅由 src/macos/index.ts 导入，Windows 构建会自动树摇剔除。
+   仅由 src/macos/index.ts 导入，Windows 构建不加载此文件。
    统一对齐 native.css 中性 Apple 视觉体系与 [data-appearance="light"|"dark"]。
    ===================================================================== */
 
@@ -230,7 +230,21 @@ html[data-platform="macos"] #settingsBody #macQueueSettings {
   margin: 12px 0;
 }
 html[data-platform="macos"] #settingsBody .mac-speech-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
   color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .mac-speech-actions label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+html[data-platform="macos"] #settingsBody :is(#macProjectHint, #macSpeechStatus) {
+  overflow-wrap: anywhere;
+}
+html[data-platform="macos"] #settingsBody #macSpeechService .sp-input {
+  max-width: 52%;
 }
 html[data-platform="macos"] #settingsBody .mac-speech-actions input {
   accent-color: var(--mac-accent);

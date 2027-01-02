@@ -1,6 +1,6 @@
 /* ==========================================================================
    TauriView macOS Native Chrome & Sonoma/Sequoia Design System
-   Loaded exclusively via src/macos/index.ts (tree-shaken out of Windows builds).
+   Loaded by the macOS adapter, excluded from the Windows module graph.
    All rules are scoped under html[data-desktop-chrome="macos"] so Windows
    stays 100% untouched even during browser development.
    ========================================================================== */
@@ -836,6 +836,18 @@ html[data-desktop-chrome="macos"] .marks-menu button:hover {
   background: var(--accent);
   color: #ffffff;
 }
+html[data-desktop-chrome="macos"] .lib-menu-item.danger {
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .lib-menu-item.danger:hover {
+  background: var(--mac-red);
+  color: #ffffff;
+}
+html[data-desktop-chrome="macos"] .lib-menu-sep {
+  height: 0.5px;
+  margin: 4px 8px;
+  background: var(--mac-sep);
+}
 html[data-desktop-chrome="macos"] .lib-menu-item.on {
   background: var(--accent-bg);
   color: var(--accent);
@@ -1446,44 +1458,69 @@ html[data-desktop-chrome="macos"] .in-bar-val {
   color: var(--muted);
 }
 
-/* ---------------- Immersive Reader Chrome & Native Drawers ---------------- */
+/* ---------------- Immersive Reader Chrome & Floating Inspector Cards ---------------- */
 
 html[data-desktop-chrome="macos"] #readerBar {
   height: var(--mac-titlebar-h);
-  padding: 0 16px 0 var(--mac-traffic-safe);
-  background: var(--sheet-bg, var(--titlebar));
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding: 0 14px;
+  background: color-mix(in srgb, var(--sheet-bg, var(--titlebar)) 88%, transparent);
   border-bottom: 0.5px solid var(--sheet-line, var(--mac-sep));
   color: var(--sheet-fg, var(--text));
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  transition: padding-left 200ms var(--mac-ease-drawer), transform 220ms var(--mac-ease-drawer), opacity 180ms ease;
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  transition: transform 220ms var(--mac-ease-drawer), opacity 180ms ease;
 }
 
+html[data-desktop-chrome="macos"] #readerBar .rb-left {
+  padding-left: calc(var(--mac-traffic-safe) - 14px);
+}
 html[data-desktop-chrome="macos"] #readerBar .doc-title {
+  max-width: min(340px, 34vw, calc(100vw - 700px));
+  font-family: var(--mac-font-display);
   color: var(--sheet-fg, var(--text));
   font-size: 13.5px;
   font-weight: 600;
+  letter-spacing: -0.012em;
+  opacity: 0.9;
 }
 
 html[data-desktop-chrome="macos"] #readerBar .icon-btn {
-  width: 30px;
+  min-width: 30px;
   height: 28px;
-  border-radius: 6px;
+  padding: 0 6px;
+  border-radius: 7px;
   color: var(--sheet-sub, var(--muted));
   transition: background 120ms ease, color 120ms ease, transform 120ms var(--mac-ease-out);
 }
-html[data-desktop-chrome="macos"] #readerBar .icon-btn:hover {
-  background: var(--sheet-hover, var(--rail-hover));
-  color: var(--sheet-fg, var(--text));
+@media (hover: hover) and (pointer: fine) {
+  html[data-desktop-chrome="macos"] #readerBar .icon-btn:hover {
+    background: var(--sheet-hover, var(--rail-hover));
+    color: var(--sheet-fg, var(--text));
+  }
 }
 html[data-desktop-chrome="macos"] #readerBar .icon-btn:active {
-  transform: scale(0.95);
+  transform: scale(0.96);
+}
+html[data-desktop-chrome="macos"] #readerBar .icon-btn.is-active {
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 html[data-desktop-chrome="macos"] #readerBar .icon-btn.back {
   width: auto;
   padding: 0 9px 0 5px;
-  gap: 2px;
+  gap: 3px;
   color: var(--sheet-fg, var(--text));
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-desktop-chrome="macos"] #readerBar .icon-btn.back:hover svg {
+    transform: translateX(-1.5px);
+  }
+}
+html[data-desktop-chrome="macos"] #readerBar .icon-btn.back svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 140ms var(--mac-ease-out);
 }
 html[data-desktop-chrome="macos"] .mac-back-label {
   display: inline;
@@ -1491,17 +1528,66 @@ html[data-desktop-chrome="macos"] .mac-back-label {
   font-weight: 500;
 }
 html[data-desktop-chrome="macos"] #readerBar .icon-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
+}
+html[data-desktop-chrome="macos"] #readerBar .icon-btn.has-count {
+  padding: 0 8px 0 7px;
+}
+html[data-desktop-chrome="macos"] #readerBar .icon-btn.rb-aa {
+  font-family: var(--mac-font-display);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  padding: 0 8px;
 }
 html[data-desktop-chrome="macos"] #readerBar .rb-sep {
   background: var(--sheet-line, var(--mac-sep));
   height: 16px;
-  margin: 0 6px;
+  margin: 0 7px;
 }
 html[data-desktop-chrome="macos"] .ann-count {
-  background: var(--accent);
-  color: #ffffff;
+  position: static;
+  background: transparent;
+  color: var(--sheet-sub, var(--muted));
+  opacity: 0.84;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 0;
+  min-width: 0;
+  height: auto;
+  line-height: 1;
+}
+html[data-desktop-chrome="macos"] #readerBar .icon-btn.is-active .ann-count {
+  color: var(--accent);
+  opacity: 0.95;
+}
+html[data-desktop-chrome="macos"] .rb-live-dot {
+  box-shadow: 0 0 0 2px var(--sheet-bg, var(--surface));
+}
+html[data-desktop-chrome="macos"] .rb-live-dot.is-warn {
+  background: var(--mac-amber);
+}
+
+@media (max-width: 860px) {
+  html[data-desktop-chrome="macos"] #readerBar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  html[data-desktop-chrome="macos"] #readerBar .rb-left {
+    padding-left: calc(var(--mac-traffic-safe) - 10px);
+  }
+  html[data-desktop-chrome="macos"] #readerBar .doc-title { max-width: 100%; }
+  html[data-desktop-chrome="macos"] #readerBar .rb-sep {
+    margin: 0 4px;
+  }
+  html[data-desktop-chrome="macos"] .mac-back-label {
+    display: none;
+  }
+  html[data-desktop-chrome="macos"] #readerBar .icon-btn.back {
+    padding: 0 6px;
+  }
 }
 
 /* Direct click hit-testing on parent SVG highlight marks (WKWebView sandboxed iframe drops inner clicks) */
@@ -1511,229 +1597,318 @@ html[data-desktop-chrome="macos"] .tv-highlight rect {
   cursor: pointer;
 }
 
-/* Docked Left TOC Sidebar (eliminates hardcoded Windows top:106px) */
+/* Fullscreen toolbar z-index */
 html[data-desktop-chrome="macos"] body.fullscreen #readerBar {
   z-index: 64;
 }
+
+/* Floating Adaptive-Height TOC Card (Left, Never Stuck to Bottom) */
 html[data-desktop-chrome="macos"] .toc-sheet {
-  top: var(--mac-titlebar-h);
-  left: 0;
-  bottom: 0;
-  width: 276px;
-  max-height: none;
-  border-radius: 0;
-  border-right: 0.5px solid var(--sheet-line, var(--mac-sep));
-  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.10);
+  top: calc(var(--mac-titlebar-h) + 10px);
+  left: 12px;
+  right: auto;
+  bottom: auto;
+  width: min(316px, calc(100vw - 24px));
+  height: auto;
+  max-height: min(680px, calc(100vh - var(--mac-titlebar-h) - 36px));
+  border-radius: 14px;
+  background: var(--mac-popover-bg);
+  color: var(--text);
+  border: 0.5px solid var(--card-border);
+  box-shadow: var(--mac-popover-shadow);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
   transition: top 200ms var(--mac-ease-drawer);
 }
 html[data-desktop-chrome="macos"] .toc-head {
-  display: flex;
-  align-items: center;
   height: 44px;
-  padding: 0 42px 0 16px;
-  border-bottom: 0.5px solid var(--sheet-line, var(--mac-sep));
-  flex: 0 0 auto;
+  padding: 0 10px 0 15px;
+  border-bottom: 0.5px solid var(--mac-sep);
 }
-html[data-desktop-chrome="macos"] .toc-title {
+html[data-desktop-chrome="macos"] .toc-title,
+html[data-desktop-chrome="macos"] .marks-title {
   font-family: var(--mac-font-display);
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--sheet-fg, var(--text));
+  color: var(--text);
 }
-html[data-desktop-chrome="macos"] .toc-close {
-  top: 8px;
-  right: 10px;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  font-size: 13px;
+html[data-desktop-chrome="macos"] .card-pill-count {
+  background: var(--mac-seg-bg);
+  color: var(--muted);
 }
+html[data-desktop-chrome="macos"] .mini-tool {
+  color: var(--muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-desktop-chrome="macos"] .mini-tool:hover {
+    background: var(--rail-hover);
+    color: var(--text);
+  }
+}
+html[data-desktop-chrome="macos"] .mini-tool.on {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .mini-tool.star-on {
+  background: rgba(214, 139, 20, 0.16);
+  color: var(--mac-ann-fav-on);
+}
+html[data-desktop-chrome="macos"] .mini-tool.danger:hover {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .btn-sm {
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .btn-sm:hover {
+  background: var(--rail-hover);
+}
+html[data-desktop-chrome="macos"] .btn-sm.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+html[data-desktop-chrome="macos"] .btn-sm.primary:hover {
+  background: var(--accent-soft);
+  filter: none;
+}
+html[data-desktop-chrome="macos"] .quiet-empty {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .quiet-empty-ico {
+  background: var(--mac-seg-bg);
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .quiet-empty strong {
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .quiet-empty p {
+  color: var(--muted);
+}
+
 html[data-desktop-chrome="macos"] body.fullscreen .toc-sheet {
-  top: 0;
+  top: 12px;
+  max-height: min(680px, calc(100vh - 28px));
 }
 html[data-desktop-chrome="macos"] body.fullscreen.fs-bar-show .toc-sheet {
-  top: var(--mac-titlebar-h);
+  top: calc(var(--mac-titlebar-h) + 10px);
+  max-height: min(680px, calc(100vh - var(--mac-titlebar-h) - 36px));
+}
+html[data-desktop-chrome="macos"] .toc-sheet ul ul {
+  border-left: 0.5px solid var(--mac-sep);
 }
 html[data-desktop-chrome="macos"] .toc-row {
-  font-size: 13.5px;
-  min-height: 34px;
-  padding: 6px 12px 6px 6px;
-  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  border-radius: 8px;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-desktop-chrome="macos"] .toc-row:hover {
+    background: var(--rail-hover);
+  }
 }
 html[data-desktop-chrome="macos"] .toc-row.current {
   background: var(--accent-bg);
   color: var(--accent);
 }
+html[data-desktop-chrome="macos"] .toc-caret {
+  color: var(--muted);
+}
 
-/* Docked Right Inspector Sidebar for Annotations & Bookmarks */
+/* Floating Adaptive-Height Annotations (Right) & Bookmarks (Left) Card */
 html[data-desktop-chrome="macos"] .marks-sheet {
-  top: var(--mac-titlebar-h);
+  top: calc(var(--mac-titlebar-h) + 10px);
   left: auto;
-  right: 0;
-  bottom: 0;
-  width: 356px;
-  max-height: none;
-  border-radius: 0;
-  border-left: 0.5px solid var(--sheet-line, var(--mac-sep));
-  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.10);
+  right: 12px;
+  bottom: auto;
+  width: min(376px, calc(100vw - 24px));
+  height: auto;
+  max-height: min(680px, calc(100vh - var(--mac-titlebar-h) - 36px));
+  border-radius: 14px;
+  background: var(--mac-popover-bg);
+  color: var(--text);
+  border: 0.5px solid var(--card-border);
+  box-shadow: var(--mac-popover-shadow);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
   transition: top 200ms var(--mac-ease-drawer);
+}
+html[data-desktop-chrome="macos"] .marks-sheet[data-scope="bm"] {
+  left: 12px;
+  right: auto;
+  width: min(336px, calc(100vw - 24px));
+  transform-origin: top left;
+}
+html[data-desktop-chrome="macos"] body.fullscreen .marks-sheet {
+  top: 12px;
+  max-height: min(680px, calc(100vh - 28px));
+}
+html[data-desktop-chrome="macos"] body.fullscreen.fs-bar-show .marks-sheet {
+  top: calc(var(--mac-titlebar-h) + 10px);
+  max-height: min(680px, calc(100vh - var(--mac-titlebar-h) - 36px));
 }
 html[data-desktop-chrome="macos"] .marks-head {
   height: 44px;
-  padding: 0 10px 0 14px;
-  border-bottom: 0.5px solid var(--sheet-line, var(--mac-sep));
-  flex: 0 0 auto;
+  padding: 0 10px 0 15px;
+  border-bottom: 0.5px solid var(--mac-sep);
 }
-html[data-desktop-chrome="macos"] .marks-filter {
-  font-family: var(--mac-font-display);
-  font-size: 13.5px;
-  font-weight: 600;
-  padding: 5px 8px;
-}
-html[data-desktop-chrome="macos"] .marks-tool {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  font-size: 13px;
-}
-html[data-desktop-chrome="macos"] .marks-tool svg {
-  width: 16px;
-  height: 16px;
-}
-html[data-desktop-chrome="macos"] .marks-scroll {
-  padding: 10px 12px 16px;
-}
-html[data-desktop-chrome="macos"] #annList {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-html[data-desktop-chrome="macos"] body.fullscreen .marks-sheet {
-  top: 0;
-}
-html[data-desktop-chrome="macos"] body.fullscreen.fs-bar-show .marks-sheet {
-  top: var(--mac-titlebar-h);
-}
-html[data-desktop-chrome="macos"] .mark-row {
-  --mark-bar: var(--mac-ann-hl-1-bar);
-  position: relative;
-  display: grid;
-  grid-template-columns: 3px minmax(0, 1fr);
-  column-gap: 11px;
-  align-items: stretch;
-  padding: 12px 13px 11px;
-  border: 0.5px solid var(--sheet-line, var(--card-border));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--sheet-fg, var(--text)) 2.4%, var(--sheet-bg, var(--card-bg)));
-  transition: background 140ms ease, border-color 140ms ease;
-}
-html[data-desktop-chrome="macos"] .mark-row[data-color="1"] { --mark-bar: var(--mac-ann-hl-1-bar); }
-html[data-desktop-chrome="macos"] .mark-row[data-color="2"] { --mark-bar: var(--mac-ann-hl-2-bar); }
-html[data-desktop-chrome="macos"] .mark-row[data-color="3"] { --mark-bar: var(--mac-ann-hl-3-bar); }
-html[data-desktop-chrome="macos"] .mark-row[data-color="4"] { --mark-bar: var(--mac-ann-hl-4-bar); }
-html[data-desktop-chrome="macos"] .mark-row[data-color="5"] { --mark-bar: var(--mac-ann-hl-5-bar); }
-html[data-desktop-chrome="macos"] .mark-row:hover {
-  background: color-mix(in srgb, var(--sheet-fg, var(--text)) 4.8%, var(--sheet-bg, var(--card-bg)));
-  border-color: color-mix(in srgb, var(--sheet-fg, var(--text)) 14%, transparent);
-}
-html[data-desktop-chrome="macos"] .mark-row[data-color] .mark-badge {
-  width: 3px;
-  height: auto;
-  margin: 2px 0;
-  border-radius: 999px;
-  background: var(--mark-bar);
-  align-self: stretch;
-}
-html[data-desktop-chrome="macos"] .mark-row[data-color] .mark-badge svg {
-  display: none;
-}
-html[data-desktop-chrome="macos"] .mark-row:not([data-color]) {
-  grid-template-columns: 28px minmax(0, 1fr);
-  align-items: start;
-}
-html[data-desktop-chrome="macos"] .mark-row:not([data-color]) .mark-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+html[data-desktop-chrome="macos"] .bm-add-btn {
   background: var(--accent-bg);
   color: var(--accent);
 }
-html[data-desktop-chrome="macos"] .mark-row:not([data-color]) .mark-badge svg {
-  width: 15px;
-  height: 15px;
+html[data-desktop-chrome="macos"] .bm-add-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
 }
-html[data-desktop-chrome="macos"] .mark-body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+html[data-desktop-chrome="macos"] .bm-add-btn.is-saved {
+  background: var(--mac-green-soft);
+  color: var(--mac-green);
 }
-html[data-desktop-chrome="macos"] .mark-text {
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.56;
-  padding-right: 48px;
-  color: var(--sheet-fg, var(--text));
-  -webkit-line-clamp: 3;
+html[data-desktop-chrome="macos"] .bm-add-btn.is-saved:hover {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
 }
-html[data-desktop-chrome="macos"] .mark-note {
-  margin-top: 8px;
-  padding: 8px 0 0;
-  border: 0;
-  border-top: 0.5px solid var(--sheet-line, var(--mac-sep));
-  border-radius: 0;
-  background: transparent;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--mac-ann-note-ink);
+html[data-desktop-chrome="macos"] .card-substrip {
+  border-bottom: 0.5px solid var(--mac-sep);
+  background: rgba(128, 128, 136, 0.035);
 }
-html[data-desktop-chrome="macos"] .mark-sub {
-  margin-top: 8px;
-  font-size: 11.5px;
-  color: var(--sheet-sub, var(--muted));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+html[data-desktop-chrome="macos"] .ann-seg {
+  background: var(--mac-seg-bg);
 }
-html[data-desktop-chrome="macos"] .mark-time {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--sheet-time, var(--muted));
+html[data-desktop-chrome="macos"] .ann-seg button {
+  color: var(--muted);
 }
-html[data-desktop-chrome="macos"] .mark-pct {
-  position: absolute;
-  right: 13px;
-  bottom: 11px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--sheet-time, var(--muted));
-  font-variant-numeric: tabular-nums;
+html[data-desktop-chrome="macos"] .ann-seg button.on {
+  background: var(--mac-seg-thumb);
+  color: var(--text);
 }
-html[data-desktop-chrome="macos"] .mark-star,
-html[data-desktop-chrome="macos"] .mark-del {
-  top: 10px;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-}
-html[data-desktop-chrome="macos"] .mark-del {
-  right: 9px;
-}
-html[data-desktop-chrome="macos"] .mark-star {
-  right: 33px;
-}
-html[data-desktop-chrome="macos"] .mark-row:focus-within .mark-star,
-html[data-desktop-chrome="macos"] .mark-row:focus-within .mark-del {
-  opacity: 1;
+html[data-desktop-chrome="macos"] .marks-scroll {
+  padding: 8px 10px 12px;
 }
 
-/* Cross-Device Conflict & Pending Relocation Callout Cards (Restrained Apple Neutral Surface) */
+/* Annotation Card (Top-Right Action Cluster, Full Unclamped Quote & Note) */
+html[data-desktop-chrome="macos"] .mark-row.is-annotation {
+  --bar-c: var(--mac-ann-hl-1-bar);
+  border: 0.5px solid var(--card-border);
+  background: var(--card-bg);
+}
+html[data-desktop-chrome="macos"] .mark-row.is-annotation[data-color="1"] { --bar-c: var(--mac-ann-hl-1-bar); }
+html[data-desktop-chrome="macos"] .mark-row.is-annotation[data-color="2"] { --bar-c: var(--mac-ann-hl-2-bar); }
+html[data-desktop-chrome="macos"] .mark-row.is-annotation[data-color="3"] { --bar-c: var(--mac-ann-hl-3-bar); }
+html[data-desktop-chrome="macos"] .mark-row.is-annotation[data-color="4"] { --bar-c: var(--mac-ann-hl-4-bar); }
+html[data-desktop-chrome="macos"] .mark-row.is-annotation[data-color="5"] { --bar-c: var(--mac-ann-hl-5-bar); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-desktop-chrome="macos"] .mark-row.is-annotation:hover {
+    background: var(--card-bg-hover);
+    border-color: var(--mac-control-border);
+  }
+}
+html[data-desktop-chrome="macos"] .mark-row.is-annotation.is-editing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-bg);
+}
+html[data-desktop-chrome="macos"] .mark-head-chap {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .mark-actions {
+  background: var(--mac-seg-bg);
+}
+html[data-desktop-chrome="macos"] .mark-act {
+  color: var(--text-2);
+}
+html[data-desktop-chrome="macos"] .mark-act.edit:hover,
+html[data-desktop-chrome="macos"] .mark-act.edit.is-on {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .mark-act.star:hover,
+html[data-desktop-chrome="macos"] .mark-act.is-fav {
+  color: var(--mac-ann-fav-on);
+  background: rgba(214, 139, 20, 0.14);
+}
+html[data-desktop-chrome="macos"] .mark-act.danger:hover {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .mark-text {
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .mark-note {
+  border-top: 0.5px solid var(--mac-sep);
+  color: var(--mac-ann-note-ink);
+}
+html[data-desktop-chrome="macos"] .mark-note::before {
+  color: var(--mac-ann-star-ink);
+}
+html[data-desktop-chrome="macos"] .mark-note strong {
+  color: var(--mac-ann-note-strong);
+}
+html[data-desktop-chrome="macos"] .mark-editor {
+  border-top: 0.5px solid var(--mac-sep);
+}
+html[data-desktop-chrome="macos"] .mark-editor textarea {
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--mac-input-bg);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .mark-editor textarea:focus {
+  background: var(--card-bg-hover);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+html[data-desktop-chrome="macos"] .color-dot.on {
+  border-color: var(--text);
+}
+html[data-desktop-chrome="macos"] .mark-foot {
+  border-top: 0.5px solid var(--mac-sep);
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .mark-time,
+html[data-desktop-chrome="macos"] .mark-pct {
+  color: var(--muted);
+}
+
+/* Bookmark Card (Top-Right Aligned Delete) */
+html[data-desktop-chrome="macos"] .mark-row.is-bookmark {
+  border: 0.5px solid var(--card-border);
+  background: var(--card-bg);
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-desktop-chrome="macos"] .mark-row.is-bookmark:hover {
+    background: var(--card-bg-hover);
+    border-color: var(--mac-control-border);
+  }
+}
+html[data-desktop-chrome="macos"] .bm-ico {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .bm-title {
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .bm-del {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .bm-del:hover {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .bm-foot {
+  border-top: 0.5px solid var(--mac-sep);
+  color: var(--muted);
+}
+
+/* Cross-Device Conflict & Pending Relocation Callout Cards */
 html[data-desktop-chrome="macos"] .mark-conflict,
 html[data-desktop-chrome="macos"] .mark-pending {
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--sheet-fg, var(--text)) 3.5%, transparent);
-  border: 0.5px solid var(--sheet-line, var(--card-border));
+  background: var(--mac-amber-soft);
+  border: 0.5px solid color-mix(in srgb, var(--mac-amber) 32%, transparent);
   border-left: 2.5px solid var(--mac-amber);
   font-size: 12px;
   line-height: 1.5;
@@ -1743,7 +1918,7 @@ html[data-desktop-chrome="macos"] .mark-pending > b {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--sheet-fg, var(--text));
+  color: var(--text);
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 7px;
@@ -1765,16 +1940,16 @@ html[data-desktop-chrome="macos"] .mark-version {
   padding: 7px 9px;
   margin-bottom: 6px;
   border-radius: 7px;
-  border: 0.5px solid var(--sheet-line, var(--card-border));
-  background: var(--sheet-bg, var(--card-bg));
-  color: var(--sheet-fg, var(--text));
+  border: 0.5px solid var(--card-border);
+  background: var(--card-bg);
+  color: var(--text);
   font-size: 12px;
 }
 html[data-desktop-chrome="macos"] .mark-version.is-empty {
   padding: 2px 0 4px;
   border: 0;
   background: transparent;
-  color: var(--sheet-time, var(--muted));
+  color: var(--muted);
   font-size: 11.5px;
 }
 html[data-desktop-chrome="macos"] .mark-conflict-actions {
@@ -1789,8 +1964,8 @@ html[data-desktop-chrome="macos"] .mark-conflict-actions button {
   padding: 0 11px;
   border-radius: 6.5px;
   border: 0.5px solid var(--mac-control-border);
-  background: var(--sheet-bg, var(--card-bg));
-  color: var(--sheet-fg, var(--text));
+  background: var(--card-bg);
+  color: var(--text);
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
@@ -1799,7 +1974,7 @@ html[data-desktop-chrome="macos"] .mark-conflict-actions button {
 }
 html[data-desktop-chrome="macos"] .mark-version button:hover,
 html[data-desktop-chrome="macos"] .mark-conflict-actions button:hover {
-  background: var(--sheet-hover, var(--rail-hover));
+  background: var(--rail-hover);
 }
 html[data-desktop-chrome="macos"] .mark-version button.mark-btn-primary,
 html[data-desktop-chrome="macos"] .mark-conflict-actions button.mark-btn-primary {
@@ -1822,24 +1997,94 @@ html[data-desktop-chrome="macos"] .mark-conflict-actions button.mark-btn-danger:
   border-color: color-mix(in srgb, var(--mac-red) 48%, transparent);
 }
 
-/* Apple Books Typography Popover */
+/* Native Search Popover (Apple Search Well + Segmented Scope) */
 html[data-desktop-chrome="macos"] .search-pop {
-  top: 60px;
+  top: calc(var(--mac-titlebar-h) + 10px);
   background: var(--mac-popover-bg);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
   color: var(--text);
   border: 0.5px solid var(--card-border);
-  border-radius: 12px;
+  border-radius: 14px;
   box-shadow: var(--mac-popover-shadow);
 }
+html[data-desktop-chrome="macos"] .search-well {
+  background: var(--mac-input-bg);
+  border: 0.5px solid transparent;
+}
+html[data-desktop-chrome="macos"] .search-well:focus-within {
+  background: var(--card-bg-hover);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+html[data-desktop-chrome="macos"] .search-well-ico,
+html[data-desktop-chrome="macos"] .opt-chip,
+html[data-desktop-chrome="macos"] .search-meta {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] #searchInput::placeholder {
+  color: var(--muted);
+  opacity: 0.72;
+}
+html[data-desktop-chrome="macos"] .search-clear {
+  background: var(--muted);
+}
+html[data-desktop-chrome="macos"] .opt-chip:hover {
+  background: var(--rail-hover);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .opt-chip.on {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+html[data-desktop-chrome="macos"] .scope-seg {
+  background: var(--mac-seg-bg);
+}
+html[data-desktop-chrome="macos"] .scope-seg button {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .scope-seg button.on {
+  background: var(--mac-seg-thumb);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .search-progress {
+  background: var(--mac-seg-bg);
+}
+html[data-desktop-chrome="macos"] .sp-results {
+  border-top: 0.5px solid var(--mac-sep);
+}
+html[data-desktop-chrome="macos"] .sp-results li.search-hit {
+  border: 0.5px solid transparent;
+}
+html[data-desktop-chrome="macos"] .sp-results li.search-hit:hover {
+  background: var(--rail-hover);
+}
+html[data-desktop-chrome="macos"] .sp-results li.search-hit.is-current {
+  background: var(--accent-bg);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+html[data-desktop-chrome="macos"] .search-hit-where,
+html[data-desktop-chrome="macos"] .search-hint-bar {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .search-hint-bar {
+  border-top: 0.5px solid var(--mac-sep);
+  background: rgba(128, 128, 136, 0.035);
+}
+html[data-desktop-chrome="macos"] .kbd {
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text-2);
+}
+
+/* Apple Books Typography Popover */
 html[data-desktop-chrome="macos"] .settings-pop {
   background: var(--mac-popover-bg);
   backdrop-filter: blur(26px) saturate(190%);
   -webkit-backdrop-filter: blur(26px) saturate(190%);
   color: var(--text);
   border: 0.5px solid var(--card-border);
-  border-radius: 12px;
+  border-radius: 13px;
   box-shadow: var(--mac-popover-shadow);
   transform-origin: top right;
   padding: 14px 16px;
@@ -1904,19 +2149,115 @@ html[data-desktop-chrome="macos"] .ai-btn.primary:hover {
   background: var(--accent-soft);
 }
 
-/* macOS System Speech Mini Player */
-html[data-desktop-chrome="macos"] .listen-player {
+/* macOS Draggable Listening Mini Player & Minimized Pill */
+html[data-desktop-chrome="macos"] .listen-player,
+html[data-desktop-chrome="macos"] .listen-pill {
   background: var(--mac-popover-bg);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
   color: var(--text);
   border: 0.5px solid var(--card-border);
-  border-radius: 14px;
   box-shadow: var(--mac-popover-shadow);
 }
-html[data-desktop-chrome="macos"] .listen-play {
+html[data-desktop-chrome="macos"] .listen-player {
+  border-radius: 16px;
+}
+html[data-desktop-chrome="macos"] .listen-grab {
+  background: var(--mac-control-border);
+}
+html[data-desktop-chrome="macos"] .listen-head strong {
+  font-family: var(--mac-font-display);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .listen-engine-tag {
+  background: var(--mac-seg-bg);
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .listen-dot.is-playing {
+  background: var(--mac-green);
+  box-shadow: 0 0 0 3px var(--mac-green-soft);
+}
+html[data-desktop-chrome="macos"] .listen-dot.is-warn {
+  background: var(--mac-amber);
+  box-shadow: 0 0 0 3px var(--mac-amber-soft);
+}
+html[data-desktop-chrome="macos"] .listen-banner {
+  background: var(--mac-amber-soft);
+  border: 0.5px solid color-mix(in srgb, var(--mac-amber) 34%, transparent);
+}
+html[data-desktop-chrome="macos"] .listen-banner-row {
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .listen-banner-ico {
+  color: var(--mac-amber);
+}
+html[data-desktop-chrome="macos"] .listen-caption,
+html[data-desktop-chrome="macos"] .listen-progress-meta,
+html[data-desktop-chrome="macos"] .listen-time,
+html[data-desktop-chrome="macos"] .listen-locate-btn {
+  color: var(--muted);
+}
+html[data-desktop-chrome="macos"] .listen-status.error {
+  color: var(--mac-red);
+}
+html[data-desktop-chrome="macos"] .listen-range {
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--pct, 0%),
+    var(--mac-seg-bg) var(--pct, 0%),
+    var(--mac-seg-bg) 100%
+  );
+}
+html[data-desktop-chrome="macos"] .speed-pill {
+  border: 0.5px solid var(--mac-control-border);
+  background: var(--card-bg);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .speed-pill:hover,
+html[data-desktop-chrome="macos"] .listen-skip:hover,
+html[data-desktop-chrome="macos"] .listen-locate-btn:hover {
+  background: var(--rail-hover);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .listen-skip {
+  color: var(--text-2);
+}
+html[data-desktop-chrome="macos"] .listen-play,
+html[data-desktop-chrome="macos"] .listen-pill-play {
   background: var(--accent);
   color: #ffffff;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+html[data-desktop-chrome="macos"] .listen-play:hover,
+html[data-desktop-chrome="macos"] .listen-pill-play:hover {
+  background: var(--accent-soft);
+  filter: none;
+}
+html[data-desktop-chrome="macos"] .listen-play:disabled {
+  box-shadow: none;
+}
+html[data-desktop-chrome="macos"] .listen-menu,
+html[data-desktop-chrome="macos"] .listen-speed-menu {
+  background: var(--mac-popover-bg);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 0.5px solid var(--card-border);
+  box-shadow: var(--mac-popover-shadow);
+  color: var(--text);
+}
+html[data-desktop-chrome="macos"] .listen-menu button:hover,
+html[data-desktop-chrome="macos"] .listen-speed-menu button:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+html[data-desktop-chrome="macos"] .listen-menu button:hover .menu-check,
+html[data-desktop-chrome="macos"] .listen-speed-menu button:hover .speed-tick {
+  color: #ffffff;
+}
+html[data-desktop-chrome="macos"] .listen-menu-sep {
+  height: 0.5px;
+  background: var(--mac-sep);
 }
 html[data-desktop-chrome="macos"] .listen-play:hover {
   background: var(--accent-soft);
@@ -2344,11 +2685,18 @@ html[data-desktop-chrome="macos"] .toast {
   html[data-desktop-chrome="macos"] #rail,
   html[data-desktop-chrome="macos"] #topbar,
   html[data-desktop-chrome="macos"] #readerBar,
+  html[data-desktop-chrome="macos"] .toc-sheet,
+  html[data-desktop-chrome="macos"] .marks-sheet,
+  html[data-desktop-chrome="macos"] .search-pop,
   html[data-desktop-chrome="macos"] .lib-menu,
+  html[data-desktop-chrome="macos"] .more-menu,
   html[data-desktop-chrome="macos"] .settings-pop,
   html[data-desktop-chrome="macos"] .ai-box,
   html[data-desktop-chrome="macos"] .dictionary-box,
   html[data-desktop-chrome="macos"] .listen-player,
+  html[data-desktop-chrome="macos"] .listen-pill,
+  html[data-desktop-chrome="macos"] .listen-menu,
+  html[data-desktop-chrome="macos"] .listen-speed-menu,
   html[data-desktop-chrome="macos"] .migration-card {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;

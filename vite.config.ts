@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, normalizePath } from "vite";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { devListening } from "./scripts/tts-dev-bridge.mjs";
@@ -50,11 +50,16 @@ const pkgVersion = (() => {
 })();
 
 export default defineConfig({
+  // 在解析模块前选择入口，桌面构建不读取另一端的 TS、模板和样式。
+  resolve: {
+    alias: {
+      "@desktop": normalizePath(join(process.cwd(), "src", desktop === "browser" ? "browser.ts" : `${desktop}/index.ts`)),
+    },
+  },
   define: {
-    __DESKTOP_TARGET__: JSON.stringify(desktop),
     __APP_VERSION__: JSON.stringify(pkgVersion),
   },
-  plugins: [devDictionaries(), devListening()],
+  plugins: [devDictionaries(), desktop !== "macos" && devListening()],
   clearScreen: false,
   server: {
     port: 5183,
@@ -73,7 +78,7 @@ export default defineConfig({
     },
   },
   build: {
-    // 同一份产物在 Windows WebView2 和 macOS WKWebView 中运行。
+    // 共用的转译基线兼容 WebView2 和 WKWebView。
     // 而且这台机器上 esbuild 对 2 MB 的整包做 minify 时会因临时文件删不掉报
     // "Access is denied"，所以降级交给 terser，esbuild 只做单文件转译。
     target: ["chrome105", "safari16"],
