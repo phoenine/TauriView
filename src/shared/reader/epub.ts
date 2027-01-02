@@ -247,8 +247,12 @@ async function openText(
   stage.addEventListener("animationend", syncHighlights);
   stage.addEventListener("animationcancel", syncHighlights);
 
-  /** 滚轮翻页：先占位，等后面再赋值；rendered 回调可能早于它初始化 */
+  /** 滚轮翻页 / 听书高亮 / 选区上报：先占位，等后面再赋值；rendered 回调可能早于它们初始化（如带 startCfi 恢复进度时） */
   let onWheel: (e: WheelEvent) => void = () => {};
+  let listenCfi: string | null = null;
+  let listenEl: HTMLElement | null = null;
+  let paintListen: (cfi: string, follow: boolean) => boolean = () => false;
+  let reportSelection: (contents: any, knownCfi?: string) => void = () => {};
 
   /**
    * 主题不通过 themes.register / select 做：
@@ -573,7 +577,7 @@ async function openText(
   };
   stage.addEventListener("wheel", onWheel, { passive: false });
   stage.addEventListener("pointerdown", (e) => {
-    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-note-marker"))) opts.onSurfaceClick?.();
+    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-note-marker, .tv-highlight"))) opts.onSurfaceClick?.();
   });
 
   /** 应用排版：主题 + 字号 + 行距 */
@@ -912,8 +916,6 @@ async function openText(
   const removeNoteMarker = (cfi: string) => { noteMarkers.get(cfi)?.(); noteMarkers.delete(cfi); };
   /** 听书高亮：直接给段落加 class（epub.js 的 annotations.highlight 只接受范围 CFI，
       我们分段拿到的是点 CFI，传进去会被静默忽略） */
-  let listenCfi: string | null = null;
-  let listenEl: HTMLElement | null = null;
 
   const clearListen = () => {
     if (listenEl) { listenEl.classList.remove("tv-listen"); listenEl = null; }
@@ -933,7 +935,7 @@ async function openText(
   };
 
   /** 在当前渲染的章节里给该 CFI 所在段落打上 class；返回是否找到 */
-  const paintListen = (cfi: string, follow: boolean): boolean => {
+  paintListen = (cfi: string, follow: boolean): boolean => {
     const contents = ((rendition.getContents() as unknown as any[]) ?? []);
     for (const c of contents) {
       let range: Range | null = null;
@@ -1044,6 +1046,15 @@ async function openText(
         h.cfi,
         { id: h.id },
         (event: MouseEvent) => {
+          const directSvgClick = event?.target instanceof Element && Boolean(event.target.closest(".tv-highlight"));
+          if (directSvgClick) {
+            event.stopPropagation();
+            for (const c of ((rendition.getContents() as unknown as any[]) ?? [])) {
+              try { c?.window?.getSelection?.()?.removeAllRanges(); } catch { /* ignore */ }
+            }
+            opts.onHighlightClick?.(highlightClickHit(h, annotation.mark, event));
+            return;
+          }
           const hasSelection = ((rendition.getContents() as unknown as any[]) ?? []).some((c) => {
             const sel = c?.window?.getSelection?.();
             return Boolean(sel && !sel.isCollapsed && String(sel).trim());
@@ -1055,11 +1066,27 @@ async function openText(
       ) as any;
       const attach = (mark: any) => {
         removeNoteMarker(h.cfi);
-        if (!h.note?.trim() || !mark?.element) return;
-        noteMarkers.set(h.cfi, attachNoteMarker(mark, h.id, {
-          click: () => opts.onHighlightClick?.({ id: h.id, openNote: true }),
-          hover: rect => opts.onHighlightHover?.(rect ? { id: h.id, rect } : null),
-        }));
+        if (!mark?.element) return;
+        const cleanups: Array<() => void> = [];
+        if (h.note?.trim()) {
+          cleanups.push(attachNoteMarker(mark, h.id, {
+            click: () => opts.onHighlightClick?.({ id: h.id, openNote: true }),
+            hover: rect => opts.onHighlightHover?.(rect ? { id: h.id, rect } : null),
+          }));
+          const onEnter = () => {
+            const rects = Array.from((mark.getClientRects?.() as DOMRectList | undefined) ?? []);
+            const r = rects[0];
+            if (r) opts.onHighlightHover?.({ id: h.id, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
+          };
+          const onLeave = () => opts.onHighlightHover?.(null);
+          mark.element.addEventListener("mouseenter", onEnter);
+          mark.element.addEventListener("mouseleave", onLeave);
+          cleanups.push(() => {
+            mark.element.removeEventListener("mouseenter", onEnter);
+            mark.element.removeEventListener("mouseleave", onLeave);
+          });
+        }
+        if (cleanups.length) noteMarkers.set(h.cfi, () => { for (const fn of cleanups) fn(); });
       };
       annotation.on('attach', attach);
       annotation.on('detach', () => removeNoteMarker(h.cfi));
@@ -1092,7 +1119,7 @@ async function openText(
    * 划完线要等这么久色板才出来，手感很钝；所以 mouseup 时自己算一次 CFI 立刻上报，
    * epub.js 的慢路径只留作兜底。
    */
-  const reportSelection = (contents: any, knownCfi?: string): void => {
+  reportSelection = (contents: any, knownCfi?: string): void => {
     try {
       const sel = contents?.window?.getSelection?.();
       if (!sel || sel.isCollapsed) {

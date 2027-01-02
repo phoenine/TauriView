@@ -6,7 +6,10 @@ window.addEventListener("load", async () => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (predicate()) return;
-      if (Date.now() >= deadline) throw new Error(message);
+      if (Date.now() >= deadline) {
+        const text = typeof message === "function" ? message() : message;
+        throw new Error(text);
+      }
       await delay(50);
     }
   }
@@ -87,6 +90,14 @@ window.addEventListener("load", async () => {
     document.querySelector('.sn-item[data-pane="listening"]').click();
     change("macEngine", "cosy");
     if (!control("macSystemVoice").hidden || control("macSpeechService").hidden) throw Error("missing voice profile");
+    if (!control("macSpeechBaseRow").hidden || !control("macSpeechModelRow").hidden) {
+      throw Error("redundant base/model rows visible in cosy preset");
+    }
+    change("macEngine", "custom");
+    if (control("macSpeechBaseRow").hidden || control("macSpeechModelRow").hidden) {
+      throw Error("custom TTS engine must expose base/model inputs");
+    }
+    change("macEngine", "cosy");
     control("macSpeechCheck").click();
     await until(() => control("macSpeechStatus").textContent.includes("已连接"), "service check");
     control("macSpeechPreview").click();
@@ -200,8 +211,108 @@ window.addEventListener("load", async () => {
       await until(() => btn("ToNote").textContent === "已补充", "deeper answer not saved");
       btn("Close").click();
     } finally { window.fetch = originalFetch; }
-    // Start in a multi-paragraph chapter, independent of the cover's text.
+    // Regression: reader drawers (TOC & annotations) close via close button, outside click on viewer, Escape, and toggle button.
+    const tocPanel = document.getElementById("tocPanel");
+    const annPanel = document.getElementById("annPanel");
+    const viewerEl = document.getElementById("viewer");
+    const readerViewEl = document.getElementById("readerView");
+    document.getElementById("tocBtn").click();
+    await until(() => !tocPanel.hidden && readerViewEl.classList.contains("reader-sheet-open"), "TOC did not open");
+    document.getElementById("tocClose").click();
+    await until(() => tocPanel.hidden && !readerViewEl.classList.contains("reader-sheet-open"), "TOC close button failed");
+    document.getElementById("tocBtn").click();
+    await until(() => !tocPanel.hidden, "TOC reopen failed");
+    viewerEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await until(() => tocPanel.hidden, "TOC outside click did not close");
+    document.getElementById("tocBtn").click();
+    await until(() => !tocPanel.hidden, "TOC reopen for Escape failed");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => tocPanel.hidden, "TOC Escape did not close");
+    document.getElementById("tocBtn").click();
+    await until(() => !tocPanel.hidden, "TOC reopen for toggle failed");
+    document.getElementById("tocBtn").click();
+    await until(() => tocPanel.hidden, "TOC toolbar button toggle did not close");
+    document.getElementById("annBtn").click();
+    await until(() => !annPanel.hidden && readerViewEl.classList.contains("reader-sheet-open"), "annotations panel did not open");
+    document.getElementById("annClose").click();
+    await until(() => annPanel.hidden, "annotations close button failed");
+    document.getElementById("annBtn").click();
+    await until(() => !annPanel.hidden, "annotations reopen failed");
+    viewerEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await until(() => annPanel.hidden, "annotations outside click did not close");
+    document.getElementById("annBtn").click();
+    await until(() => !annPanel.hidden, "annotations reopen for Escape failed");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => annPanel.hidden, "annotations Escape did not close");
+    document.getElementById("annBtn").click();
+    await until(() => !annPanel.hidden, "annotations reopen for toggle failed");
+    document.getElementById("annBtn").click();
+    await until(() => annPanel.hidden, "annotations toolbar button toggle did not close");
+    // Regression: in a real text chapter, creating a highlight and clicking its SVG mark opens #hlBar with delete and removes it.
     const bookId = window.__tauriview.listBooks()[0].id;
+    await window.__tauriview.openBook(bookId, target);
+    const bodyTextNode = () => {
+      for (const f of document.querySelectorAll("#viewer iframe")) {
+        const d = f.contentDocument;
+        if (!d) continue;
+        const p = [...d.querySelectorAll("p")].find(n => n.firstChild?.nodeType === 3 && n.firstChild.textContent.trim().length >= 15);
+        if (p) return { doc: d, text: p.firstChild };
+      }
+      return null;
+    };
+    const describeReaderState = () => {
+      const frames = [...document.querySelectorAll("#viewer iframe")].map((f, idx) => {
+        const d = f.contentDocument;
+        const ps = d ? [...d.querySelectorAll("p")] : [];
+        const matchP = ps.some(n => n.firstChild?.nodeType === 3 && n.firstChild.textContent.trim().length >= 15);
+        return {
+          idx,
+          pCount: ps.length,
+          matchP,
+          deselectBound: Boolean(d?.__tvDeselectBound),
+          linkBound: Boolean(d?.__tvLinkBound),
+          text: d?.body?.textContent?.trim().slice(0, 60) ?? "",
+        };
+      });
+      return JSON.stringify({
+        readerHidden: document.getElementById("readerView")?.hidden ?? null,
+        loadingHidden: document.getElementById("readerLoading")?.hidden ?? null,
+        footLeft: document.getElementById("footLeft")?.textContent ?? "",
+        footCenter: document.getElementById("footCenter")?.textContent ?? "",
+        frames,
+      });
+    };
+    await until(() => {
+      const f = bodyTextNode();
+      return Boolean(f) &&
+        document.getElementById("readerLoading")?.hidden === true &&
+        f.doc.__tvDeselectBound === true &&
+        f.doc.__tvLinkBound === true;
+    }, () => `reopened chapter not ready (paragraph/loading/iframe handlers): ${describeReaderState()}`);
+    const found = bodyTextNode();
+    const hlRange = found.doc.createRange();
+    hlRange.setStart(found.text, 0);
+    hlRange.setEnd(found.text, 15);
+    found.doc.getSelection().removeAllRanges();
+    found.doc.getSelection().addRange(hlRange);
+    found.doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await until(() => !document.getElementById("hlBar").hidden, "selection toolbar did not open for highlight test");
+    document.querySelector('#hlBar .hl-dot[data-color="1"]').click();
+    await until(() => document.querySelector("#viewer .tv-highlight rect")?.getBoundingClientRect().width > 0, "no rendered highlight mark");
+    const hlRect = document.querySelector("#viewer .tv-highlight rect");
+    const hlBox = hlRect.getBoundingClientRect();
+    hlRect.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      clientX: hlBox.left + hlBox.width / 2,
+      clientY: hlBox.top + hlBox.height / 2,
+    }));
+    await until(() => !document.getElementById("hlBar").hidden && !document.getElementById("hlDelete").hidden,
+      "clicking existing highlight did not open delete toolbar");
+    document.getElementById("hlDelete").click();
+    await until(() => document.getElementById("hlBar").hidden && !document.querySelector("#viewer .tv-highlight rect"),
+      "deleting highlight from toolbar failed");
+    // Start in a multi-paragraph chapter, independent of the cover's text.
     localStorage.setItem("tauriview.mac.speech." + bookId, target);
     window.__TAURI_INTERNALS__ = speechBridge;
     control("listenBtn").click();

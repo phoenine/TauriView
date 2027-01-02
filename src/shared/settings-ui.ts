@@ -310,6 +310,7 @@ export function toggleSettings(from?: HTMLElement): void {
     settingsPop.style.left = "";
     settingsPop.style.bottom = "";
   }
+  settingsPop.focus?.({ preventScroll: true });
 }
 
 export function initSettingsUI(context: SettingsCtx): void {

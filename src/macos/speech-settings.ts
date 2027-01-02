@@ -51,6 +51,8 @@ export function speechSettings(stop: () => void, preview: () => void) {
     ++change;
     $("macSystemVoice").hidden = !system();
     $("macSpeechService").hidden = $("macQueueSettings").hidden = check.hidden = system();
+    $("macSpeechBaseRow").hidden = cosy();
+    $("macSpeechModelRow").hidden = cosy();
     $("macProjectRow").hidden = !cosy();
     $("macEngineHint").textContent = system() ? "使用已安装的系统声音，无需运行模型。" :
       cosy() ? "使用本机 MLX 服务与已调好的轻声女声。" : "连接兼容 OpenAI 语音合成格式的本机服务。";
