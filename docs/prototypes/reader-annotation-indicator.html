@@ -1,0 +1,2208 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-paper="light" data-appearance="light" data-scheme="final" data-layout="spread">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TauriView · 阅读器纯净划线与完整边栏批注原型（v1.1）</title>
+<style>
+/* ==========================================================================
+   TauriView Reader Inline Annotation Redesign — Revised Prototype (v1.1)
+   1) Pure highlight + color-matched underline in text (zero margin chips,
+      zero hover preview popovers, zero modals obscuring reading prose)
+   2) Unobstructed inline editing inside the right "标注与笔记" sidebar
+   3) Full-text display in sidebar & TOC (zero line-clamp, zero ellipsis)
+   ========================================================================== */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-sans-reader: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Stage & Control Bar (Light) */
+  --stage-bg: #ECEEEB;
+  --stage-dot: rgba(34, 44, 36, 0.045);
+  --bar-bg: rgba(255, 255, 255, 0.88);
+  --bar-border: rgba(0, 0, 0, 0.08);
+  --seg-bg: rgba(0, 0, 0, 0.055);
+  --seg-active-bg: #FFFFFF;
+  --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.11), 0 0.5px 1px rgba(0, 0, 0, 0.06);
+
+  /* macOS UI Tokens (Light) */
+  --win-border: rgba(0, 0, 0, 0.11);
+  --win-shadow: 0 24px 64px rgba(18, 26, 20, 0.13), 0 4px 16px rgba(18, 26, 20, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --ui-text: #1D1D1F;
+  --ui-text-2: #515154;
+  --ui-muted: #86868B;
+  --accent: #007AFF;
+  --accent-soft: #0066DC;
+  --accent-bg: rgba(0, 122, 255, 0.12);
+  --mac-red: #FF3B30;
+  --mac-red-soft: rgba(255, 59, 48, 0.12);
+  --mac-amber: #D97706;
+  --mac-amber-soft: rgba(217, 119, 6, 0.14);
+  --mac-fav: #D68B14;
+  --hl-bar-bg: rgba(34, 34, 38, 0.92);
+
+  /* Paper & Sheet Tokens (Light Paper Default: #FBF9F4) */
+  --paper-bg: #FBF9F4;
+  --paper-fg: #1D1D1F;
+  --paper-sub: #6E6A63;
+  --paper-foot: rgba(29, 29, 31, 0.52);
+  --paper-track: rgba(0, 0, 0, 0.09);
+
+  --sheet-bg: rgba(252, 251, 248, 0.95);
+  --sheet-solid: #FAF8F3;
+  --sheet-fg: #1D1D1F;
+  --sheet-sub: #6E6E73;
+  --sheet-time: #8E8E93;
+  --sheet-line: rgba(0, 0, 0, 0.08);
+  --sheet-hover: rgba(0, 0, 0, 0.05);
+  --sheet-shadow: 0 18px 46px rgba(24, 20, 14, 0.16), 0 3px 10px rgba(24, 20, 14, 0.07), 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+
+  /* ZhaiZhai Note Typography */
+  --note-ink: #A83D2D;
+  --note-strong: #87291B;
+  --note-star: #C24F3D;
+
+  /* 5 Low-Saturation Highlight Colors (Fill + Refined Underline/Bar) */
+  --hl-1-fill: rgba(253, 216, 53, 0.36);
+  --hl-1-fill-hover: rgba(253, 216, 53, 0.52);
+  --hl-1-bar: #C6922B;
+
+  --hl-2-fill: rgba(126, 217, 87, 0.30);
+  --hl-2-fill-hover: rgba(126, 217, 87, 0.45);
+  --hl-2-bar: #4A8B57;
+
+  --hl-3-fill: rgba(77, 163, 255, 0.27);
+  --hl-3-fill-hover: rgba(77, 163, 255, 0.40);
+  --hl-3-bar: #4A7EB8;
+
+  --hl-4-fill: rgba(255, 138, 180, 0.29);
+  --hl-4-fill-hover: rgba(255, 138, 180, 0.43);
+  --hl-4-bar: #B85A7A;
+
+  --hl-5-fill: rgba(192, 139, 255, 0.27);
+  --hl-5-fill-hover: rgba(192, 139, 255, 0.40);
+  --hl-5-bar: #7D5FA8;
+}
+
+/* Paper Theme: Sepia */
+html[data-paper="sepia"] {
+  --paper-bg: #F4ECD8;
+  --paper-fg: #433626;
+  --paper-sub: #7A6B56;
+  --paper-foot: rgba(67, 54, 38, 0.55);
+  --paper-track: rgba(94, 72, 40, 0.14);
+
+  --sheet-bg: rgba(248, 241, 226, 0.96);
+  --sheet-solid: #F7EFDF;
+  --sheet-fg: #433626;
+  --sheet-sub: #74654E;
+  --sheet-time: #8B7A62;
+  --sheet-line: rgba(94, 72, 40, 0.14);
+  --sheet-hover: rgba(98, 75, 43, 0.07);
+  --sheet-shadow: 0 18px 46px rgba(64, 46, 20, 0.18), 0 3px 10px rgba(64, 46, 20, 0.08), 0 0 0 0.5px rgba(94, 72, 40, 0.15);
+
+  --note-ink: #963526;
+  --note-strong: #782518;
+  --note-star: #B24635;
+}
+
+/* Paper Theme: Sage */
+html[data-paper="sage"] {
+  --paper-bg: #E8F0E6;
+  --paper-fg: #223024;
+  --paper-sub: #546857;
+  --paper-foot: rgba(34, 48, 36, 0.54);
+  --paper-track: rgba(34, 58, 38, 0.12);
+
+  --sheet-bg: rgba(239, 246, 237, 0.96);
+  --sheet-solid: #EEF5EC;
+  --sheet-fg: #1E2C20;
+  --sheet-sub: #526655;
+  --sheet-time: #6D8070;
+  --sheet-line: rgba(34, 58, 38, 0.13);
+  --sheet-hover: rgba(34, 58, 38, 0.06);
+  --sheet-shadow: 0 18px 46px rgba(20, 42, 24, 0.16), 0 3px 10px rgba(20, 42, 24, 0.07), 0 0 0 0.5px rgba(34, 58, 38, 0.14);
+
+  --note-ink: #9A392A;
+  --note-strong: #7B281B;
+  --note-star: #B54A39;
+}
+
+/* Paper Theme: Dark (syncs macOS Dark Appearance) */
+html[data-paper="dark"] {
+  --stage-bg: #111214;
+  --stage-dot: rgba(255, 255, 255, 0.035);
+  --bar-bg: rgba(30, 31, 35, 0.90);
+  --bar-border: rgba(255, 255, 255, 0.10);
+  --seg-bg: rgba(255, 255, 255, 0.08);
+  --seg-active-bg: #3A3B40;
+  --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+
+  --win-border: rgba(255, 255, 255, 0.12);
+  --win-shadow: 0 28px 72px rgba(0, 0, 0, 0.56), 0 6px 20px rgba(0, 0, 0, 0.38), 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+  --ui-text: #F5F5F7;
+  --ui-text-2: #C7C7CC;
+  --ui-muted: #8E8E93;
+  --accent: #0A84FF;
+  --accent-soft: #409CFF;
+  --accent-bg: rgba(10, 132, 255, 0.22);
+  --mac-red: #FF453A;
+  --mac-red-soft: rgba(255, 69, 58, 0.18);
+  --mac-amber: #FF9F0A;
+  --mac-amber-soft: rgba(255, 159, 10, 0.18);
+  --mac-fav: #F0AE3C;
+  --hl-bar-bg: rgba(46, 46, 52, 0.95);
+
+  --paper-bg: #1B1D22;
+  --paper-fg: #D7DBE3;
+  --paper-sub: #8E95A3;
+  --paper-foot: rgba(215, 219, 227, 0.48);
+  --paper-track: rgba(255, 255, 255, 0.10);
+
+  --sheet-bg: rgba(36, 38, 44, 0.96);
+  --sheet-solid: #23262C;
+  --sheet-fg: #ECEFF5;
+  --sheet-sub: #9AA4B4;
+  --sheet-time: #7F8899;
+  --sheet-line: rgba(255, 255, 255, 0.09);
+  --sheet-hover: rgba(255, 255, 255, 0.07);
+  --sheet-shadow: 0 22px 54px rgba(0, 0, 0, 0.58), 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.13);
+
+  --note-ink: #EA9487;
+  --note-strong: #F7B1A6;
+  --note-star: #F09B8E;
+
+  --hl-1-fill: rgba(216, 168, 70, 0.27);
+  --hl-1-fill-hover: rgba(216, 168, 70, 0.40);
+  --hl-1-bar: #D8A846;
+
+  --hl-2-fill: rgba(99, 170, 113, 0.27);
+  --hl-2-fill-hover: rgba(99, 170, 113, 0.40);
+  --hl-2-bar: #63AA71;
+
+  --hl-3-fill: rgba(99, 152, 212, 0.27);
+  --hl-3-fill-hover: rgba(99, 152, 212, 0.40);
+  --hl-3-bar: #6398D4;
+
+  --hl-4-fill: rgba(212, 119, 151, 0.27);
+  --hl-4-fill-hover: rgba(212, 119, 151, 0.40);
+  --hl-4-bar: #D47797;
+
+  --hl-5-fill: rgba(159, 130, 200, 0.27);
+  --hl-5-fill-hover: rgba(159, 130, 200, 0.40);
+  --hl-5-bar: #9F82C8;
+}
+
+body {
+  font-family: var(--font-ui);
+  background: var(--stage-bg);
+  background-image: radial-gradient(var(--stage-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+  color: var(--ui-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  padding: 16px 20px 44px;
+  transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+
+button, input, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* ==========================================================================
+   Prototype Control Bar (Minimal)
+   ========================================================================== */
+.proto-bar {
+  max-width: 1360px;
+  margin: 0 auto 12px;
+  padding: 10px 14px;
+  background: var(--bar-bg);
+  border: 1px solid var(--bar-border);
+  border-radius: 13px;
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.proto-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.proto-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.proto-subtitle {
+  font-size: 12.5px;
+  color: var(--ui-text-2);
+  white-space: nowrap;
+}
+
+.proto-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctrl-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+
+.seg {
+  display: inline-flex;
+  padding: 2.5px;
+  background: var(--seg-bg);
+  border-radius: 8px;
+  gap: 2px;
+}
+
+.seg button {
+  border: 0;
+  background: transparent;
+  padding: 4.5px 9.5px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ui-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms var(--ease-out);
+}
+.seg button:hover { color: var(--ui-text); }
+.seg button:active { transform: scale(0.97); }
+.seg button.active {
+  background: var(--seg-active-bg);
+  color: var(--ui-text);
+  font-weight: 600;
+  box-shadow: var(--seg-active-shadow);
+}
+
+/* Comparison Banner */
+.compare-strip {
+  max-width: 1360px;
+  margin: 0 auto 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--bar-bg);
+  border: 0.5px solid var(--bar-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--ui-text-2);
+}
+.compare-strip strong { color: var(--ui-text); font-weight: 600; }
+.compare-strip .tag-rec {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-right: 6px;
+  background: rgba(74, 139, 87, 0.14);
+  color: var(--hl-2-bar);
+}
+.compare-strip .tag-warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-right: 6px;
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+.compare-hint {
+  font-size: 11.5px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   macOS Reader Window Frame
+   ========================================================================== */
+.reader-shell {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  border-radius: 14px;
+  border: 1px solid var(--win-border);
+  box-shadow: var(--win-shadow);
+  background: var(--paper-bg);
+  color: var(--paper-fg);
+  overflow: hidden;
+  position: relative;
+  transition: max-width 260ms var(--ease-drawer), background-color 180ms ease, border-color 180ms ease;
+}
+
+html[data-layout="single"] .reader-shell { max-width: 1020px; }
+html[data-layout="narrow"] .reader-shell { max-width: 760px; }
+
+/* Unified macOS Reader Bar */
+.reader-bar {
+  height: 52px;
+  padding: 0 16px 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--sheet-bg);
+  border-bottom: 0.5px solid var(--sheet-line);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  position: relative;
+  z-index: 30;
+  user-select: none;
+}
+
+.rb-left, .rb-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.traffic-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 14px;
+}
+.traffic-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: block;
+}
+.tl-r { background: #FF5F57; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.12); }
+.tl-y { background: #FEBC2E; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.12); }
+.tl-g { background: #28C840; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.12); }
+
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sheet-sub);
+  cursor: pointer;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease-out);
+}
+.icon-btn:hover { background: var(--sheet-hover); color: var(--sheet-fg); }
+.icon-btn:active { transform: scale(0.95); }
+.icon-btn.on { background: var(--accent-bg); color: var(--accent); }
+.icon-btn svg { width: 17px; height: 17px; fill: currentColor; }
+.icon-btn.back { padding: 0 9px 0 4px; color: var(--sheet-fg); }
+
+.ann-count {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-title-wrap {
+  min-width: 0;
+  text-align: center;
+  flex: 1;
+}
+.doc-title {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sheet-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.doc-sub {
+  font-size: 11px;
+  color: var(--sheet-time);
+  margin-top: 1px;
+}
+
+/* ==========================================================================
+   Reader Body: Optional Left TOC + Pure Prose Stage + Right Full-Text Sidebar
+   ========================================================================== */
+.reader-body {
+  position: relative;
+  height: 700px;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Optional Left TOC Sidebar (Demonstrates full-wrapped chapter titles, zero ellipsis) */
+.toc-panel {
+  width: 248px;
+  flex: 0 0 248px;
+  background: var(--sheet-bg);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border-right: 0.5px solid var(--sheet-line);
+  display: flex;
+  flex-direction: column;
+  z-index: 22;
+}
+.toc-panel[hidden] { display: none; }
+html[data-layout="narrow"] .toc-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  box-shadow: 14px 0 36px rgba(0, 0, 0, 0.16);
+}
+.toc-list {
+  list-style: none;
+  padding: 8px 10px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.toc-item {
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--sheet-fg);
+  cursor: pointer;
+  white-space: normal;
+  word-break: break-word;
+  transition: background 120ms ease;
+}
+.toc-item:hover { background: var(--sheet-hover); }
+.toc-item.current { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.toc-item.sub { padding-left: 22px; font-size: 12.5px; color: var(--sheet-sub); }
+/* Before mode shows truncated single-line TOC for contrast */
+html[data-scheme="before"] .toc-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Reading Canvas — 100% Pure Paper, Zero Margin Clutter */
+.reader-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: 42px 52px 56px;
+  transition: padding 220ms var(--ease-drawer);
+}
+
+html[data-layout="single"] .reader-stage {
+  padding: 42px 64px 56px;
+}
+
+html[data-layout="narrow"] .reader-stage {
+  padding: 34px 28px 50px;
+}
+
+.spine-rule {
+  position: absolute;
+  top: 28px;
+  bottom: 48px;
+  left: 50%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, var(--sheet-line) 12%, var(--sheet-line) 88%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+html[data-layout="spread"] .spine-rule { opacity: 1; }
+
+.pages-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 54px;
+  z-index: 2;
+}
+
+html[data-layout="single"] .pages-grid,
+html[data-layout="narrow"] .pages-grid {
+  grid-template-columns: 1fr;
+  gap: 0;
+  max-width: 640px;
+  margin: 0 auto;
+}
+html[data-layout="narrow"] .pages-grid { max-width: none; }
+html[data-layout="single"] #colLeft,
+html[data-layout="narrow"] #colLeft {
+  margin-bottom: 1.15em;
+}
+
+.book-col {
+  min-width: 0;
+  position: relative;
+}
+
+.chapter-kicker {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--paper-sub);
+  margin-bottom: 6px;
+}
+
+.chapter-h2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  color: var(--paper-fg);
+  margin-bottom: 18px;
+}
+
+.book-p {
+  font-family: var(--font-sans-reader);
+  font-size: 16.5px;
+  line-height: 1.84;
+  color: var(--paper-fg);
+  margin-bottom: 1.15em;
+  text-align: justify;
+  letter-spacing: 0.01em;
+}
+.book-p:last-child { margin-bottom: 0; }
+
+/* Reader Footer */
+.reader-foot {
+  position: sticky;
+  bottom: 0;
+  margin: 26px -52px -56px;
+  height: 34px;
+  padding: 0 28px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  font-size: 11px;
+  color: var(--paper-foot);
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, transparent, var(--paper-bg) 42%);
+  pointer-events: none;
+  z-index: 5;
+}
+html[data-layout="single"] .reader-foot { margin: 26px -64px -56px; }
+html[data-layout="narrow"] .reader-foot { margin: 22px -28px -50px; }
+.foot-center { text-align: center; }
+.foot-right { text-align: right; }
+
+/* ==========================================================================
+   Highlight Spans & Pure Color-Matched Underline (No Floating Markers!)
+   ========================================================================== */
+.hl-span {
+  --hl-fill: var(--hl-1-fill);
+  --hl-fill-hover: var(--hl-1-fill-hover);
+  --hl-bar: var(--hl-1-bar);
+  background: var(--hl-fill);
+  border-radius: 2.5px;
+  padding: 1px 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.hl-span[data-color="1"] { --hl-fill: var(--hl-1-fill); --hl-fill-hover: var(--hl-1-fill-hover); --hl-bar: var(--hl-1-bar); }
+.hl-span[data-color="2"] { --hl-fill: var(--hl-2-fill); --hl-fill-hover: var(--hl-2-fill-hover); --hl-bar: var(--hl-2-bar); }
+.hl-span[data-color="3"] { --hl-fill: var(--hl-3-fill); --hl-fill-hover: var(--hl-3-fill-hover); --hl-bar: var(--hl-3-bar); }
+.hl-span[data-color="4"] { --hl-fill: var(--hl-4-fill); --hl-fill-hover: var(--hl-4-fill-hover); --hl-bar: var(--hl-4-bar); }
+.hl-span[data-color="5"] { --hl-fill: var(--hl-5-fill); --hl-fill-hover: var(--hl-5-fill-hover); --hl-bar: var(--hl-5-bar); }
+
+.hl-span.is-hovered,
+.hl-span:hover {
+  background: var(--hl-fill-hover);
+}
+
+/* Final Scheme: Clean 1.85px color-matched underline ONLY when highlight has a note */
+html[data-scheme="final"] .hl-span.has-note {
+  box-shadow: inset 0 -1.85px 0 0 var(--hl-bar);
+}
+
+html[data-scheme="final"] .hl-span.has-note:hover,
+html[data-scheme="final"] .hl-span.has-note.is-hovered,
+html[data-scheme="final"] .hl-span.has-note.is-editing {
+  box-shadow: inset 0 -2.4px 0 0 var(--hl-bar);
+}
+
+/* Sync conflict highlight: clean dashed amber bottom line, zero extra badges */
+html[data-scheme="final"] .hl-span.has-conflict {
+  box-shadow: none;
+  background-image: linear-gradient(90deg, var(--mac-amber) 58%, transparent 42%);
+  background-position: 0 100%;
+  background-size: 7px 2px;
+  background-repeat: repeat-x;
+}
+
+@keyframes hlPulse {
+  0% { filter: brightness(1); }
+  35% { filter: brightness(0.88) saturate(1.35); }
+  100% { filter: brightness(1); }
+}
+.hl-span.is-pulsing {
+  animation: hlPulse 850ms var(--ease-out);
+}
+
+/* ==========================================================================
+   BEFORE Mode Only: Exact Reproduction of Old Overlapping 12px Bubble
+   (Hidden completely in Final mode!)
+   ========================================================================== */
+.legacy-marker-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+}
+html[data-scheme="final"] .legacy-marker-layer {
+  display: none;
+}
+
+.legacy-note-marker {
+  position: absolute;
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  padding: 1px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sheet-sub);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.legacy-note-marker svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  fill: var(--sheet-solid);
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.legacy-note-marker.demo-focus-bug,
+.legacy-note-marker:focus {
+  outline: 2.5px solid #00A0D2;
+  outline-offset: 7px;
+  border-radius: 8px;
+}
+
+/* ==========================================================================
+   Compact Floating Highlight Bar (#hlBar) — Only on Explicit Click
+   ========================================================================== */
+.hl-bar {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  background: var(--hl-bar-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+  transform: translate(-50%, -100%);
+  transform-origin: bottom center;
+  animation: popUp 140ms var(--ease-out);
+}
+.hl-bar[hidden] { display: none; }
+
+@keyframes popUp {
+  from { opacity: 0; transform: translate(-50%, calc(-100% + 4px)) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+}
+
+.hl-dot {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--c);
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), border-color 120ms ease;
+}
+.hl-dot:hover { transform: scale(1.14); border-color: rgba(255,255,255,0.85); }
+.hl-dot.active { border-color: #FFFFFF; box-shadow: 0 0 0 2px rgba(255,255,255,0.25); transform: scale(1.06); }
+
+.hl-sep { width: 1px; height: 17px; background: rgba(255,255,255,0.16); margin: 0 1px; }
+
+.hl-icon-btn {
+  position: relative;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6.5px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.90);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+.hl-icon-btn:hover { background: rgba(255, 255, 255, 0.14); color: #FFFFFF; }
+.hl-icon-btn:active { transform: scale(0.95); }
+.hl-icon-btn.danger:hover { background: rgba(255, 69, 58, 0.28); color: #FF9C9C; }
+.hl-icon-btn svg { width: 15px; height: 15px; fill: currentColor; }
+
+.hl-note-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: #FFD54A;
+  flex: 0 0 auto;
+}
+
+/* ==========================================================================
+   Docked Right Inspector Sidebar (#annPanel) — 376px, FULL CONTENT, ZERO ELLIPSIS
+   ========================================================================== */
+.ann-panel {
+  width: 376px;
+  flex: 0 0 376px;
+  background: var(--sheet-bg);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border-left: 0.5px solid var(--sheet-line);
+  display: flex;
+  flex-direction: column;
+  z-index: 20;
+}
+.ann-panel[hidden] { display: none; }
+
+html[data-layout="narrow"] .ann-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(376px, 88vw);
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.18);
+}
+
+.panel-head {
+  height: 44px;
+  padding: 0 10px 0 15px;
+  border-bottom: 0.5px solid var(--sheet-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.panel-title {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sheet-fg);
+}
+
+.panel-filters {
+  display: flex;
+  gap: 4px;
+  padding: 9px 13px 7px;
+  flex: 0 0 auto;
+}
+.pf-pill {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sheet-sub);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.pf-pill:hover { background: var(--sheet-hover); color: var(--sheet-fg); }
+.pf-pill.on { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+
+.panel-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 13px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Full-Text ZhaiZhai Sidebar Card */
+.mark-row {
+  --m-bar: var(--hl-1-bar);
+  position: relative;
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 13px 14px 11px;
+  border-radius: 11px;
+  border: 0.5px solid var(--sheet-line);
+  background: color-mix(in srgb, var(--sheet-fg) 2.2%, var(--sheet-solid));
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 180ms ease;
+}
+.mark-row[data-color="1"] { --m-bar: var(--hl-1-bar); }
+.mark-row[data-color="2"] { --m-bar: var(--hl-2-bar); }
+.mark-row[data-color="3"] { --m-bar: var(--hl-3-bar); }
+.mark-row[data-color="4"] { --m-bar: var(--hl-4-bar); }
+.mark-row[data-color="5"] { --m-bar: var(--hl-5-bar); }
+
+.mark-row:hover,
+.mark-row.is-hover-linked {
+  background: color-mix(in srgb, var(--sheet-fg) 4.4%, var(--sheet-solid));
+  border-color: color-mix(in srgb, var(--m-bar) 46%, var(--sheet-line));
+}
+.mark-row.is-editing {
+  background: var(--sheet-solid);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent-bg);
+  cursor: default;
+}
+.mark-row.is-focused {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent-bg);
+}
+
+.mark-bar {
+  width: 3px;
+  border-radius: 99px;
+  background: var(--m-bar);
+  margin: 2px 0;
+}
+.mark-row.has-conflict .mark-bar {
+  background: repeating-linear-gradient(180deg, var(--mac-amber) 0 5px, transparent 5px 8px);
+}
+
+.mark-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* FULL-TEXT QUOTE: Zero line-clamp, zero padding-right squeeze, 100% card width */
+.mark-quote {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.62;
+  color: var(--sheet-fg);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* FULL-TEXT NOTE: Zero line-clamp, full Markdown rendering */
+.mark-note {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 0.5px solid var(--sheet-line);
+  font-size: 13px;
+  line-height: 1.68;
+  color: var(--note-ink);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: start;
+  cursor: text;
+}
+.mark-note::before {
+  content: "✦";
+  color: var(--note-star);
+  font-size: 11.5px;
+  line-height: 1.68;
+}
+.mark-note-content {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mark-note-content p { margin: 0 0 6px; }
+.mark-note-content p:last-child { margin-bottom: 0; }
+.mark-note-content strong { font-weight: 600; color: var(--note-strong); }
+.mark-note-content ul { margin: 4px 0 6px; padding-left: 16px; }
+.mark-note-content li { margin: 2px 0; }
+.mark-note-content .ai-tag {
+  display: inline-block;
+  margin-bottom: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* BEFORE mode deliberately reproduces the old clamped sidebar for 1-click comparison */
+html[data-scheme="before"] .mark-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding-right: 44px;
+}
+html[data-scheme="before"] .mark-note-content {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-scheme="before"] .mark-chapter {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Quiet Card Footer Row: Full Chapter + Date/Pct Left | Inline Actions Right */
+.mark-foot {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--sheet-line);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mark-meta-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mark-chapter {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--sheet-sub);
+  white-space: normal;
+  word-break: break-word;
+}
+.mark-submeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--sheet-time);
+  font-variant-numeric: tabular-nums;
+}
+.mark-conflict-pill {
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--mac-amber-soft);
+  color: var(--mac-amber);
+  font-weight: 600;
+  font-size: 10.5px;
+}
+
+.mark-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.mark-act {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sheet-time);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+.mark-row:hover .mark-act,
+.mark-act.fav-on { opacity: 1; }
+.mark-act.fav-on { color: var(--mac-fav); }
+.mark-act:hover { background: var(--sheet-hover); color: var(--sheet-fg); }
+.mark-act.danger:hover { background: var(--mac-red-soft); color: var(--mac-red); }
+.mark-act:active { transform: scale(0.92); }
+.mark-act svg { width: 13.5px; height: 13.5px; fill: currentColor; }
+
+/* Inline Card Editor (Zero Prose Obstruction!) */
+.inline-editor {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--sheet-line);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ie-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ie-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ed-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  background: var(--c);
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), box-shadow 120ms ease;
+}
+.ed-dot:hover { transform: scale(1.15); }
+.ed-dot.active {
+  box-shadow: 0 0 0 2px var(--sheet-solid), 0 0 0 3.5px var(--c);
+}
+.ie-spacer { flex: 1; }
+
+.ie-conflict {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mac-amber) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--mac-amber) 34%, transparent);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--sheet-fg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ie-conflict button {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5.5px;
+  border: 0;
+  background: var(--mac-amber);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ie-textarea {
+  width: 100%;
+  min-height: 96px;
+  max-height: 280px;
+  resize: vertical;
+  padding: 9px 11px;
+  border-radius: 8.5px;
+  border: 1px solid color-mix(in srgb, var(--sheet-fg) 14%, transparent);
+  background: color-mix(in srgb, var(--sheet-fg) 2%, var(--sheet-solid));
+  color: var(--sheet-fg);
+  font-size: 13px;
+  line-height: 1.66;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.ie-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--sheet-solid);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+.ie-textarea::placeholder { color: var(--sheet-time); }
+
+.ie-hint {
+  font-size: 11px;
+  color: var(--sheet-time);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ie-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 6.5px;
+  border: 0.5px solid color-mix(in srgb, var(--sheet-fg) 16%, transparent);
+  background: color-mix(in srgb, var(--sheet-fg) 4%, var(--sheet-solid));
+  color: var(--sheet-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, transform 100ms var(--ease-out);
+}
+.btn:hover { background: var(--sheet-hover); }
+.btn:active { transform: scale(0.96); }
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.btn.primary:hover { background: var(--accent-soft); }
+.btn.danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--mac-red) 35%, transparent);
+  color: var(--mac-red);
+}
+.btn.danger:hover { background: var(--mac-red-soft); }
+
+/* Legend Footer below window */
+.proto-legend {
+  max-width: 1360px;
+  margin: 13px auto 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  font-size: 12px;
+  color: var(--ui-muted);
+  padding: 0 4px;
+}
+.legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: var(--hl-1-fill);
+}
+.legend-swatch.noted {
+  box-shadow: inset 0 -2px 0 0 var(--hl-1-bar);
+}
+.legend-swatch.conflict {
+  background-image: linear-gradient(90deg, var(--mac-amber) 58%, transparent 42%);
+  background-position: 0 100%;
+  background-size: 6px 2px;
+  background-repeat: repeat-x;
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  padding: 8px 15px;
+  border-radius: 99px;
+  background: var(--hl-bar-bg);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease, transform 160ms var(--ease-out);
+}
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(-4px);
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--sheet-fg) 18%, transparent);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+  <!-- Minimal Prototype Control Bar -->
+  <header class="proto-bar">
+    <div class="proto-brand">
+      <span class="proto-badge">✦ 修订原型 v1.1</span>
+      <span class="proto-subtitle">纯净同色划线 · 零正文浮层 · 边栏完整显示与原地编辑</span>
+    </div>
+    <div class="proto-controls">
+      <div class="ctrl-group">
+        <span class="ctrl-label">视图</span>
+        <div class="seg" id="schemeSeg">
+          <button data-scheme="final" class="active" type="button">定稿方案（纯净划线）</button>
+          <button data-scheme="before" type="button">现状对照（Before）</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <span class="ctrl-label">布局</span>
+        <div class="seg" id="layoutSeg">
+          <button data-layout="spread" class="active" type="button">双栏</button>
+          <button data-layout="single" type="button">单栏</button>
+          <button data-layout="narrow" type="button">窄窗</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <span class="ctrl-label">纸色</span>
+        <div class="seg" id="paperSeg">
+          <button data-paper="light" class="active" type="button">暖白</button>
+          <button data-paper="sepia" type="button">羊皮纸</button>
+          <button data-paper="sage" type="button">护眼绿</button>
+          <button data-paper="dark" type="button">深色</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Context Banner -->
+  <div class="compare-strip">
+    <div id="compareDesc">
+      <span class="tag-rec">定稿方案 v1.1</span>
+      <strong>正文只保留高亮 + 1.85px 同色底线（零页边浮标、零悬停遮挡浮层）</strong>；点击高亮 → 工具条点「编辑批注」即在右侧边栏原地编辑，边栏摘录与长批注 100% 完整无省略。
+    </div>
+    <span class="compare-hint">点击正文高亮改色或进边栏编辑 · 点击侧栏批注原地修改 · 点击目录检查完整折行</span>
+  </div>
+
+  <!-- Simulated macOS Reader Window -->
+  <section class="reader-shell" id="readerShell">
+    <header class="reader-bar">
+      <div class="rb-left">
+        <div class="traffic-lights" aria-hidden="true">
+          <i class="tl-r"></i><i class="tl-y"></i><i class="tl-g"></i>
+        </div>
+        <button class="icon-btn back" type="button" title="返回书架">
+          <svg viewBox="0 0 24 24"><path d="M15.5 4.5 8 12l7.5 7.5 1.4-1.4L10.8 12l6.1-6.1z"/></svg>
+          <span>书架</span>
+        </button>
+        <button class="icon-btn" id="tocToggleBtn" type="button" title="目录（演示完整标题不省略）">
+          <svg viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z"/></svg>
+        </button>
+        <button class="icon-btn on" id="panelToggleBtn" type="button" title="标注与笔记侧栏">
+          <svg viewBox="0 0 24 24"><path d="M4 4h16v12l-4 4H4zm2 2v10h8l3-3V6zm2 3h8v2H8zm0 3h6v2H8z"/></svg>
+          <span class="ann-count" id="annCountBadge">7</span>
+        </button>
+      </div>
+
+      <div class="doc-title-wrap">
+        <div class="doc-title">纳瓦尔宝典</div>
+        <div class="doc-sub">第一章 · 积累财富与判断力</div>
+      </div>
+
+      <div class="rb-right">
+        <button class="icon-btn" id="resetDemoBtn" type="button" title="重置示例数据" style="font-size:12px;padding:0 9px;">重置示例</button>
+      </div>
+    </header>
+
+    <div class="reader-body">
+      <!-- Optional Left TOC Drawer (Full chapter titles, no ellipsis) -->
+      <aside class="toc-panel" id="tocPanel" aria-label="目录" hidden>
+        <header class="panel-head">
+          <span class="panel-title">目录</span>
+          <button class="icon-btn" id="tocCloseBtn" type="button" title="关闭目录">✕</button>
+        </header>
+        <ul class="toc-list">
+          <li class="toc-item">序言：关于财富、幸福与长期主义的笔记</li>
+          <li class="toc-item current">第一章 · 积累财富：区分正和游戏与零和游戏</li>
+          <li class="toc-item sub">如何识别无需许可的杠杆（代码、媒体与复利效应）</li>
+          <li class="toc-item sub">在高度不确定环境下培养长期判断力与耐心</li>
+          <li class="toc-item">第二章 · 增强判断力：如何清晰思考与阅读经典</li>
+          <li class="toc-item">第三章 · 学习幸福：内心平静是一项可习得的技能</li>
+        </ul>
+      </aside>
+
+      <!-- Reading Canvas — Zero Margin Chips, Zero Floating Preview Popovers -->
+      <div class="reader-stage" id="readerStage">
+        <div class="spine-rule" aria-hidden="true"></div>
+
+        <div class="pages-grid" id="pagesGrid">
+          <!-- Left Column -->
+          <div class="book-col" id="colLeft">
+            <div class="chapter-kicker">Chapter 01 · Wealth</div>
+            <h2 class="chapter-h2">区分正和游戏与零和游戏</h2>
+
+            <p class="book-p">
+              追求财富，而不是金钱或地位。<span class="hl-span" data-id="h-plain">财富是你在睡觉时仍能为你赚钱的资产。</span>金钱是我们用来转移时间和财富的工具，而地位只是你在社会等级中所处的位置。大多数人终其一生都在混淆这三者，从而在错误的赛道上耗尽精力。
+            </p>
+
+            <p class="book-p">
+              在现实生活中，地位游戏往往是显而易见的。<span class="hl-span" data-id="h-shot">体育竞赛就是零和博弈。</span>两支队伍进场竞技，一支注定会获胜，而另一支队伍则注定失败。竞选也是一场地位游戏，有人赢得席位，就必然有人落选。当你身处地位游戏时，只有通过把别人拉下来，才能让自己升上去。
+            </p>
+
+            <p class="book-p">
+              <span class="hl-span" data-id="h-multi">财富创造则截然不同。如果一个人开发了一款让数百万读者更轻松整理知识的工具，或者写出一本改变他人思考方式的书，所有参与者都在这场交易中获得了增量价值，这正是典型的正和游戏。</span>你不需要夺走任何人的份额，就能让整个世界变得更丰裕。
+            </p>
+          </div>
+
+          <!-- Right Column -->
+          <div class="book-col" id="colRight">
+            <p class="book-p">
+              想要在正和游戏中获得长期复利，关键在于找到自己的专长，并<span class="hl-span" data-id="h-long">把自己的产品化能力与杠杆结合起来，尤其是代码和媒体这类边际复制成本趋近于零的免许可杠杆。</span>过去，只有掌握资本或雇佣大量员工的人才能使用杠杆；而今天，一台笔记本电脑和持续公开的思考，就能让个人作品在深夜依然服务成千上万的人。
+            </p>
+
+            <p class="book-p">
+              在杠杆被极大放大的时代，判断力的权重远远超过了单纯的努力。<span class="hl-span" data-id="h-dense-1">方向错了，跑得越快离目标越远；</span>因此，<span class="hl-span" data-id="h-dense-2">花八成时间思考做什么、和谁做，</span>远比盲目投入勤奋更重要。与长期主义者同行，你的每一次选择都会沉淀为信用与复利。
+            </p>
+
+            <p class="book-p">
+              很多时候，焦虑源于我们把短期噪音误认为长期趋势。<span class="hl-span" data-id="h-conflict">真正决定长期结果的，从来不是某一次短暂的冲刺，而是你能否在正确的事情上保持足够久的耐心。</span>读一本好书也是如此：慢下来，把触动自己的句子写下批注，留待日后反复咀嚼。
+            </p>
+          </div>
+        </div>
+
+        <!-- Legacy Before-Mode Marker Layer ONLY (display:none in Final mode) -->
+        <div class="legacy-marker-layer" id="legacyMarkerLayer"></div>
+
+        <!-- Reader Footer -->
+        <footer class="reader-foot">
+          <span>第 42 / 118 页</span>
+          <span class="foot-center">第一章 · 区分正和游戏与零和游戏</span>
+          <span class="foot-right">36%</span>
+        </footer>
+      </div>
+
+      <!-- Docked Right Annotations Inspector (#annPanel) — 376px, Full Text, Inline Edit -->
+      <aside class="ann-panel" id="annPanel" aria-label="标注与笔记面板">
+        <header class="panel-head">
+          <span class="panel-title">标注与笔记</span>
+          <button class="icon-btn" id="panelCloseBtn" type="button" title="收起侧栏">✕</button>
+        </header>
+        <div class="panel-filters" id="panelFilters">
+          <button class="pf-pill on" data-filter="all" type="button">全部</button>
+          <button class="pf-pill" data-filter="note" type="button">有批注</button>
+          <button class="pf-pill" data-filter="hl" type="button">仅高亮</button>
+          <button class="pf-pill" data-filter="fav" type="button">已收藏</button>
+        </div>
+        <div class="panel-scroll" id="annList"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Subtle Legend -->
+  <div class="proto-legend">
+    <div class="legend-items">
+      <span class="legend-item"><span class="legend-swatch"></span>纯高亮</span>
+      <span class="legend-item"><span class="legend-swatch noted"></span>有批注高亮（同色底线）</span>
+      <span class="legend-item"><span class="legend-swatch conflict"></span>同步冲突（琥珀虚线）</span>
+      <span class="legend-item">点击高亮 → 工具条点「编辑批注」→ 右侧边栏原地编辑（不遮挡正文）</span>
+    </div>
+    <span>边栏摘录与批注均完整显示，零省略号截断</span>
+  </div>
+
+  <!-- Compact Floating Highlight Bar (#hlBar) -->
+  <div class="hl-bar" id="hlBar" hidden>
+    <button class="hl-dot" data-color="1" style="--c:#fdd835" title="黄色高亮"></button>
+    <button class="hl-dot" data-color="2" style="--c:#7ed957" title="绿色高亮"></button>
+    <button class="hl-dot" data-color="3" style="--c:#4da3ff" title="蓝色高亮"></button>
+    <button class="hl-dot" data-color="4" style="--c:#ff8ab4" title="粉色高亮"></button>
+    <button class="hl-dot" data-color="5" style="--c:#c08bff" title="紫色高亮"></button>
+    <span class="hl-sep"></span>
+    <button class="hl-icon-btn" id="hlNoteBtn" type="button" title="在右侧边栏编辑批注">
+      <svg viewBox="0 0 24 24"><path d="M4 17.2 15.3 5.9a2 2 0 0 1 2.8 0l.9.9a2 2 0 0 1 0 2.8L7.7 20.9 4 21z"/></svg>
+      <span id="hlNoteLabel">编辑批注</span>
+      <span class="hl-note-dot" id="hlNoteDot" hidden></span>
+    </button>
+    <button class="hl-icon-btn" id="hlAiAppendBtn" type="button" title="模拟 AI 理解补充到批注">
+      <svg viewBox="0 0 24 24"><path d="M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15.4l-1.6-4.6L6 9.2l4.4-1.6zM18.5 14l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>
+    </button>
+    <span class="hl-sep"></span>
+    <button class="hl-icon-btn danger" id="hlDeleteBtn" type="button" title="删除高亮">
+      <svg viewBox="0 0 24 24"><path d="M6 7h12l-1 13a1.5 1.5 0 0 1-1.5 1.4h-7A1.5 1.5 0 0 1 7 20L6 7zm3-3h6l1 2H8l1-2zM4 6h16v1.5H4V6z"/></svg>
+    </button>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const INITIAL_HIGHLIGHTS = () => [
+    {
+      id: 'h-plain',
+      color: '1',
+      text: '财富是你在睡觉时仍能为你赚钱的资产。',
+      note: '',
+      fav: false,
+      conflict: false,
+      date: '2026/12/26',
+      chapter: '第一章 · 积累财富 › 区分正和游戏与零和游戏',
+      pct: 34,
+    },
+    {
+      id: 'h-shot',
+      color: '1',
+      text: '体育竞赛就是零和博弈。',
+      note: '地位游戏本质上是在分配既有存量，所以必须有输家；真正的财富创造则是把蛋糕做大。',
+      fav: false,
+      conflict: false,
+      date: '2026/12/28',
+      chapter: '第一章 · 积累财富 › 区分正和游戏与零和游戏',
+      pct: 35,
+    },
+    {
+      id: 'h-multi',
+      color: '2',
+      text: '财富创造则截然不同。如果一个人开发了一款让数百万读者更轻松整理知识的工具，或者写出一本改变他人思考方式的书，所有参与者都在这场交易中获得了增量价值，这正是典型的正和游戏。',
+      note: '判断一件事值不值得长期投入的核心标尺：它是正和还是零和？与正和玩家共事，复利才会真正启动。即使是非常长的摘录和批注，在右侧边栏中也应该完整展开、绝不截断成省略号。',
+      fav: true,
+      conflict: false,
+      date: '2026/12/29',
+      chapter: '第一章 · 积累财富 › 区分正和游戏与零和游戏',
+      pct: 35,
+    },
+    {
+      id: 'h-long',
+      color: '3',
+      text: '把自己的产品化能力与杠杆结合起来，尤其是代码和媒体这类边际复制成本趋近于零的免许可杠杆。',
+      note: '**免许可杠杆（Permissionless Leverage）** 的核心魅力在于无需他人批准即可放大产出：\n- 代码：一次编写，全球同时运行\n- 媒体：一次创作，持续触达读者\n\nAI 理解：\n纳瓦尔将杠杆分为三类：劳动力、资本、以及无需许可的复制型产品（代码与媒体）。前两者需要他人授予信任或资金，而后者只需个人创造力与时间投入，是当代普通人实现非对称回报的关键路径。',
+      fav: true,
+      conflict: false,
+      date: '2026/12/30',
+      chapter: '第一章 · 积累财富 › 无需许可的杠杆与复利效应',
+      pct: 36,
+    },
+    {
+      id: 'h-dense-1',
+      color: '4',
+      text: '方向错了，跑得越快离目标越远；',
+      note: '高杠杆放大的是方向本身，而非努力时长。',
+      fav: false,
+      conflict: false,
+      date: '2026/12/31',
+      chapter: '第一章 · 积累财富 › 判断力与长期主义',
+      pct: 36,
+    },
+    {
+      id: 'h-dense-2',
+      color: '5',
+      text: '花八成时间思考做什么、和谁做，',
+      note: '同段相邻多条批注：正文只保留各自颜色底线，零浮标打架，右侧边栏按顺序完整呈现。',
+      fav: false,
+      conflict: false,
+      date: '2026/12/31',
+      chapter: '第一章 · 积累财富 › 判断力与长期主义',
+      pct: 37,
+    },
+    {
+      id: 'h-conflict',
+      color: '1',
+      text: '真正决定长期结果的，从来不是某一次短暂的冲刺，而是你能否在正确的事情上保持足够久的耐心。',
+      note: '（MacBook）慢就是快，耐心是最稀缺的复利放大器。\n\n（Windows）长期主义的前提是选对正和方向，否则只是沉没成本。',
+      fav: false,
+      conflict: true,
+      date: '2027/01/02',
+      chapter: '第一章 · 积累财富 › 判断力与长期主义',
+      pct: 37,
+    },
+  ];
+
+  let items = INITIAL_HIGHLIGHTS();
+  let panelFilter = 'all';
+  let activeBarId = null;
+  let editingId = null;
+  let hoveredId = null;
+  let toastTimer = null;
+
+  const root = document.documentElement;
+  const readerStage = document.getElementById('readerStage');
+  const legacyMarkerLayer = document.getElementById('legacyMarkerLayer');
+  const hlBar = document.getElementById('hlBar');
+  const hlNoteLabel = document.getElementById('hlNoteLabel');
+  const hlNoteDot = document.getElementById('hlNoteDot');
+  const annPanel = document.getElementById('annPanel');
+  const annList = document.getElementById('annList');
+  const annCountBadge = document.getElementById('annCountBadge');
+  const panelToggleBtn = document.getElementById('panelToggleBtn');
+  const tocPanel = document.getElementById('tocPanel');
+  const tocToggleBtn = document.getElementById('tocToggleBtn');
+  const compareDesc = document.getElementById('compareDesc');
+  const toastEl = document.getElementById('toast');
+
+  const SCHEME_COPY = {
+    final: '<span class="tag-rec">定稿方案 v1.1</span><strong>正文只保留高亮 + 1.85px 同色底线（零页边浮标、零悬停遮挡浮层）</strong>；点击高亮 → 工具条点「编辑批注」即在右侧边栏原地编辑，边栏摘录与长批注 100% 完整无省略。',
+    before: '<span class="tag-warn">现状对照（Before）</span><strong>旧版 12px 灰气泡压住正文邻字与蓝框 + 边栏摘录与批注 3 行截断省略号</strong>，点击切换回「定稿方案」直觉感受清爽度与完整度对比。',
+  };
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function formatInlineMd(s) {
+    return escapeHtml(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  }
+
+  function renderMarkdownHtml(text) {
+    const blocks = text.trim().split(/\n{2,}/);
+    return blocks.map(block => {
+      const lines = block.split('\n');
+      if (lines.every(l => l.trim().startsWith('- '))) {
+        return '<ul>' + lines.map(l => `<li>${formatInlineMd(l.trim().slice(2))}</li>`).join('') + '</ul>';
+      }
+      if (block.startsWith('AI 理解：')) {
+        const rest = block.slice('AI 理解：'.length).trim();
+        return `<p><span class="ai-tag">✦ AI 理解</span><br/>${formatInlineMd(rest).replace(/\n/g, '<br/>')}</p>`;
+      }
+      return `<p>${lines.map(formatInlineMd).join('<br/>')}</p>`;
+    }).join('');
+  }
+
+  function getSpan(id) {
+    return document.querySelector(`.hl-span[data-id="${id}"]`);
+  }
+
+  /* ========================================================================
+     Sync Highlight Spans (Pure Underline Only in Final Mode)
+     ======================================================================== */
+  function syncSpans() {
+    document.querySelectorAll('.hl-span').forEach(span => {
+      const id = span.dataset.id;
+      const item = items.find(x => x.id === id);
+      if (!item) {
+        span.classList.remove('has-note', 'has-conflict', 'is-hovered', 'is-editing');
+        span.style.background = 'transparent';
+        span.style.boxShadow = 'none';
+        span.style.cursor = 'text';
+        span.dataset.deleted = '1';
+        return;
+      }
+      delete span.dataset.deleted;
+      span.style.background = '';
+      span.style.boxShadow = '';
+      span.style.cursor = 'pointer';
+      span.dataset.color = item.color;
+      span.classList.toggle('has-note', Boolean(item.note && item.note.trim()));
+      span.classList.toggle('has-conflict', Boolean(item.conflict));
+      span.classList.toggle('is-hovered', hoveredId === item.id);
+      span.classList.toggle('is-editing', editingId === item.id);
+    });
+    annCountBadge.textContent = String(items.length);
+    annCountBadge.hidden = items.length === 0;
+  }
+
+  /* ========================================================================
+     Legacy Before-Mode Overlay ONLY (Empty & hidden in Final mode)
+     ======================================================================== */
+  function layoutLegacyMarkers() {
+    legacyMarkerLayer.innerHTML = '';
+    if (root.dataset.scheme !== 'before') return;
+
+    const stageRect = readerStage.getBoundingClientRect();
+    const scrollTop = readerStage.scrollTop;
+    const noted = items.filter(x => x.note && x.note.trim());
+
+    for (const item of noted) {
+      const span = getSpan(item.id);
+      if (!span) continue;
+      const rects = Array.from(span.getClientRects()).filter(r => r.width > 0 && r.height > 0);
+      const last = rects[rects.length - 1];
+      if (!last) continue;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'legacy-note-marker' + (item.id === 'h-shot' ? ' demo-focus-bug' : '');
+      btn.style.left = `${Math.round(Math.max(0, Math.min(last.right - stageRect.left + 1, stageRect.width - 17)))}px`;
+      btn.style.top = `${Math.round(Math.max(0, last.top - stageRect.top + scrollTop - 12))}px`;
+      btn.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-6l-4.5 3v-3H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path d="M6 7h8M6 10h5"/></svg>';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startSidebarInlineEdit(item.id);
+      });
+      legacyMarkerLayer.appendChild(btn);
+    }
+  }
+
+  /* ========================================================================
+     Hover Sync (Zero Popovers Over Text — Only Deepen Underline + Sync Card)
+     ======================================================================== */
+  function setHoverState(id) {
+    hoveredId = id;
+    document.querySelectorAll('.hl-span').forEach(s => {
+      s.classList.toggle('is-hovered', Boolean(id && s.dataset.id === id));
+    });
+    document.querySelectorAll('.mark-row').forEach(row => {
+      row.classList.toggle('is-hover-linked', Boolean(id && row.dataset.id === id));
+    });
+  }
+
+  /* ========================================================================
+     Compact Floating Highlight Bar (#hlBar) on Clicking Highlight
+     ======================================================================== */
+  function hideBar() {
+    hlBar.hidden = true;
+    activeBarId = null;
+  }
+
+  function openBar(id, rect) {
+    const item = items.find(x => x.id === id);
+    if (!item) return;
+    activeBarId = id;
+    hlBar.querySelectorAll('.hl-dot').forEach(d => d.classList.toggle('active', d.dataset.color === item.color));
+    const hasNote = Boolean(item.note && item.note.trim());
+    hlNoteLabel.textContent = hasNote ? '编辑批注' : '添加批注';
+    hlNoteDot.hidden = !hasNote;
+
+    hlBar.hidden = false;
+    const barW = hlBar.offsetWidth || 310;
+    const left = Math.min(Math.max(rect.left + rect.width / 2, barW / 2 + 10), window.innerWidth - barW / 2 - 10);
+    const top = Math.max(rect.top - 10, 56);
+    hlBar.style.left = `${Math.round(left)}px`;
+    hlBar.style.top = `${Math.round(top)}px`;
+  }
+
+  hlBar.querySelectorAll('.hl-dot').forEach(dot => {
+    dot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = items.find(x => x.id === activeBarId);
+      if (!item) return;
+      item.color = dot.dataset.color;
+      hideBar();
+      refreshAll();
+      showToast('已切换高亮与底线颜色');
+    });
+  });
+
+  document.getElementById('hlNoteBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!activeBarId) return;
+    const id = activeBarId;
+    hideBar();
+    startSidebarInlineEdit(id);
+  });
+
+  document.getElementById('hlAiAppendBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = items.find(x => x.id === activeBarId);
+    if (!item) return;
+    const aiText = 'AI 理解：\n这段论述强调通过建立正和机制与可持续复利，让个人投入随时间呈指数级放大。';
+    item.note = item.note.trim() ? `${item.note.trim()}\n\n${aiText}` : aiText;
+    const id = item.id;
+    hideBar();
+    refreshAll();
+    pulseText(id);
+    if (!annPanel.hidden) focusSidebarCard(id);
+    showToast('已将 AI 理解补充到批注');
+  });
+
+  document.getElementById('hlDeleteBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!activeBarId) return;
+    const deleted = activeBarId;
+    items = items.filter(x => x.id !== deleted);
+    if (editingId === deleted) editingId = null;
+    hideBar();
+    refreshAll();
+    showToast('已删除高亮与批注');
+  });
+
+  /* ========================================================================
+     Right Sidebar (#annPanel) — Full-Text Rendering & Unobstructed Inline Edit
+     ======================================================================== */
+  function startSidebarInlineEdit(id) {
+    if (annPanel.hidden) {
+      annPanel.hidden = false;
+      panelToggleBtn.classList.add('on');
+    }
+    if (panelFilter !== 'all') {
+      panelFilter = 'all';
+      document.querySelectorAll('#panelFilters .pf-pill').forEach(b => b.classList.toggle('on', b.dataset.filter === 'all'));
+    }
+    editingId = id;
+    syncSpans();
+    renderSidebar();
+    requestAnimationFrame(() => {
+      const card = annList.querySelector(`.mark-row[data-id="${id}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        const ta = card.querySelector('.ie-textarea');
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+      }
+      layoutLegacyMarkers();
+    });
+  }
+
+  function focusSidebarCard(id) {
+    if (annPanel.hidden) {
+      annPanel.hidden = false;
+      panelToggleBtn.classList.add('on');
+    }
+    const card = annList.querySelector(`.mark-row[data-id="${id}"]`);
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      card.classList.add('is-focused');
+      setTimeout(() => card.classList.remove('is-focused'), 1300);
+    }
+  }
+
+  function pulseText(id) {
+    const span = getSpan(id);
+    if (!span) return;
+    span.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    span.classList.remove('is-pulsing');
+    void span.offsetWidth;
+    span.classList.add('is-pulsing');
+  }
+
+  function renderSidebar() {
+    annList.innerHTML = '';
+    const filtered = items.filter(item => {
+      const hasNote = Boolean(item.note && item.note.trim());
+      if (panelFilter === 'note') return hasNote;
+      if (panelFilter === 'hl') return !hasNote;
+      if (panelFilter === 'fav') return item.fav;
+      return true;
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'padding:44px 16px;text-align:center;font-size:12.5px;color:var(--sheet-time);';
+      empty.textContent = '当前筛选下暂无条目';
+      annList.appendChild(empty);
+      return;
+    }
+
+    for (const item of filtered) {
+      const isEditing = editingId === item.id;
+      const hasNote = Boolean(item.note && item.note.trim());
+      const row = document.createElement('div');
+      row.className = `mark-row${item.conflict ? ' has-conflict' : ''}${isEditing ? ' is-editing' : ''}${hoveredId === item.id ? ' is-hover-linked' : ''}`;
+      row.dataset.id = item.id;
+      row.dataset.color = item.color;
+
+      const bar = document.createElement('span');
+      bar.className = 'mark-bar';
+
+      const body = document.createElement('div');
+      body.className = 'mark-body';
+
+      // Full Quote (No line clamp!)
+      const quote = document.createElement('div');
+      quote.className = 'mark-quote';
+      quote.textContent = item.text;
+      body.appendChild(quote);
+
+      if (isEditing) {
+        // Unobstructed Inline Editor inside the Sidebar Card
+        const editor = document.createElement('div');
+        editor.className = 'inline-editor';
+        editor.addEventListener('click', e => e.stopPropagation());
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'ie-toolbar';
+        toolbar.innerHTML = `
+          <div class="ie-colors">
+            <button class="ed-dot ${item.color === '1' ? 'active' : ''}" data-color="1" style="--c:#C6922B" type="button" title="暖黄"></button>
+            <button class="ed-dot ${item.color === '2' ? 'active' : ''}" data-color="2" style="--c:#4A8B57" type="button" title="鼠尾草绿"></button>
+            <button class="ed-dot ${item.color === '3' ? 'active' : ''}" data-color="3" style="--c:#4A7EB8" type="button" title="静谧蓝"></button>
+            <button class="ed-dot ${item.color === '4' ? 'active' : ''}" data-color="4" style="--c:#B85A7A" type="button" title="柔樱粉"></button>
+            <button class="ed-dot ${item.color === '5' ? 'active' : ''}" data-color="5" style="--c:#7D5FA8" type="button" title="薰衣紫"></button>
+          </div>
+          <span class="ie-spacer"></span>
+          <button class="mark-act ${item.fav ? 'fav-on' : ''}" data-act="fav" type="button" style="opacity:1" title="${item.fav ? '取消收藏' : '收藏'}">
+            <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>
+          </button>
+        `;
+        toolbar.querySelectorAll('.ed-dot').forEach(dot => {
+          dot.addEventListener('click', () => {
+            item.color = dot.dataset.color;
+            row.dataset.color = item.color;
+            toolbar.querySelectorAll('.ed-dot').forEach(d => d.classList.toggle('active', d.dataset.color === item.color));
+            syncSpans();
+          });
+        });
+        toolbar.querySelector('[data-act="fav"]').addEventListener('click', (e) => {
+          item.fav = !item.fav;
+          e.currentTarget.classList.toggle('fav-on', item.fav);
+          showToast(item.fav ? '已加入收藏' : '已取消收藏');
+        });
+        editor.appendChild(toolbar);
+
+        if (item.conflict) {
+          const cf = document.createElement('div');
+          cf.className = 'ie-conflict';
+          cf.innerHTML = '<span>跨设备批注分歧：确认合并后清除琥珀虚线提示。</span><button type="button">标记已合并</button>';
+          cf.querySelector('button').addEventListener('click', () => {
+            item.conflict = false;
+            cf.remove();
+            syncSpans();
+            showToast('已标记冲突合并完成');
+          });
+          editor.appendChild(cf);
+        }
+
+        const ta = document.createElement('textarea');
+        ta.className = 'ie-textarea';
+        ta.placeholder = '写下你的批注…（支持 **加粗** 与 - 列表，留空保存仅保留纯高亮）';
+        ta.value = item.note || '';
+        const autoResize = () => {
+          ta.style.height = 'auto';
+          ta.style.height = `${Math.min(280, Math.max(96, ta.scrollHeight + 2))}px`;
+        };
+        ta.addEventListener('input', autoResize);
+        requestAnimationFrame(autoResize);
+
+        const saveInline = () => {
+          const next = ta.value.trim();
+          const had = Boolean(item.note.trim());
+          item.note = next;
+          if (!next) item.conflict = false;
+          editingId = null;
+          refreshAll();
+          showToast(!next && had ? '已清空批注，保留纯高亮' : '批注已保存');
+        };
+
+        ta.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            saveInline();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            editingId = null;
+            refreshAll();
+          }
+        });
+        editor.appendChild(ta);
+
+        const hint = document.createElement('div');
+        hint.className = 'ie-hint';
+        hint.innerHTML = '<span>支持 Markdown · 左侧正文无遮挡</span><span>⌘↩ 保存</span>';
+        editor.appendChild(hint);
+
+        const actions = document.createElement('div');
+        actions.className = 'ie-actions';
+        actions.innerHTML = `
+          <button class="btn danger" data-act="del" type="button">删除高亮</button>
+          <span class="ie-spacer"></span>
+          <button class="btn" data-act="cancel" type="button">取消</button>
+          <button class="btn primary" data-act="save" type="button">保存</button>
+        `;
+        actions.querySelector('[data-act="del"]').addEventListener('click', () => {
+          items = items.filter(x => x.id !== item.id);
+          editingId = null;
+          refreshAll();
+          showToast('已删除高亮与批注');
+        });
+        actions.querySelector('[data-act="cancel"]').addEventListener('click', () => {
+          editingId = null;
+          refreshAll();
+        });
+        actions.querySelector('[data-act="save"]').addEventListener('click', saveInline);
+        editor.appendChild(actions);
+
+        body.appendChild(editor);
+      } else {
+        // Full-Text Note Display (Zero truncation!)
+        if (hasNote) {
+          const note = document.createElement('div');
+          note.className = 'mark-note';
+          note.title = '点击原地编辑批注';
+          const content = document.createElement('div');
+          content.className = 'mark-note-content';
+          content.innerHTML = renderMarkdownHtml(item.note);
+          note.appendChild(content);
+          note.addEventListener('click', (e) => {
+            e.stopPropagation();
+            startSidebarInlineEdit(item.id);
+          });
+          body.appendChild(note);
+        }
+
+        // Quiet Footer Row: Full Chapter + Date/Pct Left | Inline Actions Right
+        const foot = document.createElement('div');
+        foot.className = 'mark-foot';
+        foot.innerHTML = `
+          <div class="mark-meta-left">
+            <div class="mark-chapter">${escapeHtml(item.chapter)}</div>
+            <div class="mark-submeta">
+              <span>${item.date}</span>
+              <span>${item.pct}%</span>
+              ${item.conflict ? '<span class="mark-conflict-pill">待合并冲突</span>' : ''}
+            </div>
+          </div>
+          <div class="mark-actions">
+            <button class="mark-act ${item.fav ? 'fav-on' : ''}" data-act="fav" type="button" title="${item.fav ? '取消收藏' : '收藏'}">
+              <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>
+            </button>
+            <button class="mark-act" data-act="edit" type="button" title="${hasNote ? '编辑批注' : '添加批注'}">
+              <svg viewBox="0 0 24 24"><path d="M4 17.2 15.3 5.9a2 2 0 0 1 2.8 0l.9.9a2 2 0 0 1 0 2.8L7.7 20.9 4 21z"/></svg>
+            </button>
+            <button class="mark-act danger" data-act="del" type="button" title="删除高亮">
+              <svg viewBox="0 0 24 24"><path d="M6 7h12l-1 13a1.5 1.5 0 0 1-1.5 1.4h-7A1.5 1.5 0 0 1 7 20L6 7zm3-3h6l1 2H8l1-2zM4 6h16v1.5H4V6z"/></svg>
+            </button>
+          </div>
+        `;
+        foot.querySelector('[data-act="fav"]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          item.fav = !item.fav;
+          refreshAll();
+        });
+        foot.querySelector('[data-act="edit"]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          startSidebarInlineEdit(item.id);
+        });
+        foot.querySelector('[data-act="del"]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          items = items.filter(x => x.id !== item.id);
+          refreshAll();
+          showToast('已删除高亮');
+        });
+        body.appendChild(foot);
+      }
+
+      row.append(bar, body);
+      row.addEventListener('mouseenter', () => setHoverState(item.id));
+      row.addEventListener('mouseleave', () => { if (hoveredId === item.id) setHoverState(null); });
+      row.addEventListener('click', () => {
+        if (isEditing) return;
+        pulseText(item.id);
+        showToast('已定位至正文高亮');
+      });
+
+      annList.appendChild(row);
+    }
+  }
+
+  /* ========================================================================
+     Bind Highlight Spans (Zero Hover Popups; Click Opens #hlBar; DblClick Edits)
+     ======================================================================== */
+  document.querySelectorAll('.hl-span').forEach(span => {
+    const id = span.dataset.id;
+    span.addEventListener('mouseenter', () => {
+      if (span.dataset.deleted) return;
+      setHoverState(id);
+    });
+    span.addEventListener('mouseleave', () => {
+      if (hoveredId === id) setHoverState(null);
+    });
+    span.addEventListener('click', (e) => {
+      if (span.dataset.deleted) return;
+      e.stopPropagation();
+      const rects = Array.from(span.getClientRects()).filter(r => r.width > 0);
+      let chosen = rects[0] || span.getBoundingClientRect();
+      let best = Infinity;
+      for (const r of rects) {
+        const d = Math.abs((r.top + r.height / 2) - e.clientY);
+        if (d < best) { best = d; chosen = r; }
+      }
+      openBar(id, chosen);
+    });
+    span.addEventListener('dblclick', (e) => {
+      if (span.dataset.deleted) return;
+      e.stopPropagation();
+      hideBar();
+      startSidebarInlineEdit(id);
+    });
+  });
+
+  /* ========================================================================
+     Controls & Global Dismissal
+     ======================================================================== */
+  document.getElementById('schemeSeg').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-scheme]');
+    if (!btn) return;
+    root.dataset.scheme = btn.dataset.scheme;
+    document.querySelectorAll('#schemeSeg button').forEach(b => b.classList.toggle('active', b === btn));
+    compareDesc.innerHTML = SCHEME_COPY[btn.dataset.scheme];
+    hideBar();
+    refreshAll();
+  });
+
+  document.getElementById('layoutSeg').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-layout]');
+    if (!btn) return;
+    root.dataset.layout = btn.dataset.layout;
+    document.querySelectorAll('#layoutSeg button').forEach(b => b.classList.toggle('active', b === btn));
+    if (btn.dataset.layout === 'narrow') {
+      annPanel.hidden = true;
+      panelToggleBtn.classList.remove('on');
+      tocPanel.hidden = true;
+      tocToggleBtn.classList.remove('on');
+    }
+    hideBar();
+    setTimeout(() => layoutLegacyMarkers(), 280);
+  });
+
+  document.getElementById('paperSeg').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-paper]');
+    if (!btn) return;
+    root.dataset.paper = btn.dataset.paper;
+    root.dataset.appearance = btn.dataset.paper === 'dark' ? 'dark' : 'light';
+    document.querySelectorAll('#paperSeg button').forEach(b => b.classList.toggle('active', b === btn));
+    refreshAll();
+  });
+
+  panelToggleBtn.addEventListener('click', () => {
+    annPanel.hidden = !annPanel.hidden;
+    panelToggleBtn.classList.toggle('on', !annPanel.hidden);
+    setTimeout(() => layoutLegacyMarkers(), 240);
+  });
+  document.getElementById('panelCloseBtn').addEventListener('click', () => {
+    annPanel.hidden = true;
+    panelToggleBtn.classList.remove('on');
+    editingId = null;
+    syncSpans();
+    setTimeout(() => layoutLegacyMarkers(), 240);
+  });
+
+  tocToggleBtn.addEventListener('click', () => {
+    tocPanel.hidden = !tocPanel.hidden;
+    tocToggleBtn.classList.toggle('on', !tocPanel.hidden);
+    setTimeout(() => layoutLegacyMarkers(), 240);
+  });
+  document.getElementById('tocCloseBtn').addEventListener('click', () => {
+    tocPanel.hidden = true;
+    tocToggleBtn.classList.remove('on');
+    setTimeout(() => layoutLegacyMarkers(), 240);
+  });
+
+  document.getElementById('panelFilters').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-filter]');
+    if (!btn) return;
+    panelFilter = btn.dataset.filter;
+    document.querySelectorAll('#panelFilters .pf-pill').forEach(b => b.classList.toggle('on', b === btn));
+    renderSidebar();
+  });
+
+  document.getElementById('resetDemoBtn').addEventListener('click', () => {
+    items = INITIAL_HIGHLIGHTS();
+    editingId = null;
+    hideBar();
+    refreshAll();
+    showToast('已重置全部示例标注');
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    const t = e.target;
+    if (!hlBar.hidden && !hlBar.contains(t) && !t.closest('.hl-span')) hideBar();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!hlBar.hidden) { hideBar(); e.preventDefault(); return; }
+    if (editingId) { editingId = null; refreshAll(); e.preventDefault(); }
+  });
+
+  function refreshAll() {
+    syncSpans();
+    renderSidebar();
+    requestAnimationFrame(() => layoutLegacyMarkers());
+  }
+
+  // Optional query params for quick state preview (?scheme=before&paper=dark&layout=narrow&edit=h-shot&toc=1)
+  const params = new URLSearchParams(window.location.search);
+  const qScheme = params.get('scheme');
+  if (qScheme && SCHEME_COPY[qScheme]) {
+    root.dataset.scheme = qScheme;
+    document.querySelectorAll('#schemeSeg button').forEach(b => b.classList.toggle('active', b.dataset.scheme === qScheme));
+    compareDesc.innerHTML = SCHEME_COPY[qScheme];
+  }
+  const qLayout = params.get('layout');
+  if (qLayout && ['spread', 'single', 'narrow'].includes(qLayout)) {
+    root.dataset.layout = qLayout;
+    document.querySelectorAll('#layoutSeg button').forEach(b => b.classList.toggle('active', b.dataset.layout === qLayout));
+    if (qLayout === 'narrow') { annPanel.hidden = true; panelToggleBtn.classList.remove('on'); }
+  }
+  const qPaper = params.get('paper');
+  if (qPaper && ['light', 'sepia', 'sage', 'dark'].includes(qPaper)) {
+    root.dataset.paper = qPaper;
+    root.dataset.appearance = qPaper === 'dark' ? 'dark' : 'light';
+    document.querySelectorAll('#paperSeg button').forEach(b => b.classList.toggle('active', b.dataset.paper === qPaper));
+  }
+  if (params.get('toc') === '1') {
+    tocPanel.hidden = false;
+    tocToggleBtn.classList.add('on');
+  }
+
+  const ro = new ResizeObserver(() => requestAnimationFrame(() => layoutLegacyMarkers()));
+  ro.observe(readerStage);
+
+  refreshAll();
+
+  const qEdit = params.get('edit');
+  if (qEdit) {
+    requestAnimationFrame(() => requestAnimationFrame(() => startSidebarInlineEdit(qEdit)));
+  }
+})();
+</script>
+</body>
+</html>
