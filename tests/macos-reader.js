@@ -1,12 +1,14 @@
 window.addEventListener("load", async () => {
   const report = value => window.webkit.messageHandlers.report.postMessage(value);
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-  async function until(predicate, message) {
-    for (let i = 0; i < 100; i++) {
+  const waitTimeoutMs = 20000;
+  async function until(predicate, message, timeoutMs = waitTimeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
       if (predicate()) return;
+      if (Date.now() >= deadline) throw new Error(message);
       await delay(50);
     }
-    throw new Error(message);
   }
 
   try {
@@ -151,6 +153,16 @@ window.addEventListener("load", async () => {
     const readerFrame = () => [...document.querySelectorAll("#viewer iframe")].find(
       frame => frame.contentDocument?.body?.textContent.trim().length > 10);
     await until(readerFrame, "no text in imported EPUB");
+    // Wait for the rendered handler and background pagination pass to settle.
+    // A late relocation clears the annotation bar, so selecting before then can
+    // lose the toolbar even though selection itself works.
+    await until(() => {
+      const frame = readerFrame();
+      const footLeft = document.getElementById("footLeft")?.textContent ?? "";
+      return document.getElementById("readerLoading")?.hidden === true &&
+        frame?.contentDocument?.__tvDeselectBound === true &&
+        /^\d+\/\d+$/.test(footLeft);
+    }, "imported EPUB reader not ready");
     const page = readerFrame().contentDocument;
     const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
     let selected;

@@ -51,5 +51,5 @@ window.contentView = view
 window.alphaValue = 0.01
 window.orderBack(nil)
 view.load(URLRequest(url: URL(string: "tauri://localhost/index.html")!))
-DispatchQueue.main.asyncAfter(deadline: .now() + 40) { print("WKWebView timed out"); exit(2) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 90) { print("WKWebView timed out"); exit(2) }
 app.run()
