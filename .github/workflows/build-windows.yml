@@ -45,6 +45,9 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri NSIS installer
+        env:
+          TAURIVIEW_GDRIVE_CLIENT_ID: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_ID }}
+          TAURIVIEW_GDRIVE_CLIENT_SECRET: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_SECRET }}
         run: npx tauri build --bundles nsis
 
       - name: Upload Windows installer artifact

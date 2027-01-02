@@ -64,11 +64,14 @@ pub struct ResolvedOAuthClient {
 }
 
 /// Compile-time built-in OAuth Client (injected via CI env vars; empty in source repo).
-pub fn builtin_oauth_client() -> Option<ResolvedOAuthClient> {
-    let id = option_env!("TAURIVIEW_GDRIVE_CLIENT_ID")
+fn parse_builtin_oauth_client(
+    client_id: Option<&str>,
+    client_secret: Option<&str>,
+) -> Option<ResolvedOAuthClient> {
+    let id = client_id
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
-    let secret = option_env!("TAURIVIEW_GDRIVE_CLIENT_SECRET")
+    let secret = client_secret
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
@@ -76,6 +79,13 @@ pub fn builtin_oauth_client() -> Option<ResolvedOAuthClient> {
         client_id: id.to_string(),
         client_secret: secret,
     })
+}
+
+pub fn builtin_oauth_client() -> Option<ResolvedOAuthClient> {
+    parse_builtin_oauth_client(
+        option_env!("TAURIVIEW_GDRIVE_CLIENT_ID"),
+        option_env!("TAURIVIEW_GDRIVE_CLIENT_SECRET"),
+    )
 }
 
 pub fn resolve_oauth_client(
@@ -731,4 +741,26 @@ async fn send_http_response(
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_client_treats_empty_or_whitespace_env_as_unconfigured() {
+        assert!(parse_builtin_oauth_client(None, None).is_none());
+        assert!(parse_builtin_oauth_client(Some(""), Some("")).is_none());
+        assert!(parse_builtin_oauth_client(Some(" \t\n"), Some("secret")).is_none());
+
+        let id_only = parse_builtin_oauth_client(Some(" client-id "), Some("   "))
+            .expect("non-empty client id should configure the builtin client");
+        assert_eq!(id_only.client_id, "client-id");
+        assert_eq!(id_only.client_secret, None);
+
+        let full = parse_builtin_oauth_client(Some(" client-id "), Some(" secret "))
+            .expect("non-empty client id should configure the builtin client");
+        assert_eq!(full.client_id, "client-id");
+        assert_eq!(full.client_secret.as_deref(), Some("secret"));
+    }
 }

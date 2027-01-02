@@ -10,6 +10,10 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 
 `npm run tauri dev` 启动当前平台的桌面应用。通用配置和文件关联在 `src-tauri/tauri.conf.json`，平台差异在同目录的 `tauri.windows.conf.json` 和 `tauri.macos.conf.json`。修改窗口尺寸时需同步两个窗口配置，平台配置中的数组会替换通用数组。词典资源共用，CUDA 语音资源和 NSIS 钩子只进入 Windows 构建。
 
+## 官方 Google Drive 登录凭据
+
+macOS 与 Windows 打包工作流会在构建时把 GitHub Actions Secrets `TAURIVIEW_GDRIVE_CLIENT_ID` 和 `TAURIVIEW_GDRIVE_CLIENT_SECRET` 透传给 Rust 编译，通过 `option_env!` 写入内置 Google OAuth Client。本地构建可在编译 Tauri 前设置同名环境变量。未设置、为空或仅含空白字符时视为未配置，编译与运行不受影响，云同步设置页会回退到「高级：自定义 OAuth Client」的 BYO 模式。凭据只应保存在 Secrets 或本机构建环境中，不要写入仓库、命令行参数或日志；完整 OAuth 配置见 [Google Drive 同步](google-drive-sync.md)。
+
 ## macOS
 
 安装 Xcode 命令行工具并确保可运行 Swift。当前配置的最低系统版本为 macOS 13，实际兼容性还取决于系统 WebKit。默认按当前 Mac 的 CPU 架构构建，Apple Silicon 生成 arm64 版本。
