@@ -846,3 +846,39 @@ test("macOS UI polish contracts hold for highlight clicks, drawer dismissal, car
   // Goal week strip does not duplicate weekday labels inside the status dot
   assert.match(mainTs, /dot\.textContent = ok \? "✓" : "";/);
 });
+
+test("openBook does not debounce explicit startCfi jumps within 500ms", async () => {
+  const startCfis = [];
+  const context = mainContext({
+    listBooks: () => [{ id: "a", kind: "epub", title: "Sherlock" }],
+    fileSignature: async () => "sig-a",
+    runBackgroundRelocation: async () => {},
+    openEpub: async (_mount, _bytes, opts) => {
+      startCfis.push(opts.startCfi);
+      return { destroy() {}, toc: async () => [] };
+    },
+  });
+  await context.openBook("a");
+  // Accidental duplicate open without startCfi within 500ms is debounced.
+  await context.openBook("a");
+  // Explicit startCfi navigation immediately after opening must not be dropped.
+  const target = "epubcfi(/6/6!/4/2[a-scandal-in-bohemia]/4/6/1:1116)";
+  await context.openBook("a", target);
+  assert.deepEqual(startCfis, [undefined, target]);
+});
+
+test("epub rendered handler only references bindings declared before rendition.on('rendered')", () => {
+  const epubTs = read("src/shared/reader/epub.ts");
+  const renderedIdx = epubTs.indexOf('rendition.on("rendered"');
+  assert.ok(renderedIdx > 0, "rendered handler must exist in epub.ts");
+  for (const decl of [
+    "let onWheel:",
+    "let listenCfi:",
+    "let listenEl:",
+    "let paintListen:",
+    "let reportSelection:",
+  ]) {
+    const idx = epubTs.indexOf(decl);
+    assert.ok(idx > 0 && idx < renderedIdx, `${decl} must be declared before rendition.on("rendered") to avoid TDZ on startCfi reopen`);
+  }
+});

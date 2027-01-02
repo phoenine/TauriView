@@ -6,7 +6,10 @@ window.addEventListener("load", async () => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (predicate()) return;
-      if (Date.now() >= deadline) throw new Error(message);
+      if (Date.now() >= deadline) {
+        const text = typeof message === "function" ? message() : message;
+        throw new Error(text);
+      }
       await delay(50);
     }
   }
@@ -257,10 +260,35 @@ window.addEventListener("load", async () => {
       }
       return null;
     };
+    const describeReaderState = () => {
+      const frames = [...document.querySelectorAll("#viewer iframe")].map((f, idx) => {
+        const d = f.contentDocument;
+        const ps = d ? [...d.querySelectorAll("p")] : [];
+        const matchP = ps.some(n => n.firstChild?.nodeType === 3 && n.firstChild.textContent.trim().length >= 15);
+        return {
+          idx,
+          pCount: ps.length,
+          matchP,
+          deselectBound: Boolean(d?.__tvDeselectBound),
+          linkBound: Boolean(d?.__tvLinkBound),
+          text: d?.body?.textContent?.trim().slice(0, 60) ?? "",
+        };
+      });
+      return JSON.stringify({
+        readerHidden: document.getElementById("readerView")?.hidden ?? null,
+        loadingHidden: document.getElementById("readerLoading")?.hidden ?? null,
+        footLeft: document.getElementById("footLeft")?.textContent ?? "",
+        footCenter: document.getElementById("footCenter")?.textContent ?? "",
+        frames,
+      });
+    };
     await until(() => {
       const f = bodyTextNode();
-      return Boolean(f) && document.getElementById("readerLoading")?.hidden === true && f.doc.__tvDeselectBound === true;
-    }, "no paragraph text in reopened chapter");
+      return Boolean(f) &&
+        document.getElementById("readerLoading")?.hidden === true &&
+        f.doc.__tvDeselectBound === true &&
+        f.doc.__tvLinkBound === true;
+    }, () => `reopened chapter not ready (paragraph/loading/iframe handlers): ${describeReaderState()}`);
     const found = bodyTextNode();
     const hlRange = found.doc.createRange();
     hlRange.setStart(found.text, 0);
