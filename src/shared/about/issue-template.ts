@@ -49,7 +49,16 @@ export function isAllowedAboutUrl(raw: string): boolean {
     if (u.protocol !== "https:") return false;
     if (u.hostname !== "github.com") return false;
     if (u.port !== "" || u.username !== "" || u.password !== "") return false;
-    if (u.pathname.split("/").includes("..")) return false;
+    const lowerPath = u.pathname.toLowerCase();
+    if (
+      u.pathname.split("/").includes("..") ||
+      u.pathname.includes("\\") ||
+      lowerPath.includes("%2e") ||
+      lowerPath.includes("%2f") ||
+      lowerPath.includes("%5c")
+    ) {
+      return false;
+    }
     return (
       u.pathname === "/phoenine/TauriView" ||
       u.pathname.startsWith("/phoenine/TauriView/")
@@ -84,10 +93,11 @@ export function compareSemVer(a: string, b: string): number {
   const parse = (raw: string) => {
     const stripped = raw.trim().replace(/^v/i, "").split("+")[0];
     const [core, pre] = stripped.split("-", 2);
-    const nums = core.split(".").map((n) => Number.parseInt(n, 10));
-    if (nums.length === 0 || nums.length > 3 || nums.some((n) => Number.isNaN(n) || n < 0)) {
+    const parts = core.split(".");
+    if (parts.length === 0 || parts.length > 3 || parts.some((n) => !/^\d+$/.test(n))) {
       return null;
     }
+    const nums = parts.map((n) => Number.parseInt(n, 10));
     return {
       major: nums[0] ?? 0,
       minor: nums[1] ?? 0,

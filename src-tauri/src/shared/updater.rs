@@ -208,6 +208,7 @@ pub async fn check_github_release(
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
 

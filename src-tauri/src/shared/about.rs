@@ -46,7 +46,13 @@ pub fn validate_about_url(raw: &str) -> Result<Url, String> {
         return Err("目标地址不得包含用户凭据".to_string());
     }
     let path = url.path();
-    if path.split('/').any(|seg| seg == "..") {
+    let lower_path = path.to_ascii_lowercase();
+    if path.split('/').any(|seg| seg == "..")
+        || path.contains('\\')
+        || lower_path.contains("%2e")
+        || lower_path.contains("%2f")
+        || lower_path.contains("%5c")
+    {
         return Err("目标路径包含非法跳转".to_string());
     }
     let allowed = path == ALLOWED_REPO_PATH || path.starts_with(ALLOWED_REPO_PREFIX);
@@ -129,6 +135,9 @@ mod tests {
             "https://evil.example.com/phoenine/TauriView",
             "https://user:pass@github.com/phoenine/TauriView",
             "https://github.com:8443/phoenine/TauriView",
+            "https://github.com/phoenine/TauriView/%2e%2e%2f%2e%2e%2fsettings",
+            "https://github.com/phoenine/TauriView/%2E%2E/other",
+            "https://github.com/phoenine/TauriView/%5c..%5csettings",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "",

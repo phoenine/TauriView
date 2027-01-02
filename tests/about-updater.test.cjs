@@ -68,6 +68,9 @@ test("isAllowedAboutUrl enforces strict GitHub repository allowlist", () => {
     "https://evil.example/phoenine/TauriView",
     "https://user:pass@github.com/phoenine/TauriView",
     "https://github.com:8443/phoenine/TauriView",
+    "https://github.com/phoenine/TauriView/%2e%2e%2f%2e%2e%2fsettings",
+    "https://github.com/phoenine/TauriView/%2E%2E/other",
+    "https://github.com/phoenine/TauriView/%5c..%5csettings",
     "file:///etc/passwd",
     "javascript:alert(1)",
     "",
@@ -100,6 +103,9 @@ test("compareSemVer handles prefixes, multi-digit segments, and prereleases", ()
   assert.equal(about.compareSemVer("0.2.0-beta.10", "0.2.0-beta.2"), 1);
   assert.equal(about.compareSemVer("0.2.0", "v0.2.0"), 0);
   assert.equal(about.compareSemVer("0.1.0", "0.2.0"), -1);
+  assert.equal(about.compareSemVer("1abc", "0.1.0"), 0);
+  assert.equal(about.compareSemVer("0.2x.0", "0.1.0"), 0);
+  assert.equal(about.compareSemVer("0.1.0.1", "0.1.0"), 0);
 });
 
 test("build-latest-json.mjs merges macOS and Windows signed artifacts cleanly", () => {
@@ -315,6 +321,64 @@ test("updater auto mode streams progress and flushes storage strictly before ins
       sequence.push("prepare:flushStorage");
     });
     assert.deepEqual(sequence, ["prepare:flushStorage", "updater:install", "process:relaunch"]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("updater aborts install and relaunch when flushStorage throws before restart", async () => {
+  let installed = false;
+  let relaunched = false;
+  const { updater, cleanup } = createUpdaterHarness({
+    runtimeInfo: {
+      version: "0.1.0",
+      os: "windows",
+      osVersion: "Windows",
+      arch: "x86_64",
+      osLabel: "Windows (x64 / x86_64)",
+      engine: "WebView2",
+      assetPlatform: "windows-x64",
+      repoUrl: "https://github.com/phoenine/TauriView",
+      updaterMode: "auto",
+      updaterReason: null,
+      updaterHint: null,
+    },
+    invokeImpl: async () => {
+      throw new Error("unexpected fallback");
+    },
+    updaterCheckImpl: async () => ({
+      version: "0.2.0",
+      date: "2026-12-28T08:00:00Z",
+      body: "- 安全更新",
+      async download(onEvent) {
+        onEvent({ event: "Started", data: { contentLength: 100 } });
+        onEvent({ event: "Progress", data: { chunkLength: 100 } });
+        onEvent({ event: "Finished" });
+      },
+      async install() {
+        installed = true;
+      },
+      async close() {},
+    }),
+    relaunchImpl: async () => {
+      relaunched = true;
+    },
+  });
+
+  try {
+    await updater.checkForUpdates({ force: true });
+    await updater.startUpdateDownload();
+    assert.equal(updater.getUpdateSnapshot().kind, "ready");
+
+    await updater.applyReadyUpdate(async () => {
+      throw new Error("disk flush failed");
+    });
+    assert.equal(installed, false);
+    assert.equal(relaunched, false);
+    const snap = updater.getUpdateSnapshot();
+    assert.equal(snap.kind, "error");
+    assert.equal(snap.isApplying, false);
+    assert.match(snap.errorMessage || "", /disk flush failed/);
   } finally {
     cleanup();
   }

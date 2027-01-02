@@ -82,9 +82,12 @@ impl PlatformSystemBridge for MacOsSystemBridge {
     fn check_in_place_update(&self) -> InPlaceUpdateCheck {
         let Ok(exe) = std::env::current_exe() else {
             return InPlaceUpdateCheck {
-                supported: true,
-                reason: None,
-                message: None,
+                supported: false,
+                reason: Some("unknown_exe_path".to_string()),
+                message: Some(
+                    "无法确认当前应用安装路径，暂不支持原地自动更新，请前往 GitHub 手动下载安装包。"
+                        .to_string(),
+                ),
             };
         };
         let exe_str = exe.to_string_lossy();

@@ -1,6 +1,6 @@
 import type { DesktopPlatform } from "../contracts";
 import { createListening } from "./listening";
-import "./settings-mac.css";
+import settingsMacCss from "./settings-mac.css?inline";
 
 // 大小写、空格和反斜杠都可能区分不同文件。
 function sourceKey(path: string): string {
@@ -15,6 +15,12 @@ export const macos: DesktopPlatform = {
 
   bindWindow({ getWindow, beforeClose, fullscreenChanged }) {
     document.documentElement.dataset.platform = "macos";
+    if (!document.getElementById("tauriview-mac-settings")) {
+      const style = document.createElement("style");
+      style.id = "tauriview-mac-settings";
+      style.textContent = settingsMacCss;
+      document.head.appendChild(style);
+    }
     const hint = document.getElementById("noteMarkdownHint");
     if (hint) hint.textContent = hint.textContent?.replace("Ctrl+Enter", "⌘Enter") ?? "";
     void getWindow().then(async win => {
