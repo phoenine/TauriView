@@ -62,17 +62,35 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             local_speech::speech_models,
             #[cfg(target_os = "macos")]
+            local_speech::speech_voices,
+            #[cfg(target_os = "macos")]
             local_speech::speech_wav,
             #[cfg(target_os = "macos")]
             local_speech::speech_cache,
             #[cfg(target_os = "macos")]
+            platform::speech_secrets::speech_api_key_get,
+            #[cfg(target_os = "macos")]
+            platform::speech_secrets::speech_api_key_set,
+            #[cfg(target_os = "macos")]
+            platform::speech_secrets::speech_api_key_delete,
+            #[cfg(target_os = "macos")]
             platform::cosy::cosy_available,
             #[cfg(target_os = "macos")]
-            platform::cosy::cosy_project,
+            platform::cosy::cosy_status,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_select_model_dir,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_clear_model_dir,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_pick_reference_audio,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_import_voice,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_download_start,
+            #[cfg(target_os = "macos")]
+            platform::cosy::cosy_download_cancel,
             #[cfg(target_os = "macos")]
             platform::cosy::cosy_start,
-            #[cfg(target_os = "macos")]
-            platform::cosy::cosy_forget,
             platform::list_fonts,
             platform::set_fullscreen_mode,
             #[cfg(not(target_os = "macos"))]

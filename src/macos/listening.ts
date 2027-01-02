@@ -2,10 +2,12 @@ import type { ListeningContext, ListeningController } from "../contracts";
 import type { EpubHandle } from "../shared/reader/theme";
 import type { SpeechChapter } from "../shared/listening/types";
 import { SpeechQueue } from "../shared/listening/speech-queue";
+import { VOICE_KEY } from "./speech-config";
 import { speechSettings } from "./speech-settings";
+import { AUTO_SYSTEM_VOICE_LABEL, audioMimeType, groupSystemVoices } from "./system-voices";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const voiceKey = "tauriview.mac.voice";
+const voiceKey = VOICE_KEY;
 
 export function createListening({ current, settings }: ListeningContext): ListeningController {
   const options = speechSettings(stop, preview);
@@ -23,8 +25,13 @@ export function createListening({ current, settings }: ListeningContext): Listen
   slider.setAttribute("aria-label", "朗读段落");
   const voices = () => synth?.getVoices().filter(v => v.localService) ?? [];
   function fillVoices() {
-    voice.replaceChildren(new Option("自动匹配语言", ""));
-    for (const v of voices()) voice.add(new Option(`${v.name} · ${v.lang}`, v.voiceURI));
+    voice.replaceChildren(new Option(AUTO_SYSTEM_VOICE_LABEL, ""));
+    for (const group of groupSystemVoices(voices())) {
+      const optgroup = document.createElement("optgroup");
+      optgroup.label = group.label;
+      for (const item of group.voices) optgroup.append(new Option(item.label, item.value));
+      voice.append(optgroup);
+    }
     voice.value = localStorage.getItem(voiceKey) || "";
     if (voice.selectedIndex < 0) voice.selectedIndex = 0;
   }
@@ -51,7 +58,7 @@ export function createListening({ current, settings }: ListeningContext): Listen
       ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
       : '<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg>';
     $("listenBtn").classList.toggle("on", playing);
-    $("listenTitle").textContent = chapter?.label || (options.system() ? "系统朗读" : "本机听书");
+    $("listenTitle").textContent = chapter?.label || (options.system() ? "系统朗读" : "听书");
     $("listenStatus").textContent = message ?? (playing ? "正在朗读" : "已暂停");
     $("listenQuote").textContent = chapter?.segments[index]?.text ?? "";
     $("listenTime").textContent = total ? `${index + 1} / ${total} 段` : "";
@@ -147,11 +154,11 @@ export function createListening({ current, settings }: ListeningContext): Listen
       } else {
         const bytes = sample ? await options.generate(text, true) : await queue.get(chapter!.segments, index);
         if (!valid()) return;
-        source = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+        source = URL.createObjectURL(new Blob([bytes], { type: audioMimeType(bytes) }));
         const clip = audio = new Audio(source);
         clip.playbackRate = Number(speed.value);
         clip.onended = end;
-        clip.onerror = () => fail("无法播放本地音频，请检查语音服务返回的 WAV 格式。");
+        clip.onerror = () => fail("无法播放音频，请检查语音服务返回的格式。");
         await clip.play();
         if (!valid()) return;
       }

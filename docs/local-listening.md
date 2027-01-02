@@ -2,21 +2,17 @@
 
 ## macOS
 
-打开「设置 → 听书」。系统语音可直接使用，仍支持语言自动匹配；选择 CosyVoice 或自定义服务后可以检测连接、试听和预加载。CosyVoice 预设专门适配现有的 MLX 轻声女声工程，应用不附带语音权重、参考音频、Python 或 ffmpeg。
+打开「设置 → 听书」。顶层「语音引擎」平级提供三项：
 
-首次使用时选择包含以下文件的可信工程根目录。阅读器会使用工程的 `.venv/bin/python` 执行 `outputs/try-soft-voice.py --serve`，音色由工程的 `runtime/soft-voice/轻声女声-参考片段.wav` 和脚本配置决定。脚本变更后需重新选择。首次加载可能需要几十秒。也可以自行启动服务，此时不必授权工程，阅读器不会结束外部启动的进程。
+1. **CosyVoice 3（默认）**：Apple Silicon Mac 的离线语音。复用现有 `mlx-audio-plus` 工程的 `.venv/bin/python` 与模型权重（自动检测工程、应用默认模型目录、`~/.lmstudio/models/mlx-community/Fun-CosyVoice3-0.5B-2512-8bit` 与 HF 缓存），不另建独立工程。未检测到模型时提供「选择模型文件夹…」（也可选 `mlx-audio-plus` 工程目录）与「下载模型」（支持 Range 断点续传、取消与 SHA-256 校验）。推理脚本随仓库内置于 `resources/tts/cosy_server.py`，在 `http://127.0.0.1:7861/v1` 按需启动，一次加载模型后按 `voice` 动态切换参考音频：
+   - 内置参考音色 `references/Serena.wav`、`Uncle_Fu.wav`、`Fairy.wav`。
+   - 扫描工程 `runtime/*/voice.json` 及其参考音频，并兼容无 `voice.json` 的旧目录（仅匹配 `reference.wav`、`*参考*.wav`、`zero_shot_prompt.wav`）；严格过滤试听输出 WAV、`output(s)`/`test(s)` 目录与失效引用。
+   - 「导入音色…」把参考音频与 `voice.json` 写入应用数据目录 `tts/voices/`，立即出现在下拉列表并可持久化选中。每个音色的参考音频内容、逐字稿与语速计算指纹并计入缓存键，修改同名参考音频不会串音。
+   - 仍兼容自行启动的原 `try-soft-voice.py` 服务：发送 `cosyvoice3` 遇到 422 时自动回退 `cosyvoice3-soft`，默认音色 `soft` 可用。
+2. **自定义 TTS**：支持本机回环（`http://`/`https://`，允许 `127.0.0.1`、`localhost`、`[::1]`）与云端加密接口（仅限 `https://`），禁止 `file://`、URL 内嵌凭据、查询参数与误填 `/audio/speech`。可选 API Key 发送 `Authorization: Bearer`，优先保存到 macOS 钥匙串，读写失败时回退到本机存储；缓存键不含密钥。点击「检测连接」后探测 `GET /models` 及 `GET /audio/voices` → `/voices` →（仅本机）`/healthz`，兼容字符串数组、`{"voices":[...]}`、`{"data":[...]}` 等返回；有列表时下拉可选且可编辑，无列表（或 `/models` 404 等）平滑退化为手动填写模型与音色 ID。合成请求默认 `response_format=wav`，播放兼容 WAV、MP3、OGG、FLAC、M4A 及无头 PCM16（自动封装为 WAV）。错误区分 401/403（检查 API Key）、服务未连接、超时、400/422 参数或音色不匹配，可手动「改用系统语音」。
+3. **macOS 系统语音**：免下载、零占用。保留 `tauriview.mac.voice` 持久化与语言自动匹配，音色列表清洗后按「中文（常用）/ 英语（常用）/ 其他语言与系统音效」分组。
 
-| 项目 | CosyVoice 3 预设 |
-| --- | --- |
-| 基础地址 | `http://127.0.0.1:7861/v1` |
-| 模型与音色 | `cosyvoice3-soft` 和 `soft` |
-| 检测 | `GET /models` |
-| 合成 | `POST /audio/speech`，发送 `model`、`voice`、`input`、`response_format=wav` |
-| 速度 | 1× 沿用服务合成语速，播放器倍速在此基础上调整 |
-
-使用不同端口或其他本机音色时，选择「自定义本机 TTS」，填写基础地址及对应标识。仅支持 localhost、127.0.0.1 或 [::1] 上的无密钥服务。不支持模型列表时可直接输入模型并试听。服务不可用时会提示重试，可以手动切换到系统语音。
-
-朗读时默认提前合成三段。音频缓存单独存放在应用缓存目录的 `local-speech-v1` 中，上限 256 MB，按写入时间淘汰。缓存包含能听到正文的 WAV 文件，关闭「保存在本机」后新的朗读跳过磁盘缓存，已有文件可以点击「清理缓存」移除。试听不写入缓存。系统语音不使用音频缓存。自行更换同名音色后，建议先清理缓存。
+朗读速度由播放器倍速控制（0.8×–2.0×），1× 保留服务合成语速。朗读时默认提前合成三段。音频缓存单独存放在应用缓存目录的 `local-speech-v1` 中，上限 256 MB，按写入时间淘汰。缓存包含能听到正文的音频文件，关闭「保存在本机」后新的朗读跳过磁盘缓存，已有文件可以点击「清理缓存」移除。试听不写入缓存。系统语音不使用音频缓存。自行更换同名音色后，建议先清理缓存。
 
 ## Windows 语音组件
 
@@ -55,6 +51,8 @@ Python 工作进程通过 JSON-lines 通信，日志使用 stderr，与协议分
 
 ## 验证
 
+- `node --test tests/macos-listening.test.cjs`：macOS 引擎迁移与默认值、自定义 TTS 地址校验/探测兜底/错误态、Keychain 与本地回退、系统语音分组、音频 MIME 与设置页结构。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`：macOS 音色扫描过滤、内容指纹、导入音色、模型目录校验、云端 HTTPS/API Key/音色解析与 PCM 封装。
 - `python tests/listening.test.py`：队列优先级、定位、缓存复用、重启恢复、坏音频拒绝、下载续传/校验、音量增益与峰值约束。
 - `node tests/listening-browser.cjs`：真实 EPUB 选区与 CFI、同文不同位置、等待与播放状态、独立阅读进度、控件与深浅色截图；生成队列用确定性响应，另检查真实 WAV 解码。
 - `node tests/listening-bridge.cjs`：实际 Vite → Python 协议、默认路径、不加载 GPU 的状态查询、Origin 与非法操作拒绝。

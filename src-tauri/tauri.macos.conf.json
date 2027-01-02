@@ -29,6 +29,13 @@
     ]
   },
   "bundle": {
+    "resources": {
+      "../resources/tts/cosy_server.py": "tts/cosy_server.py",
+      "../resources/tts/cosyvoice3-manifest.json": "tts/cosyvoice3-manifest.json",
+      "../resources/tts/references/Serena.wav": "tts/references/Serena.wav",
+      "../resources/tts/references/Uncle_Fu.wav": "tts/references/Uncle_Fu.wav",
+      "../resources/tts/references/Fairy.wav": "tts/references/Fairy.wav"
+    },
     "targets": [
       "app",
       "dmg"

@@ -1,0 +1,45 @@
+{
+  "model": {
+    "repo": "mlx-community/Fun-CosyVoice3-0.5B-2512-8bit",
+    "revision": "177baf277ac75e04e810f7db7f0d9c0ce5a17854",
+    "dir": "Fun-CosyVoice3-0.5B-2512-8bit",
+    "files": [
+      {
+        "path": "config.json",
+        "size": 1505,
+        "sha256": "246f963c180f8049933660555ed723a53a5e43eb8a7c53b3ca1d00e3a1d5aae7"
+      },
+      {
+        "path": "model.safetensors",
+        "size": 1396984202,
+        "sha256": "3852566b9d43eb9227e73998c289e90ce124869c5f9a3ec555b3942a8388d9e6"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 10523354,
+        "sha256": "5e3855f008ece7e02f09bad5c0aa492cd1594529a796b80193f4ef640200e58b"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 973,
+        "sha256": "46a369aa40642d4be780e4842ea299e08764ff8edc64c2ad7738e04d94a51637"
+      }
+    ]
+  },
+  "tokenizer": {
+    "repo": "mlx-community/S3TokenizerV3",
+    "revision": "b143914b3e912278104824da706edc9c2d317c4e",
+    "files": [
+      {
+        "path": "config.json",
+        "size": 174,
+        "sha256": "355c1cc1337107c89c786d7c2675d7a30322b204456f1a273acc037e291111cc"
+      },
+      {
+        "path": "model.safetensors",
+        "size": 968059321,
+        "sha256": "ee05a65d4472f089d55b5dfcd9e19f42e3245f4f19d612b90c04cb051a80105e"
+      }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 pub mod cosy;
 pub mod drive_sync_bridge;
+pub mod speech_secrets;
 pub mod system_bridge;
 
 use std::ffi::c_void;

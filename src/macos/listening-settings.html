@@ -1,63 +1,104 @@
-<p class="sp-note">从当前段落或选中文字开始听，按书保存位置。正文只发往本机所选的语音引擎。</p>
+<p class="sp-note">从当前段落或选中文字开始听，按书保存位置。</p>
+
 <div class="sp-group">
   <div class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macEngine">语音引擎</label>
       <div class="sp-desc" id="macEngineHint"></div>
     </div>
-    <select id="macEngine" class="sp-select">
-      <option value="cosy">CosyVoice 3 · MLX</option>
+    <select id="macEngine" class="sp-select" aria-describedby="macEngineHint">
+      <option value="cosy">CosyVoice 3（默认）</option>
+      <option value="custom">自定义 TTS</option>
       <option value="system">macOS 系统语音</option>
-      <option value="custom">自定义本机 TTS</option>
     </select>
   </div>
-  <div id="macSystemVoice" class="sp-row">
+  <div id="macSystemVoice" class="sp-row" hidden>
     <div class="sp-text">
       <label class="sp-label" for="setTtsVoice">音色</label>
-      <div class="sp-desc">可在 macOS 系统设置中添加本机声音。</div>
+      <div class="sp-desc">可在系统设置中添加增强版声音。</div>
     </div>
     <select id="setTtsVoice" class="sp-select"></select>
   </div>
 </div>
-<div id="macSpeechService" class="sp-group" hidden>
+
+<div id="macCosyCard" class="sp-group" hidden>
+  <div id="macCosySetupRow" class="sp-row" hidden></div>
+  <div id="macCosyVoiceRow" class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macCosyVoice">音色</label>
+      <div class="sp-desc" id="macCosyVoiceDesc"></div>
+    </div>
+    <div class="mac-speech-actions">
+      <select id="macCosyVoice" class="sp-select"></select>
+      <button class="sp-btn" type="button" id="macCosyImport">导入音色…</button>
+    </div>
+  </div>
+  <div id="macCosyModelRow" class="sp-row">
+    <div class="sp-text">
+      <div class="sp-label">模型位置</div>
+      <div class="sp-desc" id="macCosyModelDesc"></div>
+    </div>
+    <div class="mac-speech-actions">
+      <button class="sp-btn" type="button" id="macCosyAudit">音色详情</button>
+      <button class="sp-btn" type="button" id="macCosyChangeFolder">更换文件夹…</button>
+    </div>
+  </div>
+</div>
+
+<div id="macCustomCard" class="sp-group" hidden>
   <div id="macSpeechBaseRow" class="sp-row">
     <div class="sp-text">
-      <label class="sp-label" for="macSpeechBase">接口地址</label>
-      <div class="sp-desc">支持本机的 /audio/speech 接口，返回 WAV 音频。</div>
+      <label class="sp-label" for="macSpeechBase">
+        <span>接口地址</span>
+        <span class="mac-pill" id="macCustomConnPill" hidden></span>
+      </label>
+      <div class="sp-desc" id="macSpeechBaseHint">支持本机或云端 /audio/speech 接口。</div>
     </div>
-    <input class="sp-input" id="macSpeechBase" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7861/v1" />
+    <div class="mac-speech-actions">
+      <input class="sp-input mac-mono" id="macSpeechBase" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7861/v1 或 https://..." />
+      <button class="sp-btn" type="button" id="macSpeechCheck">检测连接</button>
+    </div>
+  </div>
+  <div id="macSpeechKeyRow" class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macSpeechKey">API Key</label>
+      <div class="sp-desc">云端服务填写密钥，本机服务留空。</div>
+    </div>
+    <input class="sp-input mac-mono" id="macSpeechKey" type="password" autocomplete="off" placeholder="本机服务可留空" />
   </div>
   <div id="macSpeechModelRow" class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macSpeechModel">语音模型</label>
-      <div class="sp-desc" id="macSpeechModelHint"></div>
+      <div class="sp-desc" id="macSpeechModelHint">检测后自动识别，也可手动输入。</div>
     </div>
-    <input class="sp-input" id="macSpeechModel" list="macModelOptions" placeholder="输入模型 ID" spellcheck="false" autocomplete="off" />
-    <datalist id="macModelOptions"></datalist>
+    <div class="mac-combo-wrap" id="macModelCombo">
+      <div class="mac-combo-box no-list" id="macModelComboBox">
+        <input class="sp-input mac-mono" id="macSpeechModel" placeholder="输入或选择模型 ID" spellcheck="false" autocomplete="off" />
+        <button class="mac-combo-toggle" id="macModelToggle" type="button" aria-label="展开模型列表" hidden>▾</button>
+      </div>
+      <div class="mac-combo-menu" id="macModelMenu" hidden></div>
+    </div>
   </div>
   <div class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macSpeechVoice">音色</label>
-      <div class="sp-desc" id="macSpeechVoiceHint"></div>
+      <div class="sp-desc" id="macSpeechVoiceHint">支持自动探测，未提供列表时手动填写。</div>
     </div>
-    <input class="sp-input" id="macSpeechVoice" placeholder="输入音色 ID" spellcheck="false" autocomplete="off" />
-  </div>
-  <div id="macProjectRow" class="sp-row">
-    <div class="sp-text">
-      <div class="sp-label">本地工程</div>
-      <div class="sp-desc" id="macProjectHint"></div>
-    </div>
-    <div class="mac-speech-actions">
-      <button class="sp-btn" type="button" id="macForget" hidden>取消授权</button>
-      <button class="sp-btn" type="button" id="macProject">选择工程并启动</button>
+    <div class="mac-combo-wrap" id="macVoiceCombo">
+      <div class="mac-combo-box no-list" id="macVoiceComboBox">
+        <input class="sp-input" id="macSpeechVoice" placeholder="输入或选择音色 ID" spellcheck="false" autocomplete="off" />
+        <button class="mac-combo-toggle" id="macVoiceToggle" type="button" aria-label="展开音色列表" hidden>▾</button>
+      </div>
+      <div class="mac-combo-menu" id="macVoiceMenu" hidden></div>
     </div>
   </div>
 </div>
+
 <div class="sp-group">
   <div class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macSpeechRate">朗读速度</label>
-      <div class="sp-desc">1× 保留音色原有的语速。</div>
+      <div class="sp-desc">1× 保留音色原速。</div>
     </div>
     <select id="macSpeechRate" class="sp-select"></select>
   </div>
@@ -67,20 +108,23 @@
       <div class="sp-desc" role="status" id="macSpeechStatus"></div>
     </div>
     <div class="mac-speech-actions">
-      <button class="sp-btn" type="button" id="macSpeechCheck">检测连接</button>
+      <button class="sp-btn subtle-link" type="button" id="macFallbackSystem" hidden>改用系统语音</button>
       <button class="sp-btn" type="button" id="macSpeechPreview">试听</button>
     </div>
   </div>
 </div>
+
 <div id="macQueueSettings" class="sp-group" hidden>
   <div class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macPreload">音频预加载</label>
-      <div class="sp-desc">播放时依次准备后续段落，减少等待。</div>
+      <div class="sp-desc">提前准备后续段落。</div>
     </div>
     <select id="macPreload" class="sp-select">
-      <option value="0">关闭</option><option value="1">提前 1 段</option>
-      <option value="2">提前 2 段</option><option value="3">提前 3 段</option>
+      <option value="0">关闭</option>
+      <option value="1">提前 1 段</option>
+      <option value="2">提前 2 段</option>
+      <option value="3">提前 3 段</option>
     </select>
   </div>
   <div class="sp-row">
@@ -89,8 +133,62 @@
       <div class="sp-desc" id="macCacheSize"></div>
     </div>
     <div class="mac-speech-actions">
-      <label><input type="checkbox" id="macPersist" /> 保存在本机</label>
+      <span class="mac-cache-toggle-label">保存在本机</span>
+      <button class="sp-switch" type="button" id="macPersist" aria-pressed="true" aria-label="保存在本机"><i></i></button>
       <button class="sp-btn" type="button" id="macClear">清理缓存</button>
+    </div>
+  </div>
+</div>
+
+<div class="mac-sheet-scrim" id="macImportVoiceSheet" hidden>
+  <div class="mac-sheet-box" role="dialog" aria-modal="true" aria-labelledby="macImportTitle">
+    <div class="mac-sheet-head">
+      <div class="mac-sheet-title" id="macImportTitle">导入参考音色</div>
+      <button class="mac-sheet-close" id="macImportClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="mac-sheet-body">
+      <div class="mac-field">
+        <label for="macImportName">音色名称</label>
+        <input id="macImportName" class="sp-input" placeholder="例如：深夜电台男声" autocomplete="off" />
+      </div>
+      <div class="mac-field">
+        <label>参考音频（3–15 秒清晰人声）</label>
+        <div class="mac-drop-zone">
+          <div>
+            <div class="mac-drop-title" id="macImportFileName">尚未选择音频</div>
+            <div class="mac-drop-meta" id="macImportFileMeta">支持 WAV / M4A / MP3 / FLAC</div>
+          </div>
+          <button class="sp-btn" id="macImportPick" type="button">选择文件</button>
+        </div>
+      </div>
+      <div class="mac-field">
+        <label for="macImportRefText">参考逐字稿（可选）</label>
+        <textarea id="macImportRefText" placeholder="填写参考录音里的内容可提升拟真度，留空也可使用。"></textarea>
+      </div>
+      <div class="sp-desc" id="macImportError" hidden></div>
+    </div>
+    <div class="mac-sheet-foot">
+      <button class="sp-btn" id="macImportCancel" type="button">取消</button>
+      <button class="sp-btn primary" id="macImportConfirm" type="button">添加</button>
+    </div>
+  </div>
+</div>
+
+<div class="mac-sheet-scrim" id="macVoiceAuditSheet" hidden>
+  <div class="mac-sheet-box mac-sheet-wide" role="dialog" aria-modal="true" aria-labelledby="macAuditTitle">
+    <div class="mac-sheet-head">
+      <div class="mac-sheet-title" id="macAuditTitle">已识别音色</div>
+      <button class="mac-sheet-close" id="macAuditClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="mac-sheet-body">
+      <div class="mac-audit-list" id="macAuditList"></div>
+    </div>
+    <div class="mac-sheet-foot mac-sheet-foot-split">
+      <button class="sp-btn danger" id="macAuditClearModel" type="button">清除模型路径</button>
+      <div class="mac-speech-actions">
+        <button class="sp-btn" id="macAuditRescan" type="button">重新扫描</button>
+        <button class="sp-btn primary" id="macAuditDone" type="button">完成</button>
+      </div>
     </div>
   </div>
 </div>

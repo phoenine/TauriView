@@ -56,6 +56,11 @@ test("desktop builds remove the unselected platform's menu, window and speech co
         "desktopChrome",
         "cosyvoice3-soft",
         "speech_wav",
+        "speech_voices",
+        "speech_api_key_get",
+        "tauriview.mac.tts.",
+        "mac-sheet-scrim",
+        "mac-combo-menu",
         "--mac-sidebar-bg",
       ]) {
         assert.equal(code.includes(marker), target === "macos", `${target}: ${marker}`);
@@ -69,7 +74,19 @@ test("desktop builds remove the unselected platform's menu, window and speech co
         assert.equal(css.includes(macCssMarker), false, `${target} css asset leaked: ${macCssMarker}`);
       }
       if (target === "windows") {
-        for (const macLeak of ["data-platform=\"macos\"", "data-platform=macos", "--mac-sidebar-bg", "tauriview-mac-settings", 'data-desktop-chrome="macos"']) {
+        for (const macLeak of [
+          "data-platform=\"macos\"",
+          "data-platform=macos",
+          "--mac-sidebar-bg",
+          "tauriview-mac-settings",
+          'data-desktop-chrome="macos"',
+          "speech_voices",
+          "speech_api_key_get",
+          "cosy_status",
+          "tauriview.mac.tts.",
+          "mac-sheet-scrim",
+          "mac-combo-menu",
+        ]) {
           assert.equal(code.includes(macLeak), false, `windows js chunk leaked: ${macLeak}`);
         }
       }

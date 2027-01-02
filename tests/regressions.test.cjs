@@ -557,7 +557,7 @@ test("migration overlay appears immediately for recovery progress and hides smoo
   assert.equal(classes.has("is-leaving"), false);
 });
 
-test("Windows installer keeps all voice assets and Mac package only shares dictionaries", () => {
+test("Windows and macOS packages keep platform-specific voice assets separated", () => {
   const base = JSON.parse(read("src-tauri/tauri.conf.json"));
   const win = JSON.parse(read("src-tauri/tauri.windows.conf.json"));
   const mac = JSON.parse(read("src-tauri/tauri.macos.conf.json"));
@@ -578,7 +578,24 @@ test("Windows installer keeps all voice assets and Mac package only shares dicti
   assert.deepEqual(mac.app.windows[0].trafficLightPosition, { x: 18, y: 20 });
   assert.ok(mac.app.windows[0].windowEffects.effects.includes("sidebar"));
   assert.equal(base.app.windows[0].decorations, false);
-  assert.deepEqual(Object.values({ ...base.bundle.resources, ...mac.bundle.resources }), ["dictionaries/"]);
+  const macResources = Object.values({ ...base.bundle.resources, ...mac.bundle.resources });
+  assert.deepEqual(macResources, [
+    "dictionaries/",
+    "tts/cosy_server.py",
+    "tts/cosyvoice3-manifest.json",
+    "tts/references/Serena.wav",
+    "tts/references/Uncle_Fu.wav",
+    "tts/references/Fairy.wav",
+  ]);
+  for (const winOnly of [
+    "tts/worker.py",
+    "tts/setup.ps1",
+    "tts/requirements.txt",
+    "tts/model.json",
+  ]) {
+    assert.ok(!macResources.includes(winOnly), `macOS bundle must not include ${winOnly}`);
+  }
+  assert.ok(!Object.values(win.bundle.resources).some((value) => value.includes("cosy_server") || value.includes("cosyvoice3")));
 });
 
 test("macOS appearance resolver, drag regions, fullscreen layering and sage theme stay consistent", () => {

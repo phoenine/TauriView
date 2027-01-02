@@ -78,10 +78,63 @@ window.addEventListener("load", async () => {
       tag(36, "data"); view.setUint32(40, buffer.byteLength-44, true);
       return buffer;
     }
+    const input = (id, value) => {
+      const element = control(id);
+      element.value = value;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    let cosyStatus = {
+      supported: true,
+      ready: true,
+      model_dir: "/tmp/Fun-CosyVoice3-0.5B-2512-8bit",
+      project_dir: "/tmp/mlx-audio-plus",
+      voices: [
+        { id: "soft", name: "轻声女声 · soft", mode: "Zero-Shot · 1.16× 原调", source: "runtime/soft-voice/轻声女声-参考片段.wav", ref_path: "/tmp/soft.wav", ref_text: "", tempo: 1.15752, fingerprint: "fp-soft" },
+        { id: "grimm", name: "格林童话 · 温柔女声 (grimm)", mode: "Zero-Shot", source: "runtime/grimm/voice.json", ref_path: "/tmp/grimm.wav", ref_text: "", tempo: 1.0, fingerprint: "fp-grimm" },
+      ],
+      skipped: [{ id: "story_e", reason: "参考音频缺失，已自动跳过" }],
+      download: { status: "idle", done: 0, total: 0, percent: 0, phase: "", error: "" },
+    };
+    let keychainValue = "sk-test-keychain";
+    const probe = { authFail: false, noModels: false };
+    const detectCalls = [];
+    const importCalls = [];
     const speechBridge = { async invoke(command, args) {
-      if (command === "cosy_project") return null;
-      if (command === "speech_models") return ["cosyvoice3-soft"];
-      if (command === "speech_cache") return 0;
+      if (command === "speech_api_key_get") {
+        if (keychainValue === "DENIED") throw Error("keychain denied");
+        return keychainValue;
+      }
+      if (command === "speech_api_key_set") { keychainValue = args.value; return null; }
+      if (command === "speech_api_key_delete") { keychainValue = null; return null; }
+      if (command === "cosy_status") return structuredClone(cosyStatus);
+      if (command === "cosy_select_model_dir") return structuredClone(cosyStatus);
+      if (command === "cosy_clear_model_dir") {
+        cosyStatus = { ...cosyStatus, ready: false, model_dir: null };
+        return structuredClone(cosyStatus);
+      }
+      if (command === "cosy_pick_reference_audio") return { path: "/tmp/ref.wav", name: "ref.wav", size: 4096 };
+      if (command === "cosy_import_voice") {
+        importCalls.push(args);
+        cosyStatus.voices.push({
+          id: "custom_1", name: args.name, mode: "Zero-Shot", source: "voices/custom_1/voice.json",
+          ref_path: "/tmp/ref.wav", ref_text: args.refText, tempo: 1.0, fingerprint: "fp-custom",
+        });
+        return { status: structuredClone(cosyStatus), voice_id: "custom_1" };
+      }
+      if (command === "cosy_start") return null;
+      if (command === "speech_models") {
+        detectCalls.push({ command, args });
+        if (probe.authFail) throw Error("认证失败（HTTP 401），请检查 API Key。");
+        if (probe.noModels) throw Error("语音服务返回 HTTP 404，请检查接口地址与音色。");
+        return ["tts-1", "gpt-4o-mini-tts"];
+      }
+      if (command === "speech_voices") {
+        detectCalls.push({ command, args });
+        if (probe.authFail || probe.noModels) return [];
+        return [{ id: "nova", label: "Nova", lang: "en" }];
+      }
+      if (command === "speech_cache") return Math.round(142.8 * 1048576);
       if (command !== "speech_wav") throw Error("unexpected command " + command);
       calls.push(args);
       return silentWav();
@@ -89,24 +142,111 @@ window.addEventListener("load", async () => {
     window.__TAURI_INTERNALS__ = speechBridge;
     document.querySelector('.sn-item[data-pane="listening"]').click();
     change("macEngine", "cosy");
-    if (!control("macSystemVoice").hidden || control("macSpeechService").hidden) throw Error("missing voice profile");
-    if (!control("macSpeechBaseRow").hidden || !control("macSpeechModelRow").hidden) {
-      throw Error("redundant base/model rows visible in cosy preset");
+    await until(() => control("macCosyVoice").options.length === 2, "cosy multi-voice scan");
+    if (!control("macSystemVoice").hidden || control("macCosyCard").hidden || !control("macCustomCard").hidden) {
+      throw Error("unexpected card visibility in cosy mode");
+    }
+    if (control("macCosyVoice").options[0].value !== "soft" || control("macCosyVoice").options[1].value !== "grimm") {
+      throw Error("cosy voices not scanned from project");
+    }
+    if (!control("macCosyModelDesc").textContent.includes("Fun-CosyVoice3")) throw Error("cosy model path not shown");
+    if (!control("macCacheSize").textContent.includes("142.8 MB")) throw Error("cache description");
+    change("macCosyVoice", "grimm");
+    if (!control("macCosyVoiceDesc").textContent.includes("Zero-Shot")) throw Error("cosy voice mode missing");
+    control("macCosyAudit").click();
+    if (control("macVoiceAuditSheet").hidden) throw Error("voice audit sheet not opened");
+    if (!control("macAuditList").textContent.includes("格林童话")
+      || !control("macAuditList").textContent.includes("参考音频缺失")) throw Error("voice audit content");
+    control("macAuditDone").click();
+    control("macCosyImport").click();
+    if (control("macImportVoiceSheet").hidden) throw Error("import sheet not opened");
+    control("macImportPick").click();
+    await until(() => control("macImportFileName").textContent === "ref.wav", "reference picker");
+    input("macImportName", "测试音色");
+    const transcript = control("macImportRefText");
+    transcript.value = "参考文本";
+    transcript.dispatchEvent(new Event("input", { bubbles: true }));
+    control("macImportConfirm").click();
+    await until(() => control("macImportVoiceSheet").hidden && control("macCosyVoice").options.length === 3, "imported voice");
+    if (importCalls.length !== 1 || importCalls[0].sourcePath !== "/tmp/ref.wav"
+      || importCalls[0].name !== "测试音色" || importCalls[0].refText !== "参考文本") throw Error("import request");
+    if (control("macCosyVoice").value !== "custom_1") throw Error("imported voice not selected");
+    control("macSpeechPreview").click();
+    await until(() => control("macSpeechStatus").textContent.includes("试听完成"), "WAV playback: cosy preview");
+    if (calls.length !== 1 || calls[0].profile.voice !== "custom_1" || calls[0].profile.revision !== "fp-custom"
+      || calls[0].profile.base !== "http://127.0.0.1:7861/v1" || calls[0].persist) {
+      throw Error("incorrect cosy preview request");
     }
     change("macEngine", "custom");
-    if (control("macSpeechBaseRow").hidden || control("macSpeechModelRow").hidden) {
-      throw Error("custom TTS engine must expose base/model inputs");
+    if (control("macCustomCard").hidden || !control("macCosyCard").hidden || control("macQueueSettings").hidden) {
+      throw Error("custom TTS engine must show custom card");
     }
-    change("macEngine", "cosy");
+    await until(() => control("macSpeechKey").value === "sk-test-keychain", "keychain api key load");
+    input("macSpeechBase", "https://api.openai.com/v1");
+    if (!control("macSpeechBaseHint").textContent.includes("云端服务")) throw Error("missing cloud service hint");
+    if (!control("macSpeechBaseHint").classList.contains("is-warn")) throw Error("cloud hint style");
     control("macSpeechCheck").click();
-    await until(() => control("macSpeechStatus").textContent.includes("已连接"), "service check");
+    await until(() => control("macSpeechStatus").textContent.includes("已连接"), "custom service check");
+    const lastModels = detectCalls.filter(call => call.command === "speech_models").at(-1);
+    const lastVoices = detectCalls.filter(call => call.command === "speech_voices").at(-1);
+    if (!lastModels || lastModels.args.base !== "https://api.openai.com/v1"
+      || lastModels.args.apiKey !== "sk-test-keychain") throw Error("custom model probe args");
+    if (!lastVoices || lastVoices.args.apiKey !== "sk-test-keychain") throw Error("custom voice probe args");
+    if (control("macSpeechModel").value !== "tts-1" || control("macSpeechVoice").value !== "nova") {
+      throw Error("custom probe autofill");
+    }
+    if (control("macModelToggle").hidden || control("macVoiceToggle").hidden) throw Error("combo toggles hidden");
+    control("macModelToggle").click();
+    if (control("macModelMenu").hidden || control("macModelMenu").children.length !== 2) throw Error("model combo menu");
+    control("macModelMenu").children[1].click();
+    if (control("macSpeechModel").value !== "gpt-4o-mini-tts" || !control("macModelMenu").hidden) {
+      throw Error("model combo pick");
+    }
+    probe.authFail = true;
+    control("macSpeechCheck").click();
+    await until(() => control("macSpeechStatus").textContent.includes("认证失败"), "auth error state");
+    if (control("macCustomConnPill").textContent !== "未连接") throw Error("unconnected pill");
+    if (control("macFallbackSystem").hidden) throw Error("missing system fallback link");
+    control("macFallbackSystem").click();
+    if (control("macSystemVoice").hidden || !control("macCosyCard").hidden || !control("macCustomCard").hidden
+      || !control("macQueueSettings").hidden) throw Error("system voice fallback");
+    change("macEngine", "custom");
+    probe.authFail = false;
+    probe.noModels = true;
+    input("macSpeechBase", "http://127.0.0.1:9999/v1");
+    input("macSpeechModel", "manual-model");
+    input("macSpeechVoice", "manual-voice");
+    control("macSpeechCheck").click();
+    await until(() => control("macSpeechStatus").textContent.includes("未提供列表"), "probe fallback nolist");
+    if (control("macSpeechModel").value !== "manual-model" || control("macSpeechVoice").value !== "manual-voice") {
+      throw Error("manual fallback values lost");
+    }
+    if (control("macSpeechPreview").disabled) throw Error("manual fallback preview disabled");
     control("macSpeechPreview").click();
-    await until(() => control("macSpeechStatus").textContent.includes("试听完成"), "WAV playback: preview");
-    if (calls.length !== 1 || calls[0].profile.model !== "cosyvoice3-soft" || calls[0].profile.voice !== "soft"
-      || calls[0].persist) throw Error("incorrect preview request");
+    await until(() => control("macSpeechStatus").textContent.includes("试听完成"), "custom preview");
+    if (calls.length !== 2 || calls[1].profile.model !== "manual-model" || calls[1].profile.voice !== "manual-voice"
+      || calls[1].profile.api_key !== "sk-test-keychain" || calls[1].persist) {
+      throw Error("incorrect custom preview request");
+    }
     change("macEngine", "system");
-    if (control("macSystemVoice").hidden || !control("macSpeechService").hidden) throw Error("system voice fallback");
+    if (control("macSystemVoice").hidden || !control("macCosyCard").hidden || !control("macCustomCard").hidden
+      || !control("macQueueSettings").hidden) throw Error("system voice fallback");
+    await until(() => window.speechSynthesis?.getVoices().some(v => v.localService), "no local voice");
+    const systemOptions = [...control("setTtsVoice").options];
+    if (systemOptions[0].textContent !== "自动匹配语言（推荐）" || systemOptions[0].value !== "") {
+      throw Error("system auto option");
+    }
+    const allowedGroups = ["中文（常用）", "英语（常用）", "其他语言与系统音效"];
+    for (const option of systemOptions.slice(1)) {
+      const group = option.parentElement?.tagName === "OPTGROUP" ? option.parentElement.label : "";
+      if (!allowedGroups.includes(group)) throw Error("ungrouped system voice: " + option.textContent);
+      if (/^(Bells|Boing|Bubbles|Organ) ·/.test(option.textContent) && group !== "其他语言与系统音效") {
+        throw Error("novelty voice outside effects group: " + option.textContent);
+      }
+    }
+    probe.noModels = false;
     change("macEngine", "cosy");
+    await until(() => control("macCosyVoice").options.length === 3, "cosy ready for listening");
     change("macSpeechRate", "1.25");
     change("macPreload", "1");
     await delay(100);
@@ -314,6 +454,7 @@ window.addEventListener("load", async () => {
       "deleting highlight from toolbar failed");
     // Start in a multi-paragraph chapter, independent of the cover's text.
     localStorage.setItem("tauriview.mac.speech." + bookId, target);
+    calls.length = 0;
     window.__TAURI_INTERNALS__ = speechBridge;
     control("listenBtn").click();
     await until(() => control("listenStatus").textContent === "正在朗读", "start listening");
@@ -324,7 +465,7 @@ window.addEventListener("load", async () => {
     await until(() => [...document.querySelectorAll("#viewer iframe")].some(
       f => f.contentDocument?.querySelector(".tv-listen")), "missing follow highlight");
     await delay(150);
-    if (calls.length !== 3 || !calls[1].persist) throw Error("prefetch count " + calls.length);
+    if (calls.length !== 2 || !calls[0].persist) throw Error("prefetch count " + calls.length);
     control("listenPlay").click();
     await until(() => control("listenSeek").value !== first && control("listenStatus").textContent === "正在朗读", "resume playback");
     const continuedText = control("listenQuote").textContent;

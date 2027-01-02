@@ -224,24 +224,454 @@ html[data-platform="macos"] #settingsBody #dictionaryPacks {
   margin-bottom: 14px;
 }
 
-/* macOS 听书子区块 */
-html[data-platform="macos"] #settingsBody #macSpeechService,
-html[data-platform="macos"] #settingsBody #macQueueSettings {
-  margin: 12px 0;
+/* macOS 听书设置（三引擎 + 音色识别 + 自定义 TTS） */
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-text {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
 }
-html[data-platform="macos"] #settingsBody .mac-speech-actions {
-  color: var(--mac-text-2);
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
-html[data-platform="macos"] #settingsBody .mac-speech-actions input {
-  accent-color: var(--mac-accent);
-}
-html[data-platform="macos"] #settingsBody #macSpeechStatus.error {
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-desc.is-error,
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-desc.error {
   color: var(--mac-err-fg);
 }
-html[data-platform="macos"] #settingsBody #macSpeechService .sp-input[readonly] {
-  background: transparent;
-  border-color: transparent;
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-desc.is-ok {
+  color: var(--mac-ok-fg);
+}
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-desc.is-info {
+  color: var(--mac-info-fg);
+}
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-desc.is-warn {
+  color: var(--mac-warn-fg);
+}
+html[data-platform="macos"] #settingsBody .sp-pane[data-pane="listening"] .sp-desc code {
+  font-family: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+  font-size: 11px;
+  background: var(--mac-code-bg);
   color: var(--mac-text-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+html[data-platform="macos"][data-appearance="dark"] #settingsBody .mac-sheet-scrim {
+  background: rgba(0, 0, 0, 0.54);
+}
+html[data-platform="macos"] #settingsBody #macCosyCard,
+html[data-platform="macos"] #settingsBody #macCustomCard,
+html[data-platform="macos"] #settingsBody #macQueueSettings {
+  overflow: visible;
+}
+html[data-platform="macos"] #settingsBody .mac-speech-actions {
+  gap: 8px;
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .mac-cache-toggle-label {
+  font-size: 12px;
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .mac-mono {
+  font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+html[data-platform="macos"] #settingsBody #macSpeechStatus.error,
+html[data-platform="macos"] #settingsBody #macSpeechBaseHint.error,
+html[data-platform="macos"] #settingsBody .mac-err-text {
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody #macSpeechStatus {
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody #macSpeechBaseHint.is-warn {
+  color: var(--mac-warn-fg);
+}
+html[data-platform="macos"] #settingsBody #macCosyModelDesc {
+  overflow-wrap: anywhere;
+}
+html[data-platform="macos"] #settingsBody #macSpeechBase {
+  width: 214px;
+}
+html[data-platform="macos"] #settingsBody #macSpeechKey {
+  width: 262px;
+}
+html[data-platform="macos"] #settingsBody .sp-input.is-invalid {
+  border-color: var(--mac-err-fg);
+  box-shadow: 0 0 0 3px var(--mac-err-bg);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.primary {
+  background: var(--mac-accent);
+  border-color: transparent;
+  color: var(--mac-accent-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 122, 255, 0.25);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.primary:hover:not(:disabled) {
+  background: var(--mac-accent-hover);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.danger {
+  color: var(--mac-err-fg);
+  border-color: var(--mac-err-border);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.danger:hover:not(:disabled) {
+  background: var(--mac-err-bg);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.subtle-link {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mac-accent);
+  padding: 0 4px;
+  height: auto;
+  font-size: 12px;
+}
+html[data-platform="macos"] #settingsBody .sp-btn.subtle-link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+html[data-platform="macos"] #settingsBody .sp-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+/* Status Pills */
+html[data-platform="macos"] #settingsBody .mac-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--mac-code-bg);
+  color: var(--mac-muted);
+  white-space: nowrap;
+}
+html[data-platform="macos"] #settingsBody .mac-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+html[data-platform="macos"] #settingsBody .mac-pill.is-ok {
+  background: var(--mac-ok-bg);
+  color: var(--mac-ok-fg);
+}
+html[data-platform="macos"] #settingsBody .mac-pill.is-info {
+  background: var(--mac-info-bg);
+  color: var(--mac-info-fg);
+}
+html[data-platform="macos"] #settingsBody .mac-pill.is-warn {
+  background: var(--mac-warn-bg);
+  color: var(--mac-warn-fg);
+}
+html[data-platform="macos"] #settingsBody .mac-pill.is-err {
+  background: var(--mac-err-bg);
+  color: var(--mac-err-fg);
+}
+
+/* Download Progress Row */
+html[data-platform="macos"] #settingsBody .mac-dl-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+html[data-platform="macos"] #settingsBody .mac-dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+html[data-platform="macos"] #settingsBody .mac-dl-stats {
+  font-size: 12px;
+  color: var(--mac-muted);
+  font-variant-numeric: tabular-nums;
+}
+html[data-platform="macos"] #settingsBody .mac-dl-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--mac-code-bg);
+  overflow: hidden;
+}
+html[data-platform="macos"] #settingsBody .mac-dl-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mac-accent), #32ade6);
+  transition: width 220ms ease;
+}
+html[data-platform="macos"] #settingsBody .mac-dl-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ComboBox (Auto-discovered Dropdown + Free Text Input) */
+html[data-platform="macos"] #settingsBody .mac-combo-wrap {
+  position: relative;
+  width: 262px;
+  flex-shrink: 0;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-box .sp-input {
+  width: 100%;
+  padding-right: 32px;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-box.no-list .sp-input {
+  padding-right: 10px;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-toggle {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mac-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-toggle:hover {
+  background: var(--mac-ctrl-hover);
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .mac-combo-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: var(--mac-option-bg);
+  border: 0.5px solid var(--mac-card-border);
+  border-radius: 9px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18);
+  padding: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-item {
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mac-text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-item:hover,
+html[data-platform="macos"] #settingsBody .mac-combo-item.selected {
+  background: var(--mac-accent);
+  color: #ffffff;
+}
+html[data-platform="macos"] #settingsBody .mac-combo-item small {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+/* Preview Wave Indicator */
+html[data-platform="macos"] #settingsBody .mac-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+  margin-right: 2px;
+}
+html[data-platform="macos"] #settingsBody .mac-wave i {
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: macWavePulse 760ms ease-in-out infinite;
+}
+html[data-platform="macos"] #settingsBody .mac-wave i:nth-child(2) {
+  animation-delay: 140ms;
+}
+html[data-platform="macos"] #settingsBody .mac-wave i:nth-child(3) {
+  animation-delay: 280ms;
+}
+@keyframes macWavePulse {
+  0%,
+  100% {
+    height: 4px;
+    opacity: 0.65;
+  }
+  50% {
+    height: 12px;
+    opacity: 1;
+  }
+}
+
+/* Native macOS Sheet Dialogs */
+html[data-platform="macos"] #settingsBody .mac-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 18, 26, 0.34);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-box {
+  width: min(440px, 100%);
+  border-radius: 14px;
+  background: var(--mac-card-bg);
+  border: 0.5px solid var(--mac-card-border);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-box.mac-sheet-wide {
+  width: min(500px, 100%);
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-head {
+  padding: 14px 18px 11px;
+  border-bottom: 0.5px solid var(--mac-divider);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mac-muted);
+  cursor: pointer;
+  font-size: 16px;
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-close:hover {
+  background: var(--mac-ctrl-hover);
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-body {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+html[data-platform="macos"] #settingsBody .mac-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+html[data-platform="macos"] #settingsBody .mac-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .mac-field .sp-input,
+html[data-platform="macos"] #settingsBody .mac-field textarea {
+  width: 100%;
+}
+html[data-platform="macos"] #settingsBody .mac-field textarea {
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 0.5px solid var(--mac-ctrl-border);
+  background: var(--mac-ctrl-bg);
+  color: var(--mac-ctrl-text);
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+html[data-platform="macos"] #settingsBody .mac-field textarea:focus {
+  border-color: var(--mac-accent);
+  box-shadow: 0 0 0 3px var(--mac-accent-bg);
+  outline: none;
+}
+html[data-platform="macos"] #settingsBody .mac-drop-zone {
+  border: 1px dashed var(--mac-ctrl-border);
+  border-radius: 9px;
+  background: var(--mac-card-subtle);
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+html[data-platform="macos"] #settingsBody .mac-drop-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .mac-drop-meta {
+  font-size: 11px;
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-foot {
+  padding: 12px 18px;
+  border-top: 0.5px solid var(--mac-divider);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+html[data-platform="macos"] #settingsBody .mac-sheet-foot.mac-sheet-foot-split {
+  justify-content: space-between;
+}
+html[data-platform="macos"] #settingsBody .mac-audit-list {
+  border-radius: 9px;
+  border: 0.5px solid var(--mac-card-border);
+  background: var(--mac-card-subtle);
+  overflow: hidden;
+}
+html[data-platform="macos"] #settingsBody .mac-audit-row {
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+html[data-platform="macos"] #settingsBody .mac-audit-row + .mac-audit-row {
+  border-top: 0.5px solid var(--mac-divider);
+}
+html[data-platform="macos"] #settingsBody .mac-audit-name {
+  font-weight: 500;
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .mac-audit-name.muted {
+  color: var(--mac-muted);
+}
+html[data-platform="macos"] #settingsBody .mac-audit-sub {
+  font-size: 11px;
+  color: var(--mac-muted);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-platform="macos"] #settingsBody .mac-wave i,
+  html[data-platform="macos"] #settingsBody .mac-dl-fill {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* 控件：下拉框、输入框、按钮、开关 */
