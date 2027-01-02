@@ -251,17 +251,11 @@
     <section id="settingsView" hidden>
       <aside id="settingsNav">
         <h2 class="sn-title">设置</h2>
-        <button class="sn-item on" data-pane="reading" type="button">
-          <svg viewBox="0 0 24 24"><path d="M4 5h6v14H4zm10 0h6v14h-6z"/></svg>阅读
-        </button>
-        <button class="sn-item" data-pane="general" type="button">
+        <button class="sn-item on" data-pane="general" type="button">
           <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>常规
         </button>
-        <button class="sn-item" data-pane="sync" type="button">
-          <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>云同步
-        </button>
-        <button class="sn-item" data-pane="export" type="button">
-          <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 17l-5.4-5.6L8 10l3 3zM4 15h2v4h12v-4h2v6H4z"/></svg>导出
+        <button class="sn-item" data-pane="reading" type="button">
+          <svg viewBox="0 0 24 24"><path d="M4 5h6v14H4zm10 0h6v14h-6z"/></svg>阅读
         </button>
         <button class="sn-item" data-pane="ai" type="button">
           <svg viewBox="0 0 24 24"><path d="M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15.4l-1.6-4.6L6 9.2l4.4-1.6zM18.5 14l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>AI 理解
@@ -272,13 +266,19 @@
         <button class="sn-item" data-pane="listening" type="button">
           <svg class="listen-icon" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3"/><path d="M2.5 20v-2a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v2zM15 5a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg>听书
         </button>
+        <button class="sn-item" data-pane="sync" type="button">
+          <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>云同步
+        </button>
+        <button class="sn-item" data-pane="export" type="button">
+          <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 17l-5.4-5.6L8 10l3 3zM4 15h2v4h12v-4h2v6H4z"/></svg>导出
+        </button>
         <button class="sn-item" data-pane="about" type="button">
           <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>关于我们
         </button>
       </aside>
 
       <div id="settingsBody">
-        <div class="sp-pane" data-pane="reading">
+        <div class="sp-pane" data-pane="reading" hidden>
           <h3 class="sp-heading">阅读器设置</h3>
 
           <div class="sp-group">
@@ -354,7 +354,7 @@
           </div>
         </div>
 
-        <div class="sp-pane" data-pane="general" hidden>
+        <div class="sp-pane" data-pane="general">
           <h3 class="sp-heading">常规</h3>
 
           <div class="sp-group">

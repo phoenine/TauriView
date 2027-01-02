@@ -264,7 +264,7 @@ export function selectSettingsPane(pane: string): void {
   if (pane === "listening") void refreshListeningSettings();
 }
 
-export function showSettings(pane = "reading"): void {
+export function showSettings(pane = "general"): void {
   $<HTMLElement>("#libraryView").hidden = true;
   $<HTMLElement>("#annView").hidden = true;
   readerView.hidden = true;
@@ -319,7 +319,7 @@ export function initSettingsUI(context: SettingsCtx): void {
   initAiSettings();
 
   for (const item of Array.from(settingsView.querySelectorAll<HTMLElement>(".sn-item"))) {
-    item.addEventListener("click", () => selectSettingsPane(item.dataset.pane ?? "reading"));
+    item.addEventListener("click", () => selectSettingsPane(item.dataset.pane ?? "general"));
   }
 
   const appearanceRow = document.getElementById("setAppearanceRow");
@@ -376,7 +376,7 @@ export function initSettingsUI(context: SettingsCtx): void {
     e.stopPropagation();
     settingsPop.hidden = true;
     if (document.body.classList.contains("reading")) toggleSettings(railSettings);
-    else showSettings("reading");
+    else showSettings("general");
   });
 
   $<HTMLElement>("#readerSettings").addEventListener("click", (e) => {

@@ -620,4 +620,12 @@ test("macOS appearance resolver, drag regions, fullscreen layering and sage them
   for (const sel of [".empty-title", ".export-template-info h4", ".export-feedback-copy strong", ".back-to-text", "#macSpeechStatus.error"]) {
     assert.ok(nativeCss.includes(sel), `missing light-mode contrast override for ${sel}`);
   }
+
+  const indexHtml = read("index.html");
+  const navBlock = indexHtml.match(/<aside id="settingsNav">([\s\S]*?)<\/aside>/);
+  assert.ok(navBlock, "missing #settingsNav block");
+  const panes = [...navBlock[1].matchAll(/data-pane="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(panes, ["general", "reading", "ai", "dictionary", "listening", "sync", "export", "about"]);
+  const settingsUi = read("src/shared/settings-ui.ts");
+  assert.match(settingsUi, /export function showSettings\(pane = "general"\)/);
 });
