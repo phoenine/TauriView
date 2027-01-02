@@ -1,0 +1,1880 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-tint="warm" data-layout="single">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TauriView macOS · ZhaiZhai 风格批注卡片原型</title>
+<style>
+/* ==========================================================================
+   TauriView macOS Annotations — ZhaiZhai Reading Card Style Prototype
+   Self-contained, offline-ready, natural document flow (no viewport lock).
+   ========================================================================== */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", sans-serif;
+
+  /* Stage & Shell (Light) */
+  --stage-bg: #ECEEEB;
+  --stage-dot: rgba(34, 44, 36, 0.045);
+  --bar-bg: rgba(255, 255, 255, 0.88);
+  --bar-border: rgba(0, 0, 0, 0.08);
+  --seg-bg: rgba(0, 0, 0, 0.055);
+  --seg-active-bg: #FFFFFF;
+  --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.10), 0 0.5px 1px rgba(0, 0, 0, 0.06);
+
+  /* macOS Window (Light) */
+  --win-bg: #FAFBF8;
+  --win-border: rgba(0, 0, 0, 0.11);
+  --win-shadow: 0 24px 64px rgba(18, 26, 20, 0.12), 0 4px 16px rgba(18, 26, 20, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --sidebar-bg: rgba(242, 243, 240, 0.88);
+  --sidebar-border: rgba(0, 0, 0, 0.07);
+  --sidebar-item-hover: rgba(0, 0, 0, 0.045);
+  --sidebar-item-active: rgba(0, 0, 0, 0.08);
+  --topbar-bg: rgba(250, 251, 248, 0.86);
+  --topbar-border: rgba(0, 0, 0, 0.065);
+
+  /* Text & Controls (Light) */
+  --text-primary: #1C1E1D;
+  --text-secondary: #5E6360;
+  --text-tertiary: #848986;
+  --control-bg: #FFFFFF;
+  --control-hover: #F5F6F3;
+  --control-border: rgba(0, 0, 0, 0.10);
+  --accent-blue: #007AFF;
+  --accent-green: #3A7D2C;
+
+  /* ZhaiZhai Signature Warm Paper Card (Light) */
+  --zz-card-bg: #FDF3F2;
+  --zz-card-hover-bg: #FCF0EE;
+  --zz-card-border: #F0D2CE;
+  --zz-card-hover-border: #E5B9B3;
+  --zz-card-shadow: 0 1px 2px rgba(136, 54, 44, 0.03);
+  --zz-card-hover-shadow: 0 6px 20px rgba(136, 54, 44, 0.075), 0 1px 3px rgba(136, 54, 44, 0.04);
+
+  --zz-head-divider: rgba(66, 128, 52, 0.20);
+  --zz-note-divider: rgba(204, 86, 74, 0.24);
+  --zz-quote-ink: #1B1D1C;
+  --zz-meta-ink: #727673;
+  --zz-note-ink: #BF4337;
+  --zz-note-strong: #9E261B;
+  --zz-star-ink: #D45448;
+  --zz-tag-bg: rgba(255, 255, 255, 0.82);
+  --zz-tag-border: rgba(66, 128, 52, 0.28);
+  --zz-tag-ink: #2C352B;
+  --zz-icon-ink: #6D706D;
+  --zz-icon-hover-bg: rgba(0, 0, 0, 0.055);
+  --zz-fav-on: #D98614;
+
+  /* 5 Highlight Palette (Light) */
+  --hl-green-bar: #3A7D2C;
+  --hl-green-head: #357528;
+  --hl-green-tint: #F4F9F2;
+  --hl-green-border: #CFE3CA;
+  --hl-green-div: rgba(58, 125, 44, 0.18);
+
+  --hl-yellow-bar: #C98F14;
+  --hl-yellow-head: #966608;
+  --hl-yellow-tint: #FCF8EB;
+  --hl-yellow-border: #EBDAB0;
+  --hl-yellow-div: rgba(186, 130, 14, 0.20);
+
+  --hl-blue-bar: #2F71BA;
+  --hl-blue-head: #245B99;
+  --hl-blue-tint: #F3F7FC;
+  --hl-blue-border: #CBDDF0;
+  --hl-blue-div: rgba(47, 113, 186, 0.18);
+
+  --hl-pink-bar: #C44A74;
+  --hl-pink-head: #A1355B;
+  --hl-pink-tint: #FDF2F6;
+  --hl-pink-border: #EFCBD8;
+  --hl-pink-div: rgba(196, 74, 116, 0.18);
+
+  --hl-purple-bar: #7B50B5;
+  --hl-purple-head: #623C96;
+  --hl-purple-tint: #F7F4FC;
+  --hl-purple-border: #DDD2EE;
+  --hl-purple-div: rgba(123, 80, 181, 0.18);
+
+  /* Group Header */
+  --group-bg: rgba(255, 255, 255, 0.72);
+  --group-border: rgba(0, 0, 0, 0.065);
+  --group-pill-bg: rgba(0, 0, 0, 0.045);
+
+  /* Toast */
+  --toast-bg: rgba(28, 30, 29, 0.92);
+  --toast-ink: #FFFFFF;
+}
+
+html[data-theme="dark"] {
+  --stage-bg: #121314;
+  --stage-dot: rgba(255, 255, 255, 0.035);
+  --bar-bg: rgba(30, 31, 34, 0.88);
+  --bar-border: rgba(255, 255, 255, 0.09);
+  --seg-bg: rgba(255, 255, 255, 0.075);
+  --seg-active-bg: #3A3B40;
+  --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+
+  --win-bg: #1B1C1E;
+  --win-border: rgba(255, 255, 255, 0.11);
+  --win-shadow: 0 28px 72px rgba(0, 0, 0, 0.52), 0 6px 20px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --sidebar-bg: rgba(31, 32, 35, 0.90);
+  --sidebar-border: rgba(255, 255, 255, 0.075);
+  --sidebar-item-hover: rgba(255, 255, 255, 0.055);
+  --sidebar-item-active: rgba(255, 255, 255, 0.105);
+  --topbar-bg: rgba(27, 28, 30, 0.88);
+  --topbar-border: rgba(255, 255, 255, 0.07);
+
+  --text-primary: #F2F2F0;
+  --text-secondary: #A6A8A5;
+  --text-tertiary: #7C7F7D;
+  --control-bg: rgba(255, 255, 255, 0.06);
+  --control-hover: rgba(255, 255, 255, 0.10);
+  --control-border: rgba(255, 255, 255, 0.11);
+  --accent-blue: #0A84FF;
+  --accent-green: #69C35C;
+
+  /* ZhaiZhai Signature Warm Paper Card (Dark — warm espresso-rose) */
+  --zz-card-bg: #262021;
+  --zz-card-hover-bg: #2C2425;
+  --zz-card-border: rgba(242, 196, 190, 0.15);
+  --zz-card-hover-border: rgba(242, 196, 190, 0.27);
+  --zz-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --zz-card-hover-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+
+  --zz-head-divider: rgba(114, 196, 100, 0.18);
+  --zz-note-divider: rgba(240, 146, 134, 0.20);
+  --zz-quote-ink: #F4F2EE;
+  --zz-meta-ink: #97928E;
+  --zz-note-ink: #F09589;
+  --zz-note-strong: #FFB7AE;
+  --zz-star-ink: #F28C7E;
+  --zz-tag-bg: rgba(255, 255, 255, 0.06);
+  --zz-tag-border: rgba(114, 196, 100, 0.30);
+  --zz-tag-ink: #DCE3DB;
+  --zz-icon-ink: #9C9996;
+  --zz-icon-hover-bg: rgba(255, 255, 255, 0.09);
+  --zz-fav-on: #F5B13D;
+
+  /* 5 Highlight Palette (Dark) */
+  --hl-green-bar: #62BD55;
+  --hl-green-head: #78CE6B;
+  --hl-green-tint: #1E251F;
+  --hl-green-border: rgba(105, 195, 92, 0.22);
+  --hl-green-div: rgba(105, 195, 92, 0.18);
+
+  --hl-yellow-bar: #E4B038;
+  --hl-yellow-head: #EBC058;
+  --hl-yellow-tint: #26231B;
+  --hl-yellow-border: rgba(228, 176, 56, 0.22);
+  --hl-yellow-div: rgba(228, 176, 56, 0.18);
+
+  --hl-blue-bar: #5AA0EB;
+  --hl-blue-head: #7AB4F2;
+  --hl-blue-tint: #1C232C;
+  --hl-blue-border: rgba(90, 160, 235, 0.22);
+  --hl-blue-div: rgba(90, 160, 235, 0.18);
+
+  --hl-pink-bar: #E4749B;
+  --hl-pink-head: #EE92B2;
+  --hl-pink-tint: #281E23;
+  --hl-pink-border: rgba(228, 116, 155, 0.22);
+  --hl-pink-div: rgba(228, 116, 155, 0.18);
+
+  --hl-purple-bar: #A782DE;
+  --hl-purple-head: #BE9FE9;
+  --hl-purple-tint: #231F2B;
+  --hl-purple-border: rgba(167, 130, 222, 0.22);
+  --hl-purple-div: rgba(167, 130, 222, 0.18);
+
+  --group-bg: rgba(255, 255, 255, 0.035);
+  --group-border: rgba(255, 255, 255, 0.075);
+  --group-pill-bg: rgba(255, 255, 255, 0.075);
+
+  --toast-bg: rgba(242, 242, 240, 0.94);
+  --toast-ink: #18191B;
+}
+
+body {
+  font-family: var(--font-ui);
+  background: var(--stage-bg);
+  background-image: radial-gradient(var(--stage-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  padding: 18px 20px 36px;
+  transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* ==========================================================================
+   Prototype Control Bar (3 Minimal Toggles)
+   ========================================================================== */
+.proto-bar {
+  max-width: 1320px;
+  margin: 0 auto 14px;
+  padding: 10px 14px;
+  background: var(--bar-bg);
+  border: 1px solid var(--bar-border);
+  border-radius: 13px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.proto-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.proto-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(58, 125, 44, 0.11);
+  color: var(--accent-green);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.proto-subtitle {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proto-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctrl-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.seg {
+  display: inline-flex;
+  padding: 2.5px;
+  background: var(--seg-bg);
+  border-radius: 8px;
+  gap: 2px;
+}
+
+.seg button {
+  border: none;
+  background: transparent;
+  padding: 4.5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.seg button:hover {
+  color: var(--text-primary);
+}
+
+.seg button:active {
+  transform: scale(0.97);
+}
+
+.seg button.active {
+  background: var(--seg-active-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--seg-active-shadow);
+}
+
+/* ==========================================================================
+   macOS Window Frame (Sequoia Unified Titlebar + Vibrancy Sidebar)
+   ========================================================================== */
+.mac-window {
+  max-width: 1320px;
+  margin: 0 auto;
+  background: var(--win-bg);
+  border: 1px solid var(--win-border);
+  border-radius: 14px;
+  box-shadow: var(--win-shadow);
+  overflow: hidden;
+  display: flex;
+  min-height: 780px;
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+/* Sidebar */
+.sidebar {
+  width: 214px;
+  flex: 0 0 214px;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.traffic-bar {
+  height: 48px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.traffic-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tl {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 0.5px solid rgba(0, 0, 0, 0.14);
+}
+.tl.red { background: #FF5F57; }
+.tl.yellow { background: #FEBC2E; }
+.tl.green { background: #28C840; }
+
+.sidebar-toggle-ico {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sidebar-toggle-ico:hover { background: var(--sidebar-item-hover); }
+
+.nav-section {
+  padding: 6px 10px 10px;
+}
+
+.nav-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 0 10px 6px;
+  letter-spacing: 0.01em;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: default;
+  transition: background-color 120ms ease-out;
+}
+
+.nav-item + .nav-item { margin-top: 2px; }
+
+.nav-item svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-item.active {
+  background: var(--sidebar-item-active);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.nav-item.active svg {
+  color: var(--accent-green);
+}
+
+.nav-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  padding: 12px 14px;
+  border-top: 1px solid var(--sidebar-border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #30B857;
+  box-shadow: 0 0 0 3px rgba(48, 184, 87, 0.16);
+  flex-shrink: 0;
+}
+
+/* Main Content Area */
+.main-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.unified-topbar {
+  height: 48px;
+  padding: 0 24px;
+  background: var(--topbar-bg);
+  border-bottom: 1px solid var(--topbar-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.topbar-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.topbar-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.search-box {
+  position: relative;
+  width: 248px;
+  max-width: 44%;
+}
+
+.search-box svg {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 13.5px;
+  height: 13.5px;
+  stroke: var(--text-tertiary);
+  fill: none;
+  stroke-width: 1.9;
+  pointer-events: none;
+}
+
+.search-box input {
+  width: 100%;
+  height: 28px;
+  padding: 0 26px 0 28px;
+  border-radius: 7px;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.search-box input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.search-box input:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.16);
+}
+
+.search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: var(--seg-bg);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-clear.visible { display: inline-flex; }
+
+/* Scrollable Workspace Canvas */
+.ann-canvas {
+  padding: 20px 28px 36px;
+}
+
+.ann-shell {
+  margin: 0 auto;
+  max-width: 820px;
+  transition: max-width 200ms ease-out;
+}
+
+html[data-layout="grid"] .ann-shell {
+  max-width: 1080px;
+}
+
+/* Filter Toolbar */
+.ann-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 20px;
+}
+
+.mac-select {
+  height: 29px;
+  padding: 0 26px 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12' fill='none' stroke='%23848986' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  transition: background-color 130ms ease-out;
+}
+
+.mac-select:hover {
+  background-color: var(--control-hover);
+}
+
+.color-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  height: 29px;
+  border-radius: 7px;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+}
+
+.cf-btn {
+  height: 21px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease-out, transform 100ms ease-out;
+}
+
+.cf-btn:hover { background: var(--seg-bg); }
+.cf-btn:active { transform: scale(0.95); }
+.cf-btn.active {
+  background: var(--seg-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.cf-dot-btn {
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.cf-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: block;
+  transition: transform 130ms ease-out, box-shadow 130ms ease-out;
+}
+
+.cf-dot-btn.active .cf-dot {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px var(--control-bg), 0 0 0 3.5px currentColor;
+}
+
+.fav-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 130ms ease-out, border-color 130ms ease-out, color 130ms ease-out;
+}
+
+.fav-toggle:hover {
+  background: var(--control-hover);
+  color: var(--text-primary);
+}
+
+.fav-toggle.active {
+  border-color: rgba(217, 134, 20, 0.42);
+  background: rgba(217, 134, 20, 0.10);
+  color: var(--zz-fav-on);
+  font-weight: 600;
+}
+
+.fav-toggle svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.fav-toggle.active svg {
+  fill: currentColor;
+}
+
+/* Book Group Section */
+.ann-book-group {
+  margin-bottom: 24px;
+}
+
+.ann-book-group:last-child {
+  margin-bottom: 0;
+}
+
+.book-group-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--group-bg);
+  border: 1px solid var(--group-border);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 130ms ease-out;
+}
+
+.book-group-head:hover {
+  background: var(--control-hover);
+}
+
+.book-cover-mini {
+  width: 24px;
+  height: 32px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.94);
+  letter-spacing: -0.02em;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15), inset 0 0 0 0.5px rgba(255, 255, 255, 0.25);
+}
+
+.book-group-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.book-group-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-group-author {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.book-group-stat {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: var(--group-pill-bg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.book-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-tertiary);
+  transition: transform 180ms ease-out;
+  flex-shrink: 0;
+}
+
+.ann-book-group.collapsed .book-chevron {
+  transform: rotate(-90deg);
+}
+
+.ann-book-group.collapsed .cards-wrap {
+  display: none;
+}
+
+/* ==========================================================================
+   Cards Container (Single Comfortable Column vs Wide 2-Column Wall)
+   ========================================================================== */
+.cards-wrap {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 15px;
+}
+
+html[data-layout="grid"] .cards-wrap {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  html[data-layout="grid"] .cards-wrap {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   ZhaiZhai Reading Card
+   ========================================================================== */
+.zz-card {
+  /* Per-card highlight accent defaults (overridden by data-color) */
+  --card-bar: var(--hl-green-bar);
+  --card-head-ink: var(--hl-green-head);
+  --card-surface: var(--zz-card-bg);
+  --card-border: var(--zz-card-border);
+  --card-head-div: var(--zz-head-divider);
+
+  background: var(--card-surface);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  padding: 16px 22px 18px;
+  box-shadow: var(--zz-card-shadow);
+  transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out, transform 160ms ease-out;
+  position: relative;
+}
+
+.zz-card:hover {
+  border-color: var(--zz-card-hover-border);
+  box-shadow: var(--zz-card-hover-shadow);
+  transform: translateY(-1px);
+}
+
+/* Color mapping for vertical quote bar & book header accent */
+.zz-card[data-color="green"]  { --card-bar: var(--hl-green-bar);  --card-head-ink: var(--hl-green-head); }
+.zz-card[data-color="yellow"] { --card-bar: var(--hl-yellow-bar); --card-head-ink: var(--hl-yellow-head); }
+.zz-card[data-color="blue"]   { --card-bar: var(--hl-blue-bar);   --card-head-ink: var(--hl-blue-head); }
+.zz-card[data-color="pink"]   { --card-bar: var(--hl-pink-bar);   --card-head-ink: var(--hl-pink-head); }
+.zz-card[data-color="purple"] { --card-bar: var(--hl-purple-bar); --card-head-ink: var(--hl-purple-head); }
+
+/* Toggle Mode 2: 5-Color Soft Tint Card Surfaces */
+html[data-tint="tinted"] .zz-card[data-color="green"] {
+  --card-surface: var(--hl-green-tint);
+  --card-border: var(--hl-green-border);
+  --card-head-div: var(--hl-green-div);
+}
+html[data-tint="tinted"] .zz-card[data-color="yellow"] {
+  --card-surface: var(--hl-yellow-tint);
+  --card-border: var(--hl-yellow-border);
+  --card-head-div: var(--hl-yellow-div);
+}
+html[data-tint="tinted"] .zz-card[data-color="blue"] {
+  --card-surface: var(--hl-blue-tint);
+  --card-border: var(--hl-blue-border);
+  --card-head-div: var(--hl-blue-div);
+}
+html[data-tint="tinted"] .zz-card[data-color="pink"] {
+  --card-surface: var(--hl-pink-tint);
+  --card-border: var(--hl-pink-border);
+  --card-head-div: var(--hl-pink-div);
+}
+html[data-tint="tinted"] .zz-card[data-color="purple"] {
+  --card-surface: var(--hl-purple-tint);
+  --card-border: var(--hl-purple-border);
+  --card-head-div: var(--hl-purple-div);
+}
+html[data-tint="tinted"] .zz-card:hover {
+  border-color: var(--card-bar);
+}
+
+/* 1. Card Top Header Row (Book Icon + Title | Tag Pill + Action Icons) */
+.zz-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--card-head-div);
+}
+
+.zz-book {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--card-head-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  min-width: 0;
+}
+
+.zz-book svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zz-book span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zz-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.zz-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--zz-tag-bg);
+  border: 1px solid var(--zz-tag-border);
+  border-color: color-mix(in srgb, var(--card-bar) 30%, transparent);
+  color: var(--zz-tag-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.zz-tag.pure {
+  opacity: 0.72;
+}
+
+.zz-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.zz-act-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--zz-icon-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: background-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out, transform 100ms ease-out;
+}
+
+.zz-card:hover .zz-act-btn {
+  opacity: 1;
+}
+
+.zz-act-btn:hover {
+  background: var(--zz-icon-hover-bg);
+  color: var(--text-primary);
+}
+
+.zz-act-btn:active {
+  transform: scale(0.93);
+}
+
+.zz-act-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zz-act-btn.fav.on {
+  opacity: 1;
+  color: var(--zz-fav-on);
+}
+
+.zz-act-btn.fav.on svg {
+  fill: currentColor;
+}
+
+.zz-act-btn.del:hover {
+  color: #D93829;
+  background: rgba(217, 56, 41, 0.10);
+}
+
+/* 2. Quote Hero Zone (Thick Highlight Bar + Bold High-Contrast Ink) */
+.zz-quote-zone {
+  padding: 16px 0 14px;
+}
+
+.zz-quote-block {
+  position: relative;
+  padding: 2px 0 2px 16px;
+}
+
+.zz-quote-block::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3.5px;
+  border-radius: 2px;
+  background: var(--card-bar);
+}
+
+.zz-quote-text {
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.62;
+  letter-spacing: -0.012em;
+  color: var(--zz-quote-ink);
+  word-break: break-word;
+}
+
+html[data-layout="grid"] .zz-quote-text {
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
+/* Meta Row Directly Under Quote (Left Chapter Path | Right Date) */
+.zz-meta-row {
+  margin-top: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--zz-meta-ink);
+  line-height: 1.4;
+}
+
+.zz-chapter {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zz-date {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* Compact padding when card has no user note */
+.zz-card.no-note .zz-quote-zone {
+  padding-bottom: 2px;
+}
+
+/* 3. Bottom Divider + User Note Zone (✦ Terracotta Regular Text) */
+.zz-note-zone {
+  padding-top: 14px;
+  border-top: 1px solid var(--zz-note-divider);
+}
+
+.zz-note-body {
+  font-size: 14.2px;
+  font-weight: 400;
+  line-height: 1.74;
+  color: var(--zz-note-ink);
+  word-break: break-word;
+}
+
+.zz-note-star {
+  display: inline-block;
+  color: var(--zz-star-ink);
+  font-size: 13.5px;
+  margin-right: 6px;
+  vertical-align: 0.5px;
+  user-select: none;
+}
+
+.zz-note-body strong {
+  font-weight: 600;
+  color: var(--zz-note-strong);
+}
+
+/* Inline Note Editor (Interactive Demo) */
+.zz-editor {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--zz-note-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.zz-editor textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.65;
+  resize: vertical;
+  outline: none;
+}
+
+.zz-editor textarea:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.14);
+}
+
+.zz-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.zz-btn-ghost, .zz-btn-primary {
+  height: 27px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  color: var(--text-secondary);
+}
+
+.zz-btn-primary {
+  border-color: transparent;
+  background: var(--accent-green);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+/* Empty State */
+.empty-state {
+  text-align: center;
+  padding: 56px 20px;
+  border-radius: 14px;
+  border: 1px dashed var(--control-border);
+  color: var(--text-secondary);
+}
+
+.empty-state h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.empty-state p {
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+/* Toast Notification */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(14px);
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out, transform 180ms ease-out;
+  z-index: 90;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+.toast button {
+  border: none;
+  background: transparent;
+  color: #64B5FF;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Responsive Narrow Embed */
+@media (max-width: 780px) {
+  body { padding: 10px; }
+  .sidebar { display: none; }
+  .ann-canvas { padding: 16px; }
+  .proto-subtitle { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+  <!-- Prototype Quick Switch Bar (3 Minimal Toggles) -->
+  <div class="proto-bar" role="region" aria-label="原型样式切换栏">
+    <div class="proto-brand">
+      <span class="proto-badge">✦ ZhaiZhai 卡片风 · macOS 批注页</span>
+      <span class="proto-subtitle">深黑粗体引文 × 暖赤陶 ✦ 批注 · 点右上铅笔可实测编辑笔记</span>
+    </div>
+    <div class="proto-controls">
+      <div class="ctrl-group">
+        <span class="ctrl-label">卡片底色</span>
+        <div class="seg" role="group" aria-label="卡片底色风格">
+          <button type="button" data-set-tint="warm" class="active">统一暖纸（原味）</button>
+          <button type="button" data-set-tint="tinted">高亮 5 色柔染</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <span class="ctrl-label">宽屏排列</span>
+        <div class="seg" role="group" aria-label="宽屏排列方式">
+          <button type="button" data-set-layout="single" class="active">单列舒适宽卡</button>
+          <button type="button" data-set-layout="grid">宽屏双列卡片墙</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <span class="ctrl-label">外观</span>
+        <div class="seg" role="group" aria-label="系统外观">
+          <button type="button" data-set-theme="light" class="active">浅色</button>
+          <button type="button" data-set-theme="dark">深色</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Simulated macOS Sequoia TauriView Window -->
+  <div class="mac-window">
+    <!-- Vibrancy Sidebar -->
+    <aside class="sidebar" aria-label="导航侧栏">
+      <div class="traffic-bar">
+        <div class="traffic-lights" aria-hidden="true">
+          <span class="tl red"></span>
+          <span class="tl yellow"></span>
+          <span class="tl green"></span>
+        </div>
+        <button type="button" class="sidebar-toggle-ico" title="折叠侧边栏 (⌘⌥S)" id="sidebarHintBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-title">书库</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+          <span>首页</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>全部图书</span>
+          <span class="nav-count">18</span>
+        </div>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-title">阅读资产</div>
+        <div class="nav-item active">
+          <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <span>批注</span>
+          <span class="nav-count" id="navAnnCount">9</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          <span>书签</span>
+          <span class="nav-count">14</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>阅读统计</span>
+        </div>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-title">偏好</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+          <span>设置</span>
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <span class="sync-dot"></span>
+        <span>Google Drive 已同步</span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-pane">
+      <header class="unified-topbar">
+        <div class="topbar-left">
+          <h1 class="topbar-title">批注</h1>
+          <span class="topbar-meta" id="topbarSummary">共 9 条 · 6 条含笔记</span>
+        </div>
+        <div class="search-box">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+          <input id="searchInput" type="text" placeholder="搜索原文、批注或标签…" autocomplete="off" />
+          <button type="button" id="searchClear" class="search-clear" title="清空搜索">×</button>
+        </div>
+      </header>
+
+      <div class="ann-canvas">
+        <div class="ann-shell">
+          <!-- Native Filter Toolbar -->
+          <div class="ann-toolbar">
+            <select id="bookFilter" class="mac-select" aria-label="按书籍筛选">
+              <option value="all">全部书籍 (2)</option>
+              <option value="naval">纳瓦尔宝典</option>
+              <option value="inside">置身事内</option>
+            </select>
+
+            <select id="kindFilter" class="mac-select" aria-label="按类型筛选">
+              <option value="all">全部类型</option>
+              <option value="note">仅含批注笔记</option>
+              <option value="highlight">仅纯划线摘录</option>
+            </select>
+
+            <div class="color-filter" role="group" aria-label="按高亮颜色筛选" id="colorFilter">
+              <button type="button" class="cf-btn active" data-color="all">全色</button>
+              <button type="button" class="cf-btn cf-dot-btn" data-color="green" title="绿色" style="color: var(--hl-green-bar)"><span class="cf-dot" style="background: var(--hl-green-bar)"></span></button>
+              <button type="button" class="cf-btn cf-dot-btn" data-color="yellow" title="黄色" style="color: var(--hl-yellow-bar)"><span class="cf-dot" style="background: var(--hl-yellow-bar)"></span></button>
+              <button type="button" class="cf-btn cf-dot-btn" data-color="blue" title="蓝色" style="color: var(--hl-blue-bar)"><span class="cf-dot" style="background: var(--hl-blue-bar)"></span></button>
+              <button type="button" class="cf-btn cf-dot-btn" data-color="pink" title="粉色" style="color: var(--hl-pink-bar)"><span class="cf-dot" style="background: var(--hl-pink-bar)"></span></button>
+              <button type="button" class="cf-btn cf-dot-btn" data-color="purple" title="紫色" style="color: var(--hl-purple-bar)"><span class="cf-dot" style="background: var(--hl-purple-bar)"></span></button>
+            </div>
+
+            <button type="button" id="favOnlyBtn" class="fav-toggle" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>
+              <span>只显示收藏夹</span>
+            </button>
+          </div>
+
+          <!-- Grouped Annotation Cards Mount -->
+          <div id="annList"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Interactive Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastMsg"></span>
+    <button type="button" id="toastUndo" style="display:none">撤销</button>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var BOOKS = [
+    {
+      id: "naval",
+      title: "纳瓦尔宝典",
+      author: "埃里克·乔根森",
+      shortCover: "纳瓦",
+      coverGrad: "linear-gradient(145deg, #2F5D3A, #1B3B24)"
+    },
+    {
+      id: "inside",
+      title: "置身事内：中国政府与经济发展",
+      shortTitle: "置身事内",
+      author: "兰小欢",
+      shortCover: "置身",
+      coverGrad: "linear-gradient(145deg, #2B4C7E, #1A2F50)"
+    }
+  ];
+
+  var INITIAL_ITEMS = [
+    {
+      id: "a1",
+      bookId: "naval",
+      color: "green",
+      tag: "商业",
+      quote: "忽略那些不同的声音，市场会做出决定。",
+      chapter: "第2章，第84页",
+      date: "2026/12/28",
+      fav: true,
+      note: "做重要决策时，不必被旁人的不同意见牵着走，最终由**市场的实际结果**来检验判断对错。这里“那些不同的声音”指别人对你的选择、做法提出的各种异议；“市场会做出决定”不是说不看事实反馈，而是说与其反复争辩，不如让结果说话。"
+    },
+    {
+      id: "a2",
+      bookId: "naval",
+      color: "green",
+      tag: "运气",
+      quote: "打造独特的个性、独特的品牌、独特的心态，让运气找到你。",
+      chapter: "第一部分 · 财富 · 打造专长",
+      date: "2026/12/27",
+      fav: true,
+      note: "以某种方式塑造自己的性格，之后就由性格决定命运。长期坚持做真实而独特的自己，反而最容易吸引**不可替代的机会**。"
+    },
+    {
+      id: "a3",
+      bookId: "naval",
+      color: "yellow",
+      tag: "反思",
+      quote: "人生真正的履历，其实就是一生所承受痛苦的集合。如果临终前要写一份关于自己真正履历的简历，上面写满的应该是你为之做出牺牲的那些时刻。",
+      chapter: "第二部分 · 幸福 · 自我救赎",
+      date: "2026/12/27",
+      fav: false,
+      note: "真正的履历不是光鲜的头衔清单，而是**主动承担过哪些困难与代价**。每次在舒适和成长之间选后者，都在给这份履历添一行。"
+    },
+    {
+      id: "a4",
+      bookId: "naval",
+      color: "blue",
+      tag: "阅读",
+      quote: "读书不是为了炫耀读了多少本，而是为了把真正有价值的基础学科读透、读慢，反复咀嚼直到变成自己的直觉。",
+      chapter: "第一部分 · 财富 · 爱上阅读",
+      date: "2026/12/26",
+      fav: false,
+      note: ""
+    },
+    {
+      id: "a5",
+      bookId: "naval",
+      color: "pink",
+      tag: "心态",
+      quote: "欲求就是你跟自己签下的一份合约，约定在得到你想要的东西之前，你都不会快乐。",
+      chapter: "第二部分 · 幸福 · 学会幸福",
+      date: "2026/12/25",
+      fav: true,
+      note: "非常精准的洞察：**谨慎挑选自己真正想要的一两件事**，把其余无关紧要的欲求清零，日常的平和感会立刻回来。"
+    },
+    {
+      id: "a6",
+      bookId: "naval",
+      color: "purple",
+      tag: "复利",
+      quote: "你无法通过出租自己的时间实现致富。你必须拥有资产——企业的一部分股权，才能实现财务自由。",
+      chapter: "第一部分 · 财富 · 杠杆效应",
+      date: "2026/12/24",
+      fav: false,
+      note: ""
+    },
+    {
+      id: "a7",
+      bookId: "inside",
+      color: "yellow",
+      tag: "制度",
+      quote: "实事求是，既要看到宏观规律的骨架，也要理解基层激励机制的血肉，否则一切纸上谈兵都难以落地。",
+      chapter: "第一章 · 地方政府的权力与事务",
+      date: "2026/12/21",
+      fav: true,
+      note: "看任何复杂组织都适用这一条：先问清楚**事权、财权和考核指标**落在谁头上，很多表面费解的现象一下就通了。"
+    },
+    {
+      id: "a8",
+      bookId: "inside",
+      color: "blue",
+      tag: "经济",
+      quote: "土地财政的本质，是用未来的基础设施收益和城市化红利，为当下的工业化与基建投资做信用抵押。",
+      chapter: "第二章 · 财税与政府行为",
+      date: "2026/12/20",
+      fav: false,
+      note: "把这个循环画成资产负债表就非常清楚：**工业用地引流、商住用地变现**，是一整套跨期融资工具。"
+    },
+    {
+      id: "a9",
+      bookId: "inside",
+      color: "green",
+      tag: "视野",
+      quote: "生活中的重大决定，往往受限于我们能看到的信息与眼前的约束条件，理解历史脉络才能少一点事后诸葛亮的傲慢。",
+      chapter: "结语 · 事在人为",
+      date: "2026/12/19",
+      fav: false,
+      note: ""
+    }
+  ];
+
+  var state = {
+    items: INITIAL_ITEMS.slice(),
+    bookFilter: "all",
+    kindFilter: "all",
+    colorFilter: "all",
+    favOnly: false,
+    query: "",
+    collapsed: {},
+    editingId: null,
+    lastDeleted: null
+  };
+
+  var root = document.documentElement;
+  var annListEl = document.getElementById("annList");
+  var navAnnCountEl = document.getElementById("navAnnCount");
+  var topbarSummaryEl = document.getElementById("topbarSummary");
+  var bookFilterEl = document.getElementById("bookFilter");
+  var kindFilterEl = document.getElementById("kindFilter");
+  var colorFilterEl = document.getElementById("colorFilter");
+  var favOnlyBtn = document.getElementById("favOnlyBtn");
+  var searchInput = document.getElementById("searchInput");
+  var searchClear = document.getElementById("searchClear");
+  var toastEl = document.getElementById("toast");
+  var toastMsgEl = document.getElementById("toastMsg");
+  var toastUndoBtn = document.getElementById("toastUndo");
+  var toastTimer = null;
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatRichNote(raw) {
+    var safe = escapeHtml(raw);
+    return safe.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  }
+
+  function showToast(msg, canUndo) {
+    toastMsgEl.textContent = msg;
+    toastUndoBtn.style.display = canUndo ? "inline-block" : "none";
+    toastEl.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("show");
+    }, canUndo ? 4200 : 2200);
+  }
+
+  function applyToggle(attr, val, selector) {
+    root.setAttribute("data-" + attr, val);
+    var btns = document.querySelectorAll(selector);
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      b.classList.toggle("active", b.getAttribute("data-set-" + attr) === val);
+    }
+  }
+
+  function applyHashPreset() {
+    var hash = (window.location.hash || "").replace(/^#/, "").trim();
+    if (!hash) return;
+    var parts = hash.split("-");
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p === "warm" || p === "tinted") applyToggle("tint", p, "[data-set-tint]");
+      if (p === "single" || p === "grid") applyToggle("layout", p, "[data-set-layout]");
+      if (p === "light" || p === "dark") applyToggle("theme", p, "[data-set-theme]");
+    }
+  }
+
+  function filteredItems() {
+    var q = state.query.trim().toLowerCase();
+    return state.items.filter(function (item) {
+      if (state.bookFilter !== "all" && item.bookId !== state.bookFilter) return false;
+      if (state.colorFilter !== "all" && item.color !== state.colorFilter) return false;
+      if (state.kindFilter === "note" && !item.note.trim()) return false;
+      if (state.kindFilter === "highlight" && item.note.trim()) return false;
+      if (state.favOnly && !item.fav) return false;
+      if (q) {
+        var hay = (item.quote + " " + item.note + " " + item.chapter + " " + item.tag).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function iconBook() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2 2 0 0 1 2 2v14.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 0 2 20.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v14.5a1.5 1.5 0 0 1 1.5-1.5h6a2.5 2.5 0 0 1 2.5 2.5z"/></svg>';
+  }
+
+  function iconStar() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
+  }
+
+  function iconEdit() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+  }
+
+  function iconJump() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>';
+  }
+
+  function iconTrash() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
+  }
+
+  function iconChevron() {
+    return '<svg class="book-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  }
+
+  function renderCard(item, book) {
+    var hasNote = Boolean(item.note && item.note.trim());
+    var isEditing = state.editingId === item.id;
+    var bookDisplayName = book.shortTitle || book.title;
+
+    var noteHtml = "";
+    if (hasNote && !isEditing) {
+      noteHtml =
+        '<div class="zz-note-zone">' +
+          '<p class="zz-note-body"><span class="zz-note-star" aria-hidden="true">✦</span>' + formatRichNote(item.note) + '</p>' +
+        '</div>';
+    }
+
+    var editorHtml = "";
+    if (isEditing) {
+      editorHtml =
+        '<div class="zz-editor">' +
+          '<textarea data-editor-for="' + item.id + '" placeholder="写下你的思考与批注（支持 **加粗重点**）…">' + escapeHtml(item.note) + '</textarea>' +
+          '<div class="zz-editor-actions">' +
+            '<button type="button" class="zz-btn-ghost" data-act="cancel-edit" data-id="' + item.id + '">取消</button>' +
+            '<button type="button" class="zz-btn-primary" data-act="save-edit" data-id="' + item.id + '">保存批注</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    return (
+      '<article class="zz-card' + (hasNote || isEditing ? "" : " no-note") + '" data-color="' + item.color + '" data-id="' + item.id + '">' +
+        '<div class="zz-head">' +
+          '<div class="zz-book">' + iconBook() + '<span>' + escapeHtml(bookDisplayName) + '</span></div>' +
+          '<div class="zz-head-right">' +
+            '<span class="zz-tag' + (hasNote ? "" : " pure") + '">' + escapeHtml(item.tag || (hasNote ? "批注" : "划线")) + '</span>' +
+            '<div class="zz-actions">' +
+              '<button type="button" class="zz-act-btn fav' + (item.fav ? " on" : "") + '" data-act="fav" data-id="' + item.id + '" title="' + (item.fav ? "取消收藏" : "收藏") + '">' + iconStar() + '</button>' +
+              '<button type="button" class="zz-act-btn" data-act="edit" data-id="' + item.id + '" title="' + (hasNote ? "编辑批注" : "添加批注") + '">' + iconEdit() + '</button>' +
+              '<button type="button" class="zz-act-btn" data-act="jump" data-id="' + item.id + '" title="跳转原文位置">' + iconJump() + '</button>' +
+              '<button type="button" class="zz-act-btn del" data-act="del" data-id="' + item.id + '" title="删除这条批注">' + iconTrash() + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="zz-quote-zone">' +
+          '<div class="zz-quote-block">' +
+            '<p class="zz-quote-text">' + escapeHtml(item.quote) + '</p>' +
+          '</div>' +
+          '<div class="zz-meta-row">' +
+            '<span class="zz-chapter" title="' + escapeHtml(item.chapter) + '">' + escapeHtml(item.chapter) + '</span>' +
+            '<span class="zz-date">' + escapeHtml(item.date) + '</span>' +
+          '</div>' +
+        '</div>' +
+        noteHtml +
+        editorHtml +
+      '</article>'
+    );
+  }
+
+  function render() {
+    var totalCount = state.items.length;
+    var list = filteredItems();
+    var withNote = list.filter(function (x) { return Boolean(x.note && x.note.trim()); }).length;
+
+    navAnnCountEl.textContent = String(totalCount);
+    topbarSummaryEl.textContent = "显示 " + list.length + " / " + totalCount + " 条 · " + withNote + " 条含批注";
+
+    if (list.length === 0) {
+      annListEl.innerHTML =
+        '<div class="empty-state">' +
+          '<h3>当前筛选条件下没有批注</h3>' +
+          '<p>可以切换颜色、取消「只显示收藏夹」或清空搜索关键词。</p>' +
+          '<button type="button" class="zz-btn-primary" id="resetFiltersBtn">重置全部筛选</button>' +
+        '</div>';
+      var resetBtn = document.getElementById("resetFiltersBtn");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", function () {
+          state.bookFilter = "all";
+          state.kindFilter = "all";
+          state.colorFilter = "all";
+          state.favOnly = false;
+          state.query = "";
+          bookFilterEl.value = "all";
+          kindFilterEl.value = "all";
+          searchInput.value = "";
+          searchClear.classList.remove("visible");
+          favOnlyBtn.classList.remove("active");
+          favOnlyBtn.setAttribute("aria-pressed", "false");
+          syncColorButtons();
+          render();
+        });
+      }
+      return;
+    }
+
+    var htmlParts = [];
+    for (var b = 0; b < BOOKS.length; b++) {
+      var book = BOOKS[b];
+      var itemsForBook = list.filter(function (x) { return x.bookId === book.id; });
+      if (itemsForBook.length === 0) continue;
+
+      var noteCount = itemsForBook.filter(function (x) { return Boolean(x.note && x.note.trim()); }).length;
+      var collapsed = Boolean(state.collapsed[book.id]);
+      var cardsHtml = itemsForBook.map(function (it) { return renderCard(it, book); }).join("");
+
+      htmlParts.push(
+        '<section class="ann-book-group' + (collapsed ? " collapsed" : "") + '" data-book="' + book.id + '">' +
+          '<div class="book-group-head" data-toggle-book="' + book.id + '">' +
+            '<div class="book-cover-mini" style="background:' + book.coverGrad + '">' + escapeHtml(book.shortCover) + '</div>' +
+            '<div class="book-group-info">' +
+              '<span class="book-group-title">' + escapeHtml(book.title) + '</span>' +
+              '<span class="book-group-author">' + escapeHtml(book.author) + '</span>' +
+            '</div>' +
+            '<span class="book-group-stat">' + itemsForBook.length + ' 条 · ' + noteCount + ' 笔记</span>' +
+            iconChevron() +
+          '</div>' +
+          '<div class="cards-wrap">' + cardsHtml + '</div>' +
+        '</section>'
+      );
+    }
+
+    annListEl.innerHTML = htmlParts.join("");
+
+    if (state.editingId) {
+      var ta = annListEl.querySelector('textarea[data-editor-for="' + state.editingId + '"]');
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+    }
+  }
+
+  function syncColorButtons() {
+    var btns = colorFilterEl.querySelectorAll("[data-color]");
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle("active", btns[i].getAttribute("data-color") === state.colorFilter);
+    }
+  }
+
+  /* Bind Top 3 Prototype Toggles */
+  var tintBtns = document.querySelectorAll("[data-set-tint]");
+  for (var i = 0; i < tintBtns.length; i++) {
+    tintBtns[i].addEventListener("click", function () {
+      applyToggle("tint", this.getAttribute("data-set-tint"), "[data-set-tint]");
+    });
+  }
+
+  var layoutBtns = document.querySelectorAll("[data-set-layout]");
+  for (var j = 0; j < layoutBtns.length; j++) {
+    layoutBtns[j].addEventListener("click", function () {
+      applyToggle("layout", this.getAttribute("data-set-layout"), "[data-set-layout]");
+    });
+  }
+
+  var themeBtns = document.querySelectorAll("[data-set-theme]");
+  for (var k = 0; k < themeBtns.length; k++) {
+    themeBtns[k].addEventListener("click", function () {
+      applyToggle("theme", this.getAttribute("data-set-theme"), "[data-set-theme]");
+    });
+  }
+
+  /* Bind Filters */
+  bookFilterEl.addEventListener("change", function () {
+    state.bookFilter = this.value;
+    render();
+  });
+
+  kindFilterEl.addEventListener("change", function () {
+    state.kindFilter = this.value;
+    render();
+  });
+
+  colorFilterEl.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-color]");
+    if (!btn) return;
+    state.colorFilter = btn.getAttribute("data-color");
+    syncColorButtons();
+    render();
+  });
+
+  favOnlyBtn.addEventListener("click", function () {
+    state.favOnly = !state.favOnly;
+    favOnlyBtn.classList.toggle("active", state.favOnly);
+    favOnlyBtn.setAttribute("aria-pressed", state.favOnly ? "true" : "false");
+    render();
+  });
+
+  searchInput.addEventListener("input", function () {
+    state.query = this.value;
+    searchClear.classList.toggle("visible", Boolean(this.value));
+    render();
+  });
+
+  searchClear.addEventListener("click", function () {
+    state.query = "";
+    searchInput.value = "";
+    searchClear.classList.remove("visible");
+    searchInput.focus();
+    render();
+  });
+
+  /* Delegated Card & Book Group Interactions */
+  annListEl.addEventListener("click", function (e) {
+    var head = e.target.closest("[data-toggle-book]");
+    if (head) {
+      var bid = head.getAttribute("data-toggle-book");
+      state.collapsed[bid] = !state.collapsed[bid];
+      render();
+      return;
+    }
+
+    var btn = e.target.closest("[data-act]");
+    if (!btn) return;
+
+    var act = btn.getAttribute("data-act");
+    var id = btn.getAttribute("data-id");
+    var idx = -1;
+    for (var m = 0; m < state.items.length; m++) {
+      if (state.items[m].id === id) { idx = m; break; }
+    }
+    if (idx === -1) return;
+    var item = state.items[idx];
+
+    if (act === "fav") {
+      item.fav = !item.fav;
+      render();
+      showToast(item.fav ? "已加入收藏夹 ★" : "已取消收藏", false);
+    } else if (act === "edit") {
+      state.editingId = state.editingId === id ? null : id;
+      render();
+    } else if (act === "cancel-edit") {
+      state.editingId = null;
+      render();
+    } else if (act === "save-edit") {
+      var ta = annListEl.querySelector('textarea[data-editor-for="' + id + '"]');
+      if (ta) {
+        item.note = ta.value.trim();
+      }
+      state.editingId = null;
+      render();
+      showToast(item.note ? "批注已更新" : "已转为纯划线摘录", false);
+    } else if (act === "jump") {
+      showToast("跳转阅读器 · " + item.chapter, false);
+    } else if (act === "del") {
+      state.lastDeleted = { item: item, index: idx };
+      state.items.splice(idx, 1);
+      if (state.editingId === id) state.editingId = null;
+      render();
+      showToast("已删除该条批注", true);
+    }
+  });
+
+  toastUndoBtn.addEventListener("click", function () {
+    if (!state.lastDeleted) return;
+    state.items.splice(state.lastDeleted.index, 0, state.lastDeleted.item);
+    state.lastDeleted = null;
+    toastEl.classList.remove("show");
+    render();
+  });
+
+  document.getElementById("sidebarHintBtn").addEventListener("click", function () {
+    showToast("快捷键 ⌘⌥S 可折叠/展开毛玻璃侧边栏", false);
+  });
+
+  window.addEventListener("hashchange", applyHashPreset);
+  applyHashPreset();
+  render();
+})();
+</script>
+</body>
+</html>
