@@ -236,120 +236,224 @@ test("custom TTS probe fallback keeps manual entry and reports auth/offline erro
   }
 });
 
-test("API Key status never reads the secret back and reports Keychain/fallback state", async () => {
+test("API Key status is bound to a canonical base and never reads the secret back", async () => {
+  assert.equal(config.canonicalBase("https://api.openai.com/v1/"), "https://api.openai.com/v1");
+  assert.equal(
+    config.canonicalBase("HTTPS://API.OpenAI.com:443/v1/"),
+    "https://api.openai.com/v1",
+  );
+  assert.equal(config.canonicalBase("http://127.0.0.1:7861/v1"), "http://127.0.0.1:7861/v1");
+  assert.equal(config.canonicalBase("http://example.com/v1"), null);
+  assert.equal(config.canonicalBase("https://api.openai.com/v1/audio/speech"), null);
+  assert.equal(config.canonicalBase("https://api.openai.com/v1?x=1"), null);
+  assert.equal(config.canonicalBase(""), null);
+
   const calls = [];
   const invoke = async (command, args) => {
     calls.push({ command, args });
-    if (command === "speech_api_key_status") return { configured: true, storage: "keychain" };
+    if (command === "speech_api_key_status")
+      return { configured: true, storage: "keychain", base: "https://api.openai.com/v1/" };
     if (command === "speech_api_key_set") {
       if (args.value.includes("fail")) throw new Error("keychain denied");
-      return { configured: true, storage: "fallback" };
+      if (args.value.includes("wrong-base"))
+        return { configured: true, storage: "fallback", base: "https://other.example/v1" };
+      return { configured: true, storage: "fallback", base: args.base };
     }
-    if (command === "speech_api_key_delete") return { configured: false, storage: "none" };
+    if (command === "speech_api_key_delete") {
+      return { configured: false, storage: "none", base: null };
+    }
     throw new Error("unexpected " + command);
   };
 
   const status = await config.loadApiKeyStatus(invoke);
-  assert.deepEqual(status, { configured: true, storage: "keychain" });
-  assert.equal(config.apiKeyHint(status), "云端服务填写密钥；已保存在钥匙串。");
+  assert.deepEqual(status, {
+    configured: true,
+    storage: "keychain",
+    base: "https://api.openai.com/v1",
+  });
+  assert.match(config.apiKeyHint(status), /已保存在钥匙串并绑定当前接口地址/);
 
   const fallback = await config.loadApiKeyStatus(async () => ({
     configured: true,
     storage: "fallback",
+    base: "https://api.openai.com/v1",
   }));
   assert.equal(fallback.storage, "fallback");
-  assert.match(config.apiKeyHint(fallback), /仅保存在本机/);
-  assert.equal(config.apiKeyHint({ configured: false, storage: "none" }), "云端服务填写密钥，本机服务留空。");
+  assert.match(config.apiKeyHint(fallback), /仅保存在本机并绑定当前接口地址/);
+  assert.equal(
+    config.apiKeyHint({ configured: false, storage: "none", base: null }),
+    "云端服务填写密钥，本机服务留空。",
+  );
 
-  const denied = await config.loadApiKeyStatus(async () => {
+  const denied = await config.fetchApiKeyStatus(async () => {
     throw new Error("keychain locked");
   });
-  assert.deepEqual(denied, { configured: false, storage: "none" });
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /keychain locked/);
+  assert.deepEqual(denied.status, { configured: false, storage: "none", base: null });
+  assert.deepEqual(await config.loadApiKeyStatus(async () => ({})), {
+    configured: false,
+    storage: "none",
+    base: null,
+  });
+  assert.deepEqual(
+    await config.loadApiKeyStatus(async () => ({ configured: true, storage: "keychain" })),
+    { configured: false, storage: "none", base: null },
+  );
 
-  const saved = await config.saveApiKey(invoke, "  sk-new  ");
-  assert.deepEqual(saved, { ok: true, status: { configured: true, storage: "fallback" } });
-  assert.ok(calls.some((call) => call.command === "speech_api_key_set" && call.args.value === "sk-new"));
+  const saved = await config.saveApiKey(invoke, "  sk-new  ", "https://api.openai.com/v1/");
+  assert.deepEqual(saved, {
+    ok: true,
+    status: { configured: true, storage: "fallback", base: "https://api.openai.com/v1" },
+  });
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.command === "speech_api_key_set" &&
+        call.args.value === "sk-new" &&
+        call.args.base === "https://api.openai.com/v1",
+    ),
+  );
   assert.ok(calls.every((call) => call.command !== "speech_api_key_get"));
 
-  const failed = await config.saveApiKey(invoke, "sk-fail");
+  const failed = await config.saveApiKey(invoke, "sk-fail", "https://api.openai.com/v1");
   assert.equal(failed.ok, false);
   assert.match(failed.error, /keychain denied/);
+  const wrongBase = await config.saveApiKey(
+    invoke,
+    "sk-wrong-base",
+    "https://api.openai.com/v1",
+  );
+  assert.equal(wrongBase.ok, false);
 
-  const cleared = await config.saveApiKey(invoke, "   ");
-  assert.deepEqual(cleared, { ok: true, status: { configured: false, storage: "none" } });
+  const noBase = await config.saveApiKey(invoke, "sk-nobase", "");
+  assert.equal(noBase.ok, false);
+  assert.match(noBase.error, /接口地址/);
+
+  const cleared = await config.saveApiKey(invoke, "   ", "https://api.openai.com/v1");
+  assert.deepEqual(cleared, {
+    ok: true,
+    status: { configured: false, storage: "none", base: null },
+  });
   assert.equal(calls.at(-1).command, "speech_api_key_delete");
+  const badDelete = await config.saveApiKey(
+    async () => ({ configured: true, storage: "keychain", base: "https://x.example/v1" }),
+    "",
+    "https://x.example/v1",
+  );
+  assert.equal(badDelete.ok, false);
 });
 
-test("legacy localStorage API Key is migrated and removed regardless of outcome", async () => {
+test("legacy localStorage API Key migration is conditional, single-flight and removed immediately", async () => {
   const legacyKey = "tauriview.mac.tts.apiKey";
+  const base = "https://api.openai.com/v1";
 
-  const storage = memoryStorage({ [legacyKey]: " sk-legacy " });
+  const immediate = memoryStorage({ [legacyKey]: " sk-legacy " });
+  assert.equal(config.takeLegacyApiKey(immediate), "sk-legacy");
+  assert.equal(immediate.data.has(legacyKey), false);
+  assert.equal(config.takeLegacyApiKey(immediate), null);
+
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
   const calls = [];
-  const migrated = await config.migrateLegacyApiKey(
-    storage,
-    async (command, args) => {
-      calls.push({ command, args });
-      if (command === "speech_api_key_set") return { configured: true, storage: "keychain" };
-      throw new Error("unexpected " + command);
-    },
-    { configured: false, storage: "none" },
-  );
-  assert.equal(migrated.hadLegacy, true);
-  assert.equal(migrated.migrated, true);
-  assert.deepEqual(migrated.status, { configured: true, storage: "keychain" });
-  assert.equal(migrated.error, undefined);
+  const storage = memoryStorage({ [legacyKey]: " sk-legacy " });
+  const invoke = async (command, args) => {
+    calls.push({ command, args });
+    if (command === "speech_api_key_migrate") {
+      await gate;
+      return {
+        outcome: "migrated",
+        status: { configured: true, storage: "keychain", base: args.base },
+      };
+    }
+    if (command === "speech_api_key_status") {
+      return { configured: true, storage: "keychain", base };
+    }
+    throw new Error("unexpected " + command);
+  };
+  const state = config.createKeySyncState();
+  const first = config.syncLegacyApiKey(storage, invoke, `${base}/`, state);
   assert.equal(storage.data.has(legacyKey), false);
+  const second = config.syncLegacyApiKey(storage, invoke, `${base}/`, state);
+  release();
+  const [one, two] = await Promise.all([first, second]);
+  assert.equal(one.hadLegacy, true);
+  assert.equal(one.migrated, true);
+  assert.equal(one.status.base, base);
+  assert.deepEqual(two, one);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].command, "speech_api_key_set");
-  assert.equal(calls[0].args.value, "sk-legacy");
+  assert.equal(calls[0].command, "speech_api_key_migrate");
+  assert.deepEqual(calls[0].args, { value: "sk-legacy", base });
+  assert.equal(calls.some((call) => call.command === "speech_api_key_set"), false);
 
-  // Existing configured key must not be overwritten, but legacy plaintext is removed.
-  const existingStorage = memoryStorage({ [legacyKey]: "sk-stale" });
-  const existingCalls = [];
-  const kept = await config.migrateLegacyApiKey(
-    existingStorage,
+  const later = await config.syncLegacyApiKey(storage, invoke, base, state);
+  assert.equal(later.hadLegacy, false);
+  assert.equal(later.status.base, base);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].command, "speech_api_key_status");
+
+  // Migration is conditional in Rust: already_present never overwrites the key.
+  const already = await config.syncLegacyApiKey(
+    memoryStorage({ [legacyKey]: "sk-stale" }),
+    async (command, args) => {
+      assert.equal(command, "speech_api_key_migrate");
+      assert.deepEqual(args, { value: "sk-stale", base });
+      return {
+        outcome: "already_present",
+        status: { configured: true, storage: "fallback", base },
+      };
+    },
+    base,
+    config.createKeySyncState(),
+  );
+  assert.equal(already.hadLegacy, true);
+  assert.equal(already.migrated, false);
+  assert.equal(already.status.storage, "fallback");
+
+  // Migration failure still deletes the old renderer-readable key and surfaces
+  // the error instead of treating the failure as "unconfigured".
+  const failedStorage = memoryStorage({ [legacyKey]: "sk-legacy" });
+  const failed = await config.syncLegacyApiKey(
+    failedStorage,
     async (command) => {
-      existingCalls.push(command);
+      if (command === "speech_api_key_migrate") throw new Error("keychain read failed");
+      if (command === "speech_api_key_status") throw new Error("keychain read failed");
       throw new Error("unexpected " + command);
     },
-    { configured: true, storage: "keychain" },
-  );
-  assert.equal(kept.hadLegacy, true);
-  assert.equal(kept.migrated, false);
-  assert.deepEqual(kept.status, { configured: true, storage: "keychain" });
-  assert.equal(existingStorage.data.has(legacyKey), false);
-  assert.deepEqual(existingCalls, []);
-
-  // Migration failure still deletes the old renderer-readable key.
-  const failedStorage = memoryStorage({ [legacyKey]: "sk-legacy" });
-  const failed = await config.migrateLegacyApiKey(
-    failedStorage,
-    async () => {
-      throw new Error("storage denied");
-    },
-    { configured: false, storage: "none" },
+    base,
+    config.createKeySyncState(),
   );
   assert.equal(failed.hadLegacy, true);
   assert.equal(failed.migrated, false);
-  assert.match(failed.error, /storage denied/);
-  assert.deepEqual(failed.status, { configured: false, storage: "none" });
+  assert.match(failed.error, /keychain read failed/);
+  assert.deepEqual(failed.status, { configured: false, storage: "none", base: null });
   assert.equal(failedStorage.data.has(legacyKey), false);
 
-  // Nothing to migrate: no write calls; stale empty key is still cleaned.
-  const emptyStorage = memoryStorage({ [legacyKey]: "   " });
-  const empty = await config.migrateLegacyApiKey(
-    emptyStorage,
-    async () => {
-      throw new Error("should not be called");
+  // Unbound legacy key without a valid base is deleted and asks for re-entry.
+  const noBaseStorage = memoryStorage({ [legacyKey]: "sk-legacy" });
+  const noBaseCalls = [];
+  const noBase = await config.syncLegacyApiKey(
+    noBaseStorage,
+    async (command) => {
+      noBaseCalls.push(command);
+      if (command === "speech_api_key_status")
+        return { configured: false, storage: "none", base: null };
+      throw new Error("unexpected " + command);
     },
-    { configured: true, storage: "fallback" },
+    "",
+    config.createKeySyncState(),
   );
-  assert.deepEqual(empty, {
-    hadLegacy: false,
-    migrated: false,
-    status: { configured: true, storage: "fallback" },
-  });
-  assert.equal(emptyStorage.data.has(legacyKey), false);
+  assert.equal(noBase.hadLegacy, true);
+  assert.match(noBase.error, /接口地址/);
+  assert.equal(noBaseStorage.data.has(legacyKey), false);
+  assert.deepEqual(noBaseCalls, ["speech_api_key_status"]);
+
+  // Stale results from refreshes started before a user edit are discarded.
+  assert.equal(config.shouldApplyApiKeyResult(1, 1, false), true);
+  assert.equal(config.shouldApplyApiKeyResult(1, 2, false), false);
+  assert.equal(config.shouldApplyApiKeyResult(1, 1, true), false);
 });
 
 test("CosyVoice status states, progress/cache text and speech profiles are deterministic", () => {

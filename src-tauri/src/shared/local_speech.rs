@@ -134,6 +134,20 @@ pub fn endpoint(base: &str, path: &str) -> Result<(Url, bool), String> {
     Ok((url, loopback))
 }
 
+/// Canonical base URL used for API key service binding.
+pub fn canonical_base(base: &str) -> Result<String, String> {
+    let (mut url, _) = endpoint(base, "audio/speech")?;
+    let prefix = url
+        .path()
+        .trim_end_matches("/audio/speech")
+        .trim_end_matches('/')
+        .to_string();
+    url.set_path(if prefix.is_empty() { "/" } else { &prefix });
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url.as_str().trim_end_matches('/').to_string())
+}
+
 fn origin_path(base: &str, path: &str) -> Result<(Url, bool), String> {
     let (mut url, loopback) = endpoint(base, "models")?;
     url.set_path(path);

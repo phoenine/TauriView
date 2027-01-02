@@ -125,27 +125,50 @@ window.addEventListener("load", async () => {
     let cosyServiceMode = "multi";
     let keyConfigured = false;
     let keyStorage = "none";
+    let keyBase = null;
     let keySetStorage = "keychain";
     let pickedPath = "";
     const keySetValues = [];
+    const keyMigrateCalls = [];
+    const speechCommands = [];
     const probe = { authFail: false, noModels: false };
     const detectCalls = [];
     const importCalls = [];
     const projectSelectCalls = [];
     let projectForgetCalls = 0;
     const speechBridge = { async invoke(command, args) {
-      if (command === "speech_api_key_status") return { configured: keyConfigured, storage: keyStorage };
+      if (command === "speech_api_key_status") {
+        return { configured: keyConfigured, storage: keyStorage, base: keyBase };
+      }
+      if (command === "speech_api_key_migrate") {
+        keyMigrateCalls.push(args);
+        if (keyConfigured) {
+          return {
+            outcome: "already_present",
+            status: { configured: true, storage: keyStorage, base: keyBase },
+          };
+        }
+        keyConfigured = true;
+        keyStorage = "keychain";
+        keyBase = args.base;
+        return {
+          outcome: "migrated",
+          status: { configured: true, storage: "keychain", base: keyBase },
+        };
+      }
       if (command === "speech_api_key_set") {
         if (args.value === "sk-reject") throw Error("keychain denied");
         keySetValues.push(args.value);
         keyConfigured = true;
         keyStorage = keySetStorage;
-        return { configured: true, storage: keyStorage };
+        keyBase = args.base;
+        return { configured: true, storage: keyStorage, base: keyBase };
       }
       if (command === "speech_api_key_delete") {
         keyConfigured = false;
         keyStorage = "none";
-        return { configured: false, storage: "none" };
+        keyBase = null;
+        return { configured: false, storage: "none", base: null };
       }
       if (command === "cosy_status") return structuredClone(cosyStatus);
       if (command === "cosy_service_probe") {
@@ -201,20 +224,28 @@ window.addEventListener("load", async () => {
         return [{ id: "nova", label: "Nova", lang: "en" }];
       }
       if (command === "speech_cache") return Math.round(142.8 * 1048576);
-      if (command !== "speech_wav") throw Error("unexpected command " + command);
+      if (command !== "speech_wav" && command !== "cosy_speech_wav") {
+        throw Error("unexpected command " + command);
+      }
       if (args.profile && Object.prototype.hasOwnProperty.call(args.profile, "api_key")) {
         throw Error("API key leaked in speech profile");
       }
+      speechCommands.push(command);
       calls.push(args);
       return silentWav();
     }};
+    localStorage.setItem("tauriview.mac.tts.base", "https://api.openai.com/v1");
     localStorage.setItem("tauriview.mac.tts.apiKey", "sk-legacy-migrate");
     window.__TAURI_INTERNALS__ = speechBridge;
+    control("macSpeechBase").value = "https://api.openai.com/v1";
     document.querySelector('.sn-item[data-pane="listening"]').click();
     change("macEngine", "cosy");
     await until(() => localStorage.getItem("tauriview.mac.tts.apiKey") === null
-      && keyConfigured && control("macSpeechKeyHint").textContent.includes("已保存在钥匙串"), "legacy api key migration");
-    if (keySetValues[0] !== "sk-legacy-migrate") throw Error("legacy api key not migrated");
+      && keyConfigured && keyBase === "https://api.openai.com/v1"
+      && control("macSpeechKeyHint").textContent.includes("已保存在钥匙串"), "legacy api key migration");
+    if (keyMigrateCalls.length !== 1 || keyMigrateCalls[0].value !== "sk-legacy-migrate"
+      || keyMigrateCalls[0].base !== "https://api.openai.com/v1"
+      || keySetValues.length !== 0) throw Error("legacy api key migration request");
     await until(() => control("macCosyVoice").options.length === 2, "cosy multi-voice scan");
     if (!control("macSystemVoice").hidden || control("macCosyCard").hidden || !control("macCustomCard").hidden) {
       throw Error("unexpected card visibility in cosy mode");
@@ -260,12 +291,20 @@ window.addEventListener("load", async () => {
       || importCalls[0].name !== "测试音色" || importCalls[0].refText !== "参考文本") throw Error("import request");
     if (control("macCosyVoice").value !== "custom_1") throw Error("imported voice not selected");
     const beforeCosyPreview = calls.length;
+    const beforeCosyCommands = speechCommands.length;
     control("macSpeechPreview").click();
     await until(() => control("macSpeechStatus").textContent.includes("试听完成"), "WAV playback: cosy preview");
     if (calls.length !== beforeCosyPreview + 1) throw Error("cosy preview did not issue one request");
+    if (speechCommands.length !== beforeCosyCommands + 1
+      || speechCommands.at(-1) !== "cosy_speech_wav") {
+      throw Error("cosy preview must use the fixed unkeyed command");
+    }
     if (calls.at(-1).profile.voice !== "custom_1" || calls.at(-1).profile.revision !== "fp-custom"
       || calls.at(-1).profile.base !== "http://127.0.0.1:7861/v1" || calls.at(-1).persist) {
       throw Error("incorrect cosy preview request");
+    }
+    if (Object.keys(calls.at(-1)).sort().join(",") !== "input,persist,profile") {
+      throw Error("unexpected cosy preview args");
     }
     // Legacy try-soft-voice.py occupying 7861: lock to soft and use legacy model/voice.
     cosyServiceMode = "legacy";
@@ -277,6 +316,9 @@ window.addEventListener("load", async () => {
     control("macSpeechPreview").click();
     await until(() => calls.length === beforeLegacyPreview + 1
       && control("macSpeechStatus").textContent.includes("试听完成"), "legacy soft preview");
+    if (speechCommands.at(-1) !== "cosy_speech_wav") {
+      throw Error("legacy cosy preview must use the fixed unkeyed command");
+    }
     if (calls.at(-1).profile.model !== "cosyvoice3-soft" || calls.at(-1).profile.voice !== "soft") {
       throw Error("legacy service did not lock model/voice to soft");
     }
@@ -293,11 +335,17 @@ window.addEventListener("load", async () => {
     }
     await until(() => control("macSpeechKeyHint").textContent.includes("已保存在钥匙串"), "keychain api key status");
     if (control("macSpeechKey").value !== "") throw Error("API key must not be read back into renderer");
+    if (!control("macSpeechKeyHint").textContent.includes("绑定当前接口地址")) {
+      throw Error("key hint must show address binding");
+    }
     keySetStorage = "fallback";
     input("macSpeechKey", "sk-new-key");
     await until(() => control("macSpeechKey").value === ""
       && control("macSpeechKeyHint").textContent.includes("仅保存在本机"), "key fallback storage hint");
     if (!control("macSpeechKeyHint").classList.contains("is-warn")) throw Error("fallback key hint style");
+    if (keySetValues.at(-1) !== "sk-new-key" || keyBase !== "https://api.openai.com/v1") {
+      throw Error("custom key must be bound to the current canonical base");
+    }
     keySetStorage = "keychain";
     input("macSpeechBase", "https://api.openai.com/v1");
     if (!control("macSpeechBaseHint").textContent.includes("云端服务")) throw Error("missing cloud service hint");
@@ -332,6 +380,12 @@ window.addEventListener("load", async () => {
     probe.authFail = false;
     probe.noModels = true;
     input("macSpeechBase", "http://127.0.0.1:9999/v1");
+    await until(() => !keyConfigured && !control("macSpeechKeyHint").textContent.includes("已保存在钥匙串")
+      && !control("macSpeechKeyHint").textContent.includes("仅保存在本机"),
+      "changing base clears bound key");
+    if (!control("macSpeechStatus").textContent.includes("接口地址已变更")) {
+      throw Error("address change key prompt missing");
+    }
     input("macSpeechModel", "manual-model");
     input("macSpeechVoice", "manual-voice");
     control("macSpeechCheck").click();
@@ -347,6 +401,9 @@ window.addEventListener("load", async () => {
       || calls.at(-1).profile.model !== "manual-model" || calls.at(-1).profile.voice !== "manual-voice"
       || calls.at(-1).persist) {
       throw Error("incorrect custom preview request");
+    }
+    if (speechCommands.at(-1) !== "speech_wav") {
+      throw Error("custom preview must use the custom command");
     }
     change("macEngine", "system");
     if (control("macSystemVoice").hidden || !control("macCosyCard").hidden || !control("macCustomCard").hidden
@@ -370,6 +427,9 @@ window.addEventListener("load", async () => {
     change("macSpeechRate", "1.25");
     change("macPreload", "1");
     await delay(100);
+    if (detectCalls.some(call => call.args?.base === "http://127.0.0.1:7861/v1")) {
+      throw Error("built-in cosy must not be probed through keyed custom speech commands");
+    }
     delete window.__TAURI_INTERNALS__;
     const bytes = await (await fetch("tauri://localhost/sherlock.epub")).arrayBuffer();
     const host = document.createElement("div");

@@ -53,6 +53,7 @@ export interface SpeechVoice {
 export interface ApiKeyStatus {
   configured: boolean;
   storage: "keychain" | "fallback" | "none";
+  base: string | null;
 }
 
 export interface CosyDownloadState {
@@ -263,6 +264,21 @@ export function validateEndpoint(raw: string): EndpointCheck {
   }
 }
 
+/** Canonical custom TTS base URL used when binding an API Key in Rust. */
+export function canonicalBase(raw: string): string | null {
+  const check = validateEndpoint(raw);
+  if (!check.ok) return null;
+  try {
+    const url = new URL(raw.trim());
+    const path = url.pathname.replace(/\/+$/, "");
+    if (path.endsWith("/audio/speech")) return null;
+    const canonical = `${url.protocol}//${url.host}${path}`.replace(/\/+$/, "");
+    return canonical || null;
+  } catch {
+    return null;
+  }
+}
+
 export function originOf(raw: string): string {
   try {
     const url = new URL(raw.trim());
@@ -465,52 +481,115 @@ export function previewDisabled(input: {
   );
 }
 
+function noApiKeyStatus(): ApiKeyStatus {
+  return { configured: false, storage: "none", base: null };
+}
+
 function normalizeApiKeyStatus(value: unknown): ApiKeyStatus {
   if (typeof value === "object" && value !== null) {
-    const record = value as { configured?: unknown; storage?: unknown };
+    const record = value as { configured?: unknown; storage?: unknown; base?: unknown };
     const configured = record.configured === true;
     const storage =
       record.storage === "keychain" || record.storage === "fallback" ? record.storage : "none";
-    return configured && storage !== "none"
-      ? { configured: true, storage }
-      : { configured: false, storage: "none" };
+    const base = typeof record.base === "string" ? canonicalBase(record.base) : null;
+    if (configured && storage !== "none" && base) {
+      return { configured: true, storage, base };
+    }
   }
-  if (value === true) return { configured: true, storage: "fallback" };
-  return { configured: false, storage: "none" };
+  return noApiKeyStatus();
+}
+
+export interface ApiKeyStatusResult {
+  ok: boolean;
+  status: ApiKeyStatus;
+  error?: string;
+}
+
+export async function fetchApiKeyStatus(invoke: KeychainInvoke): Promise<ApiKeyStatusResult> {
+  try {
+    const raw = await invoke("speech_api_key_status");
+    const configured =
+      typeof raw === "object" && raw !== null
+        ? (raw as { configured?: unknown }).configured === true
+        : null;
+    if (configured === null) {
+      return { ok: false, status: noApiKeyStatus(), error: "无效的 API Key 状态响应。" };
+    }
+    const status = normalizeApiKeyStatus(raw);
+    if (configured && !status.configured) {
+      return {
+        ok: false,
+        status: noApiKeyStatus(),
+        error: "检测到缺少可信绑定地址的 API Key，请重新填写。",
+      };
+    }
+    return { ok: true, status };
+  } catch (error) {
+    return { ok: false, status: noApiKeyStatus(), error: String(error) };
+  }
 }
 
 export async function loadApiKeyStatus(invoke: KeychainInvoke): Promise<ApiKeyStatus> {
-  try {
-    return normalizeApiKeyStatus(await invoke("speech_api_key_status"));
-  } catch {
-    return { configured: false, storage: "none" };
-  }
+  return (await fetchApiKeyStatus(invoke)).status;
 }
 
 export async function saveApiKey(
   invoke: KeychainInvoke,
   value: string,
+  base: string,
 ): Promise<{ ok: boolean; status: ApiKeyStatus; error?: string }> {
   const trimmed = value.trim();
   try {
     if (!trimmed) {
+      const raw = await invoke("speech_api_key_delete");
+      const deleted =
+        typeof raw === "object" &&
+        raw !== null &&
+        (raw as { configured?: unknown }).configured === false;
+      if (!deleted) {
+        return { ok: false, status: noApiKeyStatus(), error: "无效的 API Key 状态响应。" };
+      }
+      return { ok: true, status: noApiKeyStatus() };
+    }
+    const canonical = canonicalBase(base);
+    if (!canonical) {
       return {
-        ok: true,
-        status: normalizeApiKeyStatus(await invoke("speech_api_key_delete")),
+        ok: false,
+        status: noApiKeyStatus(),
+        error: "请先填写有效的自定义 TTS 接口地址。",
       };
     }
-    const status = normalizeApiKeyStatus(await invoke("speech_api_key_set", { value: trimmed }));
-    if (!status.configured) {
-      return { ok: false, status: { configured: false, storage: "none" }, error: "无法保存 API Key。" };
+    const raw = await invoke("speech_api_key_set", { value: trimmed, base: canonical });
+    const status = normalizeApiKeyStatus(raw);
+    if (!status.configured || status.base !== canonical) {
+      return { ok: false, status: noApiKeyStatus(), error: "无法保存 API Key。" };
     }
     return { ok: true, status };
   } catch (error) {
     return {
       ok: false,
-      status: { configured: false, storage: "none" },
+      status: noApiKeyStatus(),
       error: String(error),
     };
   }
+}
+
+/** Read and immediately remove the legacy renderer-readable API Key. */
+export function takeLegacyApiKey(storage: StorageLike): string | null {
+  const legacyKey = TTS_PREFIX + "apiKey";
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(legacyKey);
+  } catch {
+    raw = null;
+  }
+  try {
+    storage.removeItem?.(legacyKey);
+  } catch {
+    /* ignore storage cleanup errors; caller still receives the value */
+  }
+  const value = (raw ?? "").trim();
+  return value || null;
 }
 
 export interface LegacyKeyMigration {
@@ -521,42 +600,107 @@ export interface LegacyKeyMigration {
 }
 
 export async function migrateLegacyApiKey(
-  storage: StorageLike,
   invoke: KeychainInvoke,
-  currentStatus?: ApiKeyStatus,
+  value: string,
+  base: string,
 ): Promise<LegacyKeyMigration> {
-  const legacyKey = TTS_PREFIX + "apiKey";
-  const legacy = (storage.getItem(legacyKey) ?? "").trim();
-  if (!legacy) {
-    storage.removeItem?.(legacyKey);
+  const canonical = canonicalBase(base);
+  if (!canonical) {
+    const current = await fetchApiKeyStatus(invoke);
+    if (current.ok && current.status.configured) {
+      return { hadLegacy: true, migrated: false, status: current.status };
+    }
     return {
-      hadLegacy: false,
+      hadLegacy: true,
       migrated: false,
-      status: currentStatus ?? (await loadApiKeyStatus(invoke)),
+      status: noApiKeyStatus(),
+      error: "旧版 API Key 缺少已绑定的服务地址，请填写接口地址后重新输入 API Key。",
     };
   }
-  const existing = currentStatus ?? (await loadApiKeyStatus(invoke));
-  let status = existing;
-  let migrated = false;
-  let error: string | undefined;
-  if (!existing.configured) {
-    const saved = await saveApiKey(invoke, legacy);
-    if (saved.ok) {
-      status = saved.status;
-      migrated = true;
-    } else {
-      error = saved.error || "旧版 API Key 迁移失败。";
+  try {
+    const raw = await invoke("speech_api_key_migrate", {
+      value: value.trim(),
+      base: canonical,
+    });
+    const record =
+      typeof raw === "object" && raw !== null
+        ? (raw as { outcome?: unknown; status?: unknown })
+        : null;
+    const outcome = record?.outcome;
+    const status = normalizeApiKeyStatus(record?.status);
+    if ((outcome !== "migrated" && outcome !== "already_present") || !status.configured) {
+      return {
+        hadLegacy: true,
+        migrated: false,
+        status: noApiKeyStatus(),
+        error: "API Key 迁移失败，请重新填写。",
+      };
+    }
+    return { hadLegacy: true, migrated: outcome === "migrated", status };
+  } catch (error) {
+    const current = await fetchApiKeyStatus(invoke);
+    return {
+      hadLegacy: true,
+      migrated: false,
+      status: current.ok && current.status.configured ? current.status : noApiKeyStatus(),
+      error: String(error),
+    };
+  }
+}
+
+export interface KeySyncState {
+  inFlight: Promise<LegacyKeyMigration> | null;
+}
+
+export function createKeySyncState(): KeySyncState {
+  return { inFlight: null };
+}
+
+export async function syncLegacyApiKey(
+  storage: StorageLike,
+  invoke: KeychainInvoke,
+  base: string,
+  state: KeySyncState = createKeySyncState(),
+): Promise<LegacyKeyMigration> {
+  const legacy = takeLegacyApiKey(storage);
+  if (legacy) {
+    if (!state.inFlight) {
+      let run: Promise<LegacyKeyMigration> | null = null;
+      run = migrateLegacyApiKey(invoke, legacy, base).finally(() => {
+        if (state.inFlight === run) state.inFlight = null;
+      });
+      state.inFlight = run;
+    }
+    return state.inFlight;
+  }
+  if (state.inFlight) {
+    try {
+      return await state.inFlight;
+    } catch {
+      /* fall through to a status reload */
     }
   }
-  // Never keep the old renderer-readable plaintext key, even if migration failed.
-  storage.removeItem?.(legacyKey);
-  return { hadLegacy: true, migrated, status, error };
+  const loaded = await fetchApiKeyStatus(invoke);
+  return {
+    hadLegacy: false,
+    migrated: false,
+    status: loaded.ok ? loaded.status : noApiKeyStatus(),
+    error: loaded.ok ? undefined : loaded.error,
+  };
+}
+
+export function shouldApplyApiKeyResult(
+  resultEpoch: number,
+  currentEpoch: number,
+  keyDirty: boolean,
+): boolean {
+  return !keyDirty && resultEpoch === currentEpoch;
 }
 
 export function apiKeyHint(status: ApiKeyStatus): string {
   if (status.storage === "fallback") {
-    return "云端服务填写密钥；钥匙串不可用，密钥仅保存在本机。";
+    return "云端服务填写密钥；钥匙串不可用，密钥仅保存在本机并绑定当前接口地址。";
   }
-  if (status.configured) return "云端服务填写密钥；已保存在钥匙串。";
+  if (status.configured) return "云端服务填写密钥；已保存在钥匙串并绑定当前接口地址。";
   return "云端服务填写密钥，本机服务留空。";
 }

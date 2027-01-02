@@ -16,7 +16,7 @@ use std::{
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-const BASE: &str = "http://127.0.0.1:7861/v1";
+pub(crate) const BASE: &str = "http://127.0.0.1:7861/v1";
 const MAX_IMPORT_BYTES: u64 = 30 * 1024 * 1024;
 const SOFT_REF_TEXT: &str = "五只胡萝卜，六只胡萝卜，七只胡萝卜。";
 const MODEL_DIR_NAME: &str = "Fun-CosyVoice3-0.5B-2512-8bit";
@@ -246,21 +246,25 @@ fn default_model_dir(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join("models").join(MODEL_DIR_NAME))
 }
 
+fn canonicalize_existing(path: PathBuf) -> Option<PathBuf> {
+    path.exists().then(|| path.canonicalize().unwrap_or(path))
+}
+
 fn resource_tts_path(app: &AppHandle, rel: &str) -> Option<PathBuf> {
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../resources/tts")
         .join(rel);
-    if cfg!(debug_assertions) && dev.exists() {
-        return Some(dev);
+    if cfg!(debug_assertions) {
+        if let Some(path) = canonicalize_existing(dev.clone()) {
+            return Some(path);
+        }
     }
-    let bundled = app.path().resource_dir().ok()?.join("tts").join(rel);
-    if bundled.exists() {
-        Some(bundled)
-    } else if dev.exists() {
-        Some(dev)
-    } else {
-        None
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        if let Some(path) = canonicalize_existing(resource_dir.join("tts").join(rel)) {
+            return Some(path);
+        }
     }
+    canonicalize_existing(dev)
 }
 
 pub fn is_valid_model_dir(dir: &Path) -> bool {
@@ -708,15 +712,20 @@ pub fn scan_voice_dir(
     }
 }
 
-fn push_legacy_runtime(roots: &mut Vec<PathBuf>, legacy: Option<PathBuf>, project_cleared: bool) {
+fn push_legacy_runtime(
+    roots: &mut Vec<PathBuf>,
+    legacy: impl FnOnce() -> Option<PathBuf>,
+    project_cleared: bool,
+) {
     if project_cleared {
         return;
     }
-    if let Some(legacy) = legacy {
-        let legacy_runtime = legacy.join("runtime");
-        if !roots.contains(&legacy_runtime) && is_real_dir(&legacy_runtime) {
-            roots.push(legacy_runtime);
-        }
+    let Some(legacy) = legacy() else {
+        return;
+    };
+    let legacy_runtime = legacy.join("runtime");
+    if !roots.contains(&legacy_runtime) && is_real_dir(&legacy_runtime) {
+        roots.push(legacy_runtime);
     }
 }
 
@@ -729,12 +738,26 @@ fn project_runtime_roots(app: &AppHandle) -> Vec<PathBuf> {
         }
     }
     let cleared = load_config(app).project_cleared;
-    push_legacy_runtime(&mut runtime_roots, legacy_project_root(app), cleared);
+    push_legacy_runtime(&mut runtime_roots, || legacy_project_root(app), cleared);
     runtime_roots
 }
 
 fn allowed_voice_roots(app: &AppHandle) -> Vec<PathBuf> {
-    let mut roots = project_runtime_roots(app);
+    let mut roots = Vec::new();
+    let cleared = load_config(app).project_cleared;
+    if let Some(project) = resolve_project_dir(app) {
+        // Pre-register a future runtime directory; Python resolves roots on every
+        // manifest read and requires the directory to exist and not be a link.
+        roots.push(project.join("runtime"));
+    }
+    if !cleared {
+        if let Some(legacy) = legacy_project_root(app) {
+            let legacy_runtime = legacy.join("runtime");
+            if !roots.contains(&legacy_runtime) {
+                roots.push(legacy_runtime);
+            }
+        }
+    }
     if let Ok(data) = tts_data_dir(app) {
         // Keep the future import root even before the first import so a running
         // server accepts newly imported voices once the directory appears.
@@ -838,7 +861,11 @@ pub fn cosy_available(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub fn cosy_status(app: AppHandle, service: tauri::State<'_, Cosy>) -> CosyStatus {
-    build_status(&app, &service)
+    let status = build_status(&app, &service);
+    if status.ready {
+        let _ = write_voices_manifest(&app);
+    }
+    status
 }
 
 #[tauri::command]
@@ -889,7 +916,7 @@ pub fn cosy_forget(app: AppHandle, service: tauri::State<'_, Cosy>) -> Result<Co
     Ok(build_status(&app, &service))
 }
 
-fn pick_audio(app: &AppHandle) -> Result<Option<(PathBuf, u64)>, String> {
+fn pick_audio(app: &AppHandle) -> Result<Option<(PathBuf, u64, String)>, String> {
     let picked = app
         .dialog()
         .file()
@@ -912,7 +939,8 @@ fn pick_audio(app: &AppHandle) -> Result<Option<(PathBuf, u64)>, String> {
         .map(str::to_lowercase)
         .filter(|ext| matches!(ext.as_str(), "wav" | "m4a" | "mp3" | "flac"))
         .ok_or("仅支持 WAV、M4A、MP3 或 FLAC 格式。")?;
-    Ok(Some((src, meta.len())))
+    let (bytes, hash) = read_import_file(&src)?;
+    Ok(Some((src, bytes.len() as u64, hash)))
 }
 
 #[tauri::command]
@@ -920,7 +948,7 @@ pub async fn cosy_pick_reference_audio(
     app: AppHandle,
     service: tauri::State<'_, Cosy>,
 ) -> Result<Option<ReferencePick>, String> {
-    let Some((src, size)) = pick_audio(&app)? else {
+    let Some((src, size, hash)) = pick_audio(&app)? else {
         return Ok(None);
     };
     let name = src
@@ -928,7 +956,6 @@ pub async fn cosy_pick_reference_audio(
         .and_then(|value| value.to_str())
         .unwrap_or("reference")
         .to_owned();
-    let hash = hash_file(&src).ok_or("无法读取参考音频内容。")?;
     *service.pending_import.lock().map_err(|_| "导入状态忙")? = Some(PendingImport {
         path: src.clone(),
         size,
@@ -967,6 +994,43 @@ fn validate_pending_import(
         return Err("请通过「选择文件」重新选择参考音频。".into());
     }
     Ok(pending)
+}
+
+#[cfg(unix)]
+fn open_import_file(path: &Path) -> Result<fs::File, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| "无法读取参考音频内容。".to_string())
+}
+
+#[cfg(not(unix))]
+fn open_import_file(path: &Path) -> Result<fs::File, String> {
+    fs::File::open(path).map_err(|_| "无法读取参考音频内容。".to_string())
+}
+
+/// Read the chosen reference through one no-follow file handle with a hard byte
+/// ceiling, so metadata, hash and copied bytes come from the same bounded read.
+fn read_import_file(path: &Path) -> Result<(Vec<u8>, String), String> {
+    let file = open_import_file(path)?;
+    let meta = file.metadata().map_err(|_| "无法读取音频文件。")?;
+    if !meta.file_type().is_file() {
+        return Err("参考音频文件无效或不是普通文件。".into());
+    }
+    if meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
+        return Err("参考音频文件无效或超过 30 MB。".into());
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_IMPORT_BYTES) as usize);
+    file.take(MAX_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "无法读取参考音频内容。".to_string())?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err("参考音频文件无效或超过 30 MB。".into());
+    }
+    let hash = hash_bytes(&bytes);
+    Ok((bytes, hash))
 }
 
 fn verify_pending_bytes(pending: &PendingImport, bytes: &[u8]) -> Result<(), String> {
@@ -1015,17 +1079,77 @@ fn import_voice_bytes(
         if !is_regular_file(&target_ref) {
             return Err("目标参考音频不是普通文件。".into());
         }
-        fs::remove_file(&target_ref).map_err(|_| "无法更新参考音频。")?;
+        // Identical content already present (including re-import from the target
+        // itself): keep the original file untouched and only refresh metadata.
+        let existing_meta =
+            fs::symlink_metadata(&target_ref).map_err(|_| "无法读取已有参考音频。")?;
+        let same_content = existing_meta.len() == bytes.len() as u64
+            && hash_file(&target_ref).as_deref() == Some(hash_bytes(bytes).as_str());
+        if same_content {
+            write_voice_metadata(
+                &target_dir,
+                &voice_id,
+                trimmed_name,
+                ref_text,
+                &ref_filename,
+            )?;
+            return Ok(voice_id);
+        }
     }
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target_ref)
-        .map_err(|_| "无法写入参考音频。")?;
-    if file.write_all(bytes).is_err() {
-        let _ = fs::remove_file(&target_ref);
-        return Err("无法写入参考音频。".into());
+    // Write a unique temp file in the same directory, then atomically replace.
+    let mut temp_name = None;
+    let mut temp_file = None;
+    for attempt in 0..100 {
+        let candidate =
+            target_dir.join(format!(".reference.{}.{}.tmp", std::process::id(), attempt));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp_name = Some(candidate);
+                temp_file = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("无法写入参考音频。".into()),
+        }
     }
+    let (temp_path, mut file) = match (temp_name, temp_file) {
+        (Some(path), Some(file)) => (path, file),
+        _ => return Err("无法写入参考音频。".into()),
+    };
+    if let Err(error) = file.write_all(bytes) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(if error.raw_os_error() == Some(libc::ENOSPC) {
+            "无法写入参考音频：磁盘空间不足。".into()
+        } else {
+            "无法写入参考音频。".into()
+        });
+    }
+    drop(file);
+    if fs::rename(&temp_path, &target_ref).is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return Err("无法保存参考音频。".into());
+    }
+    write_voice_metadata(
+        &target_dir,
+        &voice_id,
+        trimmed_name,
+        ref_text,
+        &ref_filename,
+    )?;
+    Ok(voice_id)
+}
+
+fn write_voice_metadata(
+    target_dir: &Path,
+    voice_id: &str,
+    trimmed_name: &str,
+    ref_text: &str,
+    ref_filename: &str,
+) -> Result<(), String> {
     let meta_json = serde_json::json!({
         "voice": voice_id,
         "name": trimmed_name,
@@ -1040,8 +1164,11 @@ fn import_voice_bytes(
         let _ = fs::remove_file(&tmp);
     }
     fs::write(&tmp, manifest).map_err(|_| "无法保存音色配置。")?;
-    fs::rename(&tmp, &manifest_dest).map_err(|_| "无法保存音色配置。")?;
-    Ok(voice_id)
+    if fs::rename(&tmp, &manifest_dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("无法保存音色配置。".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1052,20 +1179,13 @@ fn import_voice_file(
     ref_text: &str,
 ) -> Result<String, String> {
     validate_import_text(name, ref_text)?;
-    if !is_regular_file(src) {
-        return Err("参考音频文件无效或不是普通文件。".into());
-    }
-    let meta = fs::symlink_metadata(src).map_err(|_| "无法读取音频文件。")?;
-    if meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
-        return Err("参考音频文件无效或超过 30 MB。".into());
-    }
     let ext = src
         .extension()
         .and_then(|value| value.to_str())
         .map(str::to_lowercase)
         .filter(|ext| matches!(ext.as_str(), "wav" | "m4a" | "mp3" | "flac"))
         .ok_or("仅支持 WAV、M4A、MP3 或 FLAC 格式。")?;
-    let bytes = fs::read(src).map_err(|_| "无法读取参考音频内容。")?;
+    let (bytes, _) = read_import_file(src)?;
     import_voice_bytes(voices_root, &bytes, &ext, name, ref_text)
 }
 
@@ -1083,15 +1203,11 @@ pub async fn cosy_import_voice(
         .map_err(|_| "导入状态忙")?
         .clone();
     let pending = validate_pending_import(pending, &source_path)?;
-    if !is_regular_file(&pending.path) {
-        return Err("参考音频文件无效或不是普通文件。".into());
-    }
-    let meta = fs::symlink_metadata(&pending.path).map_err(|_| "无法读取音频文件。")?;
-    if meta.len() != pending.size || meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
+    let (bytes, hash) = read_import_file(&pending.path)?;
+    verify_pending_bytes(&pending, &bytes)?;
+    if hash != pending.hash {
         return Err("参考音频在选择后已发生变化，请重新选择。".into());
     }
-    let bytes = fs::read(&pending.path).map_err(|_| "无法读取参考音频内容。")?;
-    verify_pending_bytes(&pending, &bytes)?;
     let ext = pending
         .path
         .extension()
@@ -1797,13 +1913,70 @@ mod tests {
         assert_eq!(voice.mode, "Zero-Shot");
 
         // Re-importing the same content and name updates in place rather than duplicating.
+        let target_ref = voices_root.join(&id).join("reference.wav");
+        #[cfg(unix)]
+        let original_inode = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&target_ref).unwrap().ino()
+        };
         let again = import_voice_file(&voices_root, &source, "深夜电台", "新文本").unwrap();
         assert_eq!(again, id);
+        // Re-importing the already-imported reference itself keeps the same file.
+        let from_target =
+            import_voice_file(&voices_root, &target_ref, "深夜电台", "再次导入").unwrap();
+        assert_eq!(from_target, id);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(fs::metadata(&target_ref).unwrap().ino(), original_inode);
+        }
+        let voice_json: serde_json::Value =
+            serde_json::from_slice(&fs::read(voices_root.join(&id).join("voice.json")).unwrap())
+                .unwrap();
+        assert_eq!(voice_json["ref_text"], "再次导入");
 
         fs::write(&source, b"RIFFdifferent").unwrap();
         let other = import_voice_file(&voices_root, &source, "深夜电台", "").unwrap();
         assert_ne!(other, id);
         assert!(import_voice_file(&voices_root, &source, "", "").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn expected_voice_id(name: &str, bytes: &[u8]) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(name.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(hash_bytes(bytes).as_bytes());
+        format!("custom_{}", &format!("{:x}", hasher.finalize())[..8])
+    }
+
+    #[test]
+    fn failed_import_preserves_existing_audio_and_replacement_is_atomic() {
+        let root = temp_root("import-atomic");
+        let voices_root = root.join("voices");
+        let source = root.join("new.wav");
+        let new_bytes = b"RIFFnew-audio";
+        let old_bytes = b"RIFFold-audio";
+        fs::write(&source, new_bytes).unwrap();
+        let id = expected_voice_id("深夜电台", new_bytes);
+        let target_dir = voices_root.join(&id);
+        fs::create_dir_all(&target_dir).unwrap();
+        let target_ref = target_dir.join("reference.wav");
+        fs::write(&target_ref, old_bytes).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o500)).unwrap();
+            assert!(import_voice_file(&voices_root, &source, "深夜电台", "失败保留").is_err());
+            assert_eq!(fs::read(&target_ref).unwrap(), old_bytes);
+            fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        let imported = import_voice_file(&voices_root, &source, "深夜电台", "替换成功").unwrap();
+        assert_eq!(imported, id);
+        assert_eq!(fs::read(&target_ref).unwrap(), new_bytes);
+        assert!(target_dir.join("voice.json").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1830,9 +2003,20 @@ mod tests {
         assert!(verify_pending_bytes(&pending, &bytes).is_ok());
         // Content changed between picker and import must be rejected.
         assert!(verify_pending_bytes(&pending, b"RIFFchanged").is_err());
+        // Same-length content swap is also rejected by the content hash.
+        let mut same_length = bytes.clone();
+        same_length[0] ^= 0xff;
+        assert_eq!(same_length.len(), bytes.len());
+        assert!(verify_pending_bytes(&pending, &same_length).is_err());
         assert!(validate_pending_import(None, canonical.to_str().unwrap()).is_err());
         assert!(validate_pending_import(Some(pending.clone()), other.to_str().unwrap()).is_err());
         assert!(validate_pending_import(Some(pending), "/definitely/missing").is_err());
+
+        // Oversized sparse files are rejected from metadata before any large read.
+        let big = root.join("big.wav");
+        let big_file = fs::File::create(&big).unwrap();
+        big_file.set_len(MAX_IMPORT_BYTES + 1).unwrap();
+        assert!(read_import_file(&big).is_err());
 
         #[cfg(unix)]
         {
@@ -1842,6 +2026,9 @@ mod tests {
             let link = root.join("link");
             std::os::unix::fs::symlink(&real_dir, &link).unwrap();
             assert!(ensure_real_dir(&link).is_err());
+            let file_link = root.join("file-link.wav");
+            std::os::unix::fs::symlink(&canonical, &file_link).unwrap();
+            assert!(read_import_file(&file_link).is_err());
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -1853,12 +2040,42 @@ mod tests {
         fs::create_dir_all(legacy.join("runtime/voice")).unwrap();
         let legacy_runtime = legacy.join("runtime");
         let mut roots = Vec::new();
-        push_legacy_runtime(&mut roots, Some(legacy.clone()), true);
+        let calls = std::cell::Cell::new(0u32);
+        push_legacy_runtime(
+            &mut roots,
+            || {
+                calls.set(calls.get() + 1);
+                Some(legacy.clone())
+            },
+            true,
+        );
+        assert_eq!(calls.get(), 0);
         assert!(roots.is_empty());
-        push_legacy_runtime(&mut roots, Some(legacy.clone()), false);
+        push_legacy_runtime(
+            &mut roots,
+            || {
+                calls.set(calls.get() + 1);
+                Some(legacy.clone())
+            },
+            false,
+        );
+        assert_eq!(calls.get(), 1);
         assert_eq!(roots, vec![legacy_runtime.clone()]);
-        push_legacy_runtime(&mut roots, Some(legacy), false);
+        push_legacy_runtime(&mut roots, || Some(legacy), false);
         assert_eq!(roots, vec![legacy_runtime]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn canonicalize_existing_removes_parent_segments() {
+        let root = temp_root("canonicalize");
+        fs::create_dir_all(root.join("resources")).unwrap();
+        fs::create_dir_all(root.join("missing")).unwrap();
+        let path = root.join("missing/../resources");
+        let canonical = canonicalize_existing(path).unwrap();
+        assert!(canonical.is_absolute());
+        assert!(!canonical.to_string_lossy().contains(".."));
+        assert_eq!(canonical, root.join("resources").canonicalize().unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 

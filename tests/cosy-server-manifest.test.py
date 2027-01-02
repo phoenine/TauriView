@@ -98,6 +98,65 @@ class ManifestRefTests(unittest.TestCase):
         # A symlinked allowed root is ignored.
         self.assertEqual(self.load(self.item(self.ref), [str(link_dir)]), {})
 
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlink unsupported")
+    def test_ancestor_symlink_is_fixed_once_and_then_rejected(self):
+        real_parent = self.root / "real-parent"
+        real_root = real_parent / "voices"
+        real_root.mkdir(parents=True)
+        nested = real_root / "reference.wav"
+        nested.write_bytes(b"RIFFnested")
+        link_parent = self.root / "link-parent"
+        link_parent.symlink_to(real_parent)
+        specs = cosy_server._prepare_allowed_roots([str(link_parent / "voices")])
+        self.assertEqual(len(specs), 1)
+        manifest = self.root / "manifest-snapshot.json"
+        manifest.write_text(
+            json.dumps([self.item(nested, real_root)]), encoding="utf-8"
+        )
+        self.assertIn(
+            "demo",
+            cosy_server.load_manifest(manifest, prepared_roots=specs),
+        )
+        # Swapping the previously trusted directory for a symlink after startup
+        # must invalidate the snapshot instead of following the new target.
+        moved = real_parent / "voices-real"
+        real_root.rename(moved)
+        real_root.symlink_to(self.outside)
+        self.assertEqual(cosy_server._resolve_allowed_roots(specs), [])
+        self.assertEqual(
+            cosy_server.load_manifest(manifest, prepared_roots=specs), {}
+        )
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlink unsupported")
+    def test_future_allowed_root_is_derived_from_fixed_parent(self):
+        appdata = self.root / "appdata"
+        appdata.mkdir()
+        future_root = appdata / "voices"
+        manifest = self.root / "future-manifest.json"
+        future_ref = future_root / "reference.wav"
+        manifest.write_text(
+            json.dumps([self.item(future_ref, future_root)]), encoding="utf-8"
+        )
+        specs = cosy_server._prepare_allowed_roots([str(future_root)])
+        self.assertEqual(len(specs), 1)
+        # Missing future directory stays unavailable until it really appears.
+        self.assertEqual(
+            cosy_server.load_manifest(manifest, prepared_roots=specs), {}
+        )
+        future_root.mkdir()
+        future_ref.write_bytes(b"RIFFfuture")
+        self.assertIn(
+            "demo",
+            cosy_server.load_manifest(manifest, prepared_roots=specs),
+        )
+        # Replacing the future directory with a symlink is rejected.
+        future_root.rename(appdata / "voices-real")
+        future_root.symlink_to(self.voice_dir)
+        self.assertEqual(cosy_server._resolve_allowed_roots(specs), [])
+        self.assertEqual(
+            cosy_server.load_manifest(manifest, prepared_roots=specs), {}
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

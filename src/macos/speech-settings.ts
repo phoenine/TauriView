@@ -1,7 +1,6 @@
 import { isTauri } from "../runtime";
 import html from "./listening-settings.html?raw";
 import {
-  COSY_BASE,
   COSY_DEFAULT_MODEL,
   COSY_LEGACY_MODEL,
   SPEED_VALUES,
@@ -10,16 +9,18 @@ import {
   baseHint,
   buildSpeechProfile,
   cacheDescription,
+  canonicalBase,
   cosyViewState,
+  createKeySyncState,
   downloadStats,
   formatSpeedLabel,
-  loadApiKeyStatus,
-  migrateLegacyApiKey,
   previewDisabled,
   readTtsConfig,
   resolveCustomProbe,
   sanitizeEngine,
   saveApiKey,
+  shouldApplyApiKeyResult,
+  syncLegacyApiKey,
   validateEndpoint,
   visibleCosyVoices,
   type ApiKeyStatus,
@@ -82,8 +83,12 @@ export function speechSettings(stop: () => void, preview: () => void) {
   let pollTimer: number | null = null;
   let cosyModelId = COSY_DEFAULT_MODEL;
   let keyDirty = false;
+  let keyEpoch = 0;
+  let keySaving = 0;
   let cacheBytes = 0;
-  let keyStatus: ApiKeyStatus = { configured: false, storage: "none" };
+  let keyStatus: ApiKeyStatus = { configured: false, storage: "none", base: null };
+  let keyReconcile: Promise<void> | null = null;
+  const keySyncState = createKeySyncState();
   let cosyService: CosyServiceStatus = { mode: "unknown", message: "" };
 
   let cosyState: CosyStatus = {
@@ -500,8 +505,9 @@ export function speechSettings(stop: () => void, preview: () => void) {
   }
 
   function switchEngine(next: Engine) {
+    const wasCustom = engine.value === "custom";
     stop();
-    void persistKey();
+    if (wasCustom) void persistKey();
     engine.value = next;
     save("engine", next);
     showEngine();
@@ -615,26 +621,79 @@ export function speechSettings(stop: () => void, preview: () => void) {
   }
 
   async function refreshApiKeyStatus() {
-    if (keyDirty) return;
-    const current = await loadApiKeyStatus(invokeNative);
-    const migration = await migrateLegacyApiKey(localStorage, invokeNative, current);
-    if (keyDirty) return;
+    if (keyDirty || keySaving > 0 || keyReconcile) return;
+    const epoch = ++keyEpoch;
+    const migration = await syncLegacyApiKey(
+      localStorage,
+      invokeNative,
+      canonicalBase(base.value) ?? "",
+      keySyncState,
+    );
+    if (!shouldApplyApiKeyResult(epoch, keyEpoch, keyDirty)) return;
+    if (keySaving > 0) return;
     keyStatus = migration.status;
     updateKeyHint();
-    if (migration.hadLegacy && migration.error && !keyStatus.configured) {
-      report("旧版 API Key 迁移失败，请重新填写。", false);
+    if (migration.error) {
+      const message = migration.hadLegacy
+        ? `${migration.error} 请重新填写 API Key。`
+        : migration.error;
+      report(message, true);
     }
+    await reconcileKeyBinding();
+  }
+
+  function reconcileKeyBinding(): Promise<void> {
+    if (keyReconcile) return keyReconcile;
+    keyReconcile = (async () => {
+      if (keyDirty || !keyStatus.configured) return;
+      const current = canonicalBase(base.value);
+      if (keyStatus.base && current === keyStatus.base) return;
+      const epoch = ++keyEpoch;
+      keySaving++;
+      let result;
+      try {
+        result = await saveApiKey(invokeNative, "", keyStatus.base ?? "");
+      } finally {
+        keySaving--;
+      }
+      if (!shouldApplyApiKeyResult(epoch, keyEpoch, keyDirty)) return;
+      if (result.ok) {
+        keyStatus = result.status;
+        updateKeyHint();
+        report("接口地址已变更，请重新填写 API Key。", false);
+      } else {
+        report(result.error || "无法清除旧 API Key。", true);
+      }
+    })().finally(() => {
+      keyReconcile = null;
+    });
+    return keyReconcile;
   }
 
   async function persistKey() {
     if (!keyDirty) return;
     const value = apiKey.value.trim();
+    const boundBase = canonicalBase(base.value) ?? "";
+    if (value && !boundBase) {
+      report("请先填写有效的自定义 TTS 接口地址。", true);
+      keyDirty = true;
+      return;
+    }
+    const epoch = ++keyEpoch;
     keyDirty = false;
-    const result = await saveApiKey(invokeNative, value);
+    keySaving++;
+    let result;
+    try {
+      result = await saveApiKey(invokeNative, value, boundBase);
+    } finally {
+      keySaving--;
+    }
+    if (!shouldApplyApiKeyResult(epoch, keyEpoch, keyDirty)) return;
     if (result.ok) {
       keyStatus = result.status;
       updateKeyHint();
-      if (!keyDirty) apiKey.value = "";
+      if (value) apiKey.value = "";
+      await reconcileKeyBinding();
     } else {
       keyDirty = true;
       report(result.error || "无法保存 API Key。", true);
@@ -643,6 +702,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
   async function checkCustomService() {
     stop();
+    await reconcileKeyBinding();
     await persistKey();
     if (keyDirty) return;
     const token = ++change;
@@ -824,7 +884,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
   }
 
   async function refreshSettings() {
-    void persistKey();
+    if (keyDirty) await persistKey();
     void refreshApiKeyStatus();
     if (system()) return;
     void cache();
@@ -896,6 +956,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
     renderShared();
     report("设置已更新，可重新试听。");
   };
+  base.onchange = () => void reconcileKeyBinding();
   model.oninput = () => {
     stop();
     ++change;
@@ -914,6 +975,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
   };
   apiKey.oninput = () => {
     keyDirty = true;
+    ++keyEpoch;
     stop();
     ++change;
     report("设置已更新，可重新试听。");
@@ -960,11 +1022,15 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
   async function generate(input: string, sample = false): Promise<ArrayBuffer> {
     const token = generation;
-    await persistKey();
-    if (keyDirty) throw new Error("API Key 保存失败，请重试。");
+    if (!cosy()) {
+      await reconcileKeyBinding();
+      await persistKey();
+      if (keyDirty) throw new Error("API Key 保存失败，请重试。");
+    }
     const request = () => {
       const cfg = profile();
-      return native<ArrayBuffer>("speech_wav", {
+      const command = cosy() ? "cosy_speech_wav" : "speech_wav";
+      return native<ArrayBuffer>(command, {
         profile: cfg,
         input,
         persist: !sample && persistChecked,
@@ -978,13 +1044,16 @@ export function speechSettings(stop: () => void, preview: () => void) {
         await native("cosy_start");
         if (token !== generation) throw new Error("已切换语音设置");
         try {
-          const ids = await native<string[]>("speech_models", { base: COSY_BASE });
-          if (ids.includes(COSY_DEFAULT_MODEL)) {
+          const next = await native<CosyServiceStatus>("cosy_service_probe");
+          if (next.mode === "multi") {
             cosyModelId = COSY_DEFAULT_MODEL;
-            cosyService = { mode: "multi", message: "" };
-          } else if (ids.includes(COSY_LEGACY_MODEL)) {
+            cosyService = { mode: "multi", message: next.message || "" };
+          } else if (next.mode === "legacy") {
             cosyModelId = COSY_LEGACY_MODEL;
-            cosyService = { mode: "legacy", message: LEGACY_SERVICE_MESSAGE };
+            cosyService = {
+              mode: "legacy",
+              message: next.message || LEGACY_SERVICE_MESSAGE,
+            };
             renderCosyCard();
             renderShared();
           }

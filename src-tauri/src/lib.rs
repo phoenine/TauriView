@@ -68,11 +68,15 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             platform::speech_commands::speech_wav,
             #[cfg(target_os = "macos")]
+            platform::speech_commands::cosy_speech_wav,
+            #[cfg(target_os = "macos")]
             platform::speech_secrets::speech_api_key_status,
             #[cfg(target_os = "macos")]
             platform::speech_secrets::speech_api_key_set,
             #[cfg(target_os = "macos")]
             platform::speech_secrets::speech_api_key_delete,
+            #[cfg(target_os = "macos")]
+            platform::speech_secrets::speech_api_key_migrate,
             #[cfg(target_os = "macos")]
             platform::cosy::cosy_available,
             #[cfg(target_os = "macos")]

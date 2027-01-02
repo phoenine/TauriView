@@ -99,16 +99,77 @@ def encode_wav(signal, sample_rate: int, tempo: float = 1.0) -> bytes:
     return raw_wav
 
 
-def _canonical_roots(allowed_roots) -> list:
-    roots = []
+def _prepare_root(raw):
+    """Snapshot one allowed root as (fixed canonical base, missing components).
+
+    Existing ancestor directories (for example a user-selected project path)
+    are resolved once at startup and fixed to their canonical path. A missing
+    suffix such as a future ``runtime`` or ``voices`` directory is derived
+    from that fixed base and every component must later appear as a real
+    directory, never a symlink. Directly symlinked roots are rejected.
+    """
+    try:
+        root = Path(str(raw))
+        if not root.is_absolute():
+            return None
+        if any(part in ("", ".", "..") for part in root.parts):
+            return None
+        if len(root.parts) < 2:
+            return None
+        if os.path.lexists(root):
+            if root.is_symlink() or not root.is_dir():
+                return None
+            return (str(root.resolve(strict=True)), ())
+        parent = root.parent
+        missing = [root.name]
+        while not os.path.lexists(parent):
+            if parent == parent.parent:
+                return None
+            missing.insert(0, parent.name)
+            parent = parent.parent
+        if not parent.is_dir():
+            return None
+        return (str(parent.resolve(strict=True)), tuple(missing))
+    except (OSError, ValueError):
+        return None
+
+
+def _prepare_allowed_roots(allowed_roots) -> list:
+    specs = []
     for raw in allowed_roots or ():
-        try:
-            root = Path(str(raw))
-            if not root.is_absolute() or root.is_symlink() or not root.is_dir():
-                continue
-            roots.append(root.resolve(strict=True))
-        except (OSError, ValueError):
-            continue
+        spec = _prepare_root(raw)
+        if spec is not None and spec not in specs:
+            specs.append(spec)
+    return specs
+
+
+def _materialize_root(spec):
+    base_raw, missing = spec
+    base = Path(base_raw)
+    try:
+        if base.is_symlink() or not base.is_dir():
+            return None
+        if base.resolve(strict=True) != base:
+            return None
+        current = base
+        for part in missing:
+            candidate = current / part
+            if candidate.is_symlink() or not candidate.is_dir():
+                return None
+            current = candidate
+        if current.resolve(strict=True) != current:
+            return None
+        return current
+    except OSError:
+        return None
+
+
+def _resolve_allowed_roots(specs) -> list:
+    roots = []
+    for spec in specs:
+        path = _materialize_root(spec)
+        if path is not None and path not in roots:
+            roots.append(path)
     return roots
 
 
@@ -161,8 +222,13 @@ def _safe_ref_path(ref_raw: str, ref_dir_raw: str, allowed_roots):
         return None
 
 
-def load_manifest(path: Path, allowed_roots=()) -> dict:
-    roots = _canonical_roots(allowed_roots)
+def load_manifest(path: Path, allowed_roots=(), *, prepared_roots=None) -> dict:
+    specs = (
+        list(prepared_roots)
+        if prepared_roots is not None
+        else _prepare_allowed_roots(allowed_roots)
+    )
+    roots = _resolve_allowed_roots(specs)
     if not roots:
         return {}
     try:
@@ -198,6 +264,11 @@ def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | Non
     from fastapi import FastAPI, HTTPException, Response
     from pydantic import BaseModel, ConfigDict, Field
     from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    allowed_root_specs = _prepare_allowed_roots(allowed_roots)
+
+    def read_voices() -> dict:
+        return load_manifest(manifest_path, prepared_roots=allowed_root_specs)
 
     class SpeechRequest(BaseModel):
         model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
@@ -282,11 +353,11 @@ def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | Non
 
     @app.get("/healthz")
     async def healthz():
-        return {"ok": True, "voices": sorted(load_manifest(manifest_path, allowed_roots))}
+        return {"ok": True, "voices": sorted(read_voices())}
 
     @app.get("/v1/audio/voices")
     async def list_voices():
-        voices = load_manifest(manifest_path, allowed_roots)
+        voices = read_voices()
         return {
             "voices": [
                 {"id": voice["id"], "name": voice["name"], "lang": "zh"}
@@ -296,7 +367,7 @@ def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | Non
 
     @app.post("/v1/audio/speech", response_class=Response)
     async def speech(request: SpeechRequest):
-        voices = load_manifest(manifest_path, allowed_roots)
+        voices = read_voices()
         spec = voices.get(request.voice)
         if not spec:
             raise HTTPException(status_code=404, detail=f"未找到音色：{request.voice}")
