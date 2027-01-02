@@ -278,7 +278,7 @@ test("overlapping book engines use separate containers and discard old handles a
 test("annotation loads cannot restore state after leaving the book", async () => {
   const loaded = deferred();
   const context = vm.createContext({
-    exports: {}, loadVersion: 0, bookId: null, highlights: [], bookmarks: [],
+    exports: {}, loadVersion: 0, editSession: 0, hoverId: null, bookId: null, highlights: [], bookmarks: [],
     loadAnnotations: () => loaded.promise, loadBookmarks: async () => [],
     panel: element(), filterMenu: element(), hideBar() {}, hideNote() {}, hidePreview() {}, renderCount() {}, closeReadingAi() {}, closeDictionary() {},
   });
@@ -873,7 +873,10 @@ test("annotation redesign keeps pure underline, full-text sidebar, inline editor
   assert.match(stylesCss, /\.tv-highlight \.tv-hl-underline\s*\{[^}]*stroke:\s*var\(--tv-hl-bar[^}]*stroke-width:\s*1\.85px[^}]*stroke-linecap:\s*round[^}]*pointer-events:\s*none/s);
   assert.match(stylesCss, /\.tv-highlight\.has-conflict \.tv-hl-underline\s*\{[^}]*stroke:\s*var\(--tv-hl-conflict[^}]*stroke-width:\s*2px[^}]*stroke-dasharray:\s*4 3/s);
   assert.match(stylesCss, /\.tv-highlight\.is-hovered \.tv-hl-underline\s*\{[^}]*stroke-width:\s*2\.3px/s);
-  assert.ok(epubTs.includes("attachHighlightUnderline"), "epub paints underline inside highlight SVG");
+  assert.ok(epubTs.includes("attachHighlightLines"), "epub paints per-line fill/underline inside highlight SVG");
+  assert.ok(noteMarkerTs.includes("collectTextLineBoxes") && noteMarkerTs.includes("mergeLineBoxes"), "underline uses per-text-line boxes from the range instead of block boxes");
+  assert.ok(epubTs.includes("highlightAtPoint"), "outer hover hit-testing available while drawer open");
+  assert.ok(mainTs.includes("highlightAtPoint"), "main wires drawer-open text hover sync");
   assert.ok(epubTs.includes("highlightHasNote"), "epub decides underline from note/conflict state");
   assert.ok(epubTs.includes("highlightConflictColor"), "epub resolves amber conflict color");
   assert.ok(epubTs.includes("onHighlightDoubleClick"), "epub reports double-click on highlight");
@@ -890,6 +893,16 @@ test("annotation redesign keeps pure underline, full-text sidebar, inline editor
   assert.ok(annotationsTs.includes("mergeAnnotationVersions"), "conflict merge remains available");
   assert.ok(annotationsTs.includes("deleteAnnotation"), "delete remains available");
   assert.ok(annotationsTs.includes("showActionError"), "errors still surface");
+  // Conflict/stale-version and draft protections.
+  assert.ok(annotationsTs.includes("conflictStaged"), "conflict favorite/color staged without implicit merge");
+  assert.ok(annotationsTs.includes("queueHighlightOp"), "annotation mutations serialized per book + id");
+  assert.ok(annotationsTs.includes("saveInlineEditRequest"), "save requires persisted verification before UI update");
+  assert.ok(annotationsTs.includes("deleted") && annotationsTs.includes("删除未完成"), "delete verifies persisted result before hiding row");
+  assert.ok(annotationsTs.includes("setBusy") && annotationsTs.includes("readOnly"), "inline save keeps draft while in flight");
+  assert.ok(annotationsTs.includes("aria-pressed"), "favorite buttons expose pressed state");
+  assert.ok(mainTs.includes("queueAnnPageOp") && mainTs.includes("收藏状态保存校验失败"), "annotation page favorite/delete serialized and conflict-safe");
+  assert.ok(!annotationsTs.includes("baseRevIdsFor"), "no stale cached revision parents are used");
+  assert.match(annotationsTs, /highlightAtPoint/);
 
   // Six truncation points audited: excerpt, note, chapter path, TOC, editor quote, listening excerpt.
   const block = (css, selector) => {
@@ -934,6 +947,15 @@ test("annotation redesign keeps pure underline, full-text sidebar, inline editor
   assert.ok(!nativeCss.includes("right: 33px"), "star is no longer absolutely positioned over quote");
   assert.match(block(stylesCss, ".inline-editor"), /display:\s*flex/);
   assert.match(block(stylesCss, ".ie-textarea"), /max-height:\s*45vh/);
+  // Conflict cards wrap long unbroken text, buttons wrap, and shared Windows sidebar sits on the right.
+  assert.match(stylesCss, /\.mark-version\s*\{[^}]*flex-wrap:\s*wrap/s);
+  assert.match(stylesCss, /\.mark-version > span\s*\{(?=[^}]*overflow-wrap:\s*anywhere)(?=[^}]*white-space:\s*pre-wrap)[^}]*\}/s);
+  assert.match(nativeCss, /\.mark-version\s*\{[^}]*flex-wrap:\s*wrap/s);
+  assert.match(nativeCss, /\.mark-version > span\s*\{(?=[^}]*overflow-wrap:\s*anywhere)(?=[^}]*white-space:\s*pre-wrap)[^}]*\}/s);
+  const sharedSheet = block(stylesCss, "\n.marks-sheet");
+  assert.match(sharedSheet, /right:\s*12px/);
+  assert.match(sharedSheet, /left:\s*auto/);
+  assert.ok(/highlightAtPoint|highlight\.get\("x"\)/.test(noteMarkerTs) || noteMarkerTs.includes("collectTextLineBoxes"));
 
   // Underline palettes follow the approved light/dark color-matched values.
   const themeCtx = vm.createContext({ exports: {} });

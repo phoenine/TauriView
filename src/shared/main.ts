@@ -231,11 +231,6 @@ function annHandle(): AnnHandle | null {
   return h && typeof h.addHighlight === "function" ? (h as AnnHandle) : null;
 }
 
-function baseRevIdsForHighlight(h: Highlight): string[] {
-  if (h.sync?.conflict?.heads?.length) return [...h.sync.conflict.heads];
-  return (h.sync?.noteVersions ?? []).map((v) => v.revId);
-}
-
 function pendingReasonLabel(reason?: string): string {
   switch (reason) {
     case "edition-missing": return "等待文件下载";
@@ -1037,31 +1032,68 @@ function chapterLabelOf(book: BookMeta, a: Highlight): string {
   return key.split("/").pop()!.replace(/\.x?html?$/i, "");
 }
 
-/** 收藏 / 取消收藏某条批注（写回该书的 annotations 文件） */
+const annPageOpQueues = new Map<string, Promise<unknown>>();
+function queueAnnPageOp<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const prev = annPageOpQueues.get(key) ?? Promise.resolve();
+  const run = prev.then(task, task);
+  const settled = run.then(() => undefined, () => undefined);
+  annPageOpQueues.set(key, settled);
+  void settled.finally(() => {
+    if (annPageOpQueues.get(key) === settled) annPageOpQueues.delete(key);
+  });
+  return run;
+}
+function findAnnInList(list: Highlight[], id: string): Highlight | undefined {
+  return list.find((h) => h.id === id || Boolean(h.sync?.aliases?.includes(id)));
+}
+
+/** 收藏 / 取消收藏某条批注（按书 + ID 串行取最新版本；冲突期间不隐式合并） */
 async function toggleAnnFav(book: BookMeta, ann: Highlight): Promise<void> {
   try {
-    await editAnnotationById(book.id, ann.id, { fav: !ann.fav }, baseRevIdsForHighlight(ann));
+    await queueAnnPageOp(`${book.id}\u0000${ann.id}`, async () => {
+      const latest = await loadAnnotations(book.id);
+      const live = findAnnInList(latest, ann.id);
+      if (!live) return;
+      if (live.sync?.conflict) {
+        alert("这条批注存在跨设备冲突，请先在阅读页的「标注与笔记」中处理冲突。");
+        return;
+      }
+      const nextFav = !live.fav;
+      await editAnnotationById(book.id, live.id, { fav: nextFav }, []);
+      const after = await loadAnnotations(book.id);
+      const persisted = findAnnInList(after, live.id);
+      if (!persisted || Boolean(persisted.fav) !== nextFav) {
+        throw new Error("收藏状态保存校验失败，请重试。");
+      }
+    });
   } catch (error) {
     alert(`保存失败：${error instanceof Error ? error.message : String(error)}`);
   }
   void renderAnnView();
 }
 
-/** 删除一条高亮/批注：从该书的 annotations 文件里去掉，正文里同步撤掉 */
+/** 删除一条高亮/批注：取最新版本写入并校验持久化结果，正文里同步撤掉 */
 async function deleteAnnotation(book: BookMeta, ann: Highlight): Promise<void> {
-  if (ann.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
-  if (ann.note?.trim() && !window.confirm("这条批注带笔记，删除后无法恢复。仍要删除？")) return;
   try {
-    await deleteAnnotationById(book.id, ann.id, baseRevIdsForHighlight(ann));
+    await queueAnnPageOp(`${book.id}\u0000${ann.id}`, async () => {
+      const latest = await loadAnnotations(book.id);
+      const live = findAnnInList(latest, ann.id);
+      if (!live) return;
+      if (live.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
+      if (live.note?.trim() && !window.confirm("这条批注带笔记，删除后无法恢复。仍要删除？")) return;
+      await deleteAnnotationById(book.id, live.id, []);
+      const after = await loadAnnotations(book.id);
+      const still = findAnnInList(after, live.id);
+      if (still) throw new Error("删除未完成：存储中仍存在该批注，请重试。");
+      if (currentId === book.id) {
+        const h = annHandle();
+        if (h) {
+          try { h.removeHighlight(live); } catch { /* 该书没打开或未绘制 */ }
+        }
+      }
+    });
   } catch (error) {
     alert(`删除失败：${error instanceof Error ? error.message : String(error)}`);
-    return;
-  }
-  if (currentId === book.id) {
-    const h = annHandle();
-    if (h) {
-      try { h.removeHighlight(ann); } catch { /* 该书没打开或未绘制 */ }
-    }
   }
   void renderAnnView();
 }
@@ -1115,6 +1147,8 @@ function buildAnnRow(book: BookMeta, a: Highlight): HTMLElement {
   star.className = `ann-star${a.fav ? " on" : ""}`;
   star.type = "button";
   star.title = a.fav ? "取消收藏" : "收藏这条批注";
+  star.setAttribute("aria-label", star.title);
+  star.setAttribute("aria-pressed", String(Boolean(a.fav)));
   star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
   star.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -2753,6 +2787,20 @@ async function boot(): Promise<void> {
     editionFileHash: () => listBooks().find((b) => b.id === currentId)?.activeEditionHash
       ?? listBooks().find((b) => b.id === currentId)?.editions?.[0]?.fileHash
       ?? null,
+  });
+  // 抽屉打开时 iframe 不接收鼠标事件；在外层按可见行框继续联动正文/侧栏 hover。
+  viewer.addEventListener("mousemove", (event) => {
+    if (!readerView.classList.contains("reader-sheet-open")) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("#annPanel, #tocPanel, #settingsPop, #searchPanel, #moreMenu, #footnotePop")) return;
+    const current = handle as Partial<EpubHandle> | null;
+    const id = typeof current?.highlightAtPoint === "function"
+      ? current.highlightAtPoint(event.clientX, event.clientY)
+      : null;
+    annOnHover(id ? { id, rect: { left: event.clientX, top: event.clientY, width: 0, height: 0 } } : null);
+  });
+  viewer.addEventListener("mouseleave", () => {
+    if (readerView.classList.contains("reader-sheet-open")) annOnHover(null);
   });
   initListeningUI({
     current: () => {

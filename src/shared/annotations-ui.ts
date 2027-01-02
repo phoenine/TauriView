@@ -31,6 +31,7 @@ export interface AnnHandle {
   addHighlight(h: Highlight): void;
   removeHighlight(h: Highlight): void;
   setHighlightHover?(id: string | null): void;
+  highlightAtPoint?(clientX: number, clientY: number): string | null;
   display(cfi: string): void;
   currentLabel(): string;
   cfi(): string;
@@ -110,7 +111,10 @@ function syncFilterMenu(): void {
   const addBtn = document.getElementById("marksAdd");
   if (favBtn) favBtn.hidden = scope !== "marks";
   if (addBtn) addBtn.hidden = scope !== "bm";
-  if (favBtn) favBtn.classList.toggle("on", favOnly);
+  if (favBtn) {
+    favBtn.classList.toggle("on", favOnly);
+    favBtn.setAttribute("aria-pressed", String(favOnly));
+  }
 }
 
 let ctx: AnnCtx | null = null;
@@ -128,6 +132,166 @@ let activeHighlightId: string | null = null;
 let editing: string | null = null;
 let wired = false;
 let loadVersion = 0;
+let editSession = 0;
+
+/** 冲突未解决期间暂存收藏/改色，不写入版本链；仅在用户显式选用版本或合并时提交。 */
+const conflictStaged = new Map<string, { color?: string; fav?: boolean }>();
+/** 按书 + 批注 ID 串行写入，避免收藏/改色/保存/删除互相用陈旧版本竞态。 */
+const highlightOpQueues = new Map<string, Promise<unknown>>();
+
+function queueHighlightOp<T>(targetBook: string, targetId: string, task: () => Promise<T>): Promise<T> {
+  const key = `${targetBook}\u0000${targetId}`;
+  const prev = highlightOpQueues.get(key) ?? Promise.resolve();
+  const run = prev.then(task, task);
+  const settled = run.then(() => undefined, () => undefined);
+  highlightOpQueues.set(key, settled);
+  void settled.finally(() => {
+    if (highlightOpQueues.get(key) === settled) highlightOpQueues.delete(key);
+  });
+  return run;
+}
+
+function effectiveHighlight(h: Highlight): Highlight {
+  if (!h.sync?.conflict) return h;
+  const staged = conflictStaged.get(h.id);
+  if (!staged) return h;
+  return {
+    ...h,
+    ...(staged.color !== undefined ? { color: staged.color } : {}),
+    ...(staged.fav !== undefined ? { fav: staged.fav } : {}),
+  };
+}
+
+function decorateHighlights(list: Highlight[]): Highlight[] {
+  return list.map(effectiveHighlight);
+}
+
+function findHighlightIn(list: Highlight[], id: string): Highlight | undefined {
+  return list.find((h) => h.id === id || Boolean(h.sync?.aliases?.includes(id)));
+}
+
+function isCurrentBookId(targetBook: string): boolean {
+  return bookId === targetBook && ctx?.bookId?.() === targetBook;
+}
+
+function reportOpError(targetBook: string, error: unknown): void {
+  if (isCurrentBookId(targetBook)) showActionError(error);
+  else console.error(error);
+}
+
+function focusCardAction(targetId: string, selector: string): void {
+  requestAnimationFrame(() => {
+    const row = Array.from(list.querySelectorAll<HTMLElement>(".mark-row"))
+      .find((item) => item.dataset.id === targetId);
+    row?.querySelector<HTMLElement>(selector)?.focus();
+  });
+}
+
+function refreshEditorControls(target: Highlight): void {
+  if (!editing) return;
+  const row = Array.from(list.querySelectorAll<HTMLElement>(".mark-row"))
+    .find((item) => item.dataset.id === editing || item.dataset.id === target.id
+      || Boolean(item.dataset.id && target.sync?.aliases?.includes(item.dataset.id)));
+  if (!row) return;
+  const color = target.color || "1";
+  row.dataset.color = color;
+  row.style.setProperty("--mark-c", HIGHLIGHT_COLORS[color] ?? HIGHLIGHT_COLORS["1"]);
+  const badge = row.querySelector<HTMLElement>(".mark-badge");
+  if (badge) {
+    const isNote = isNoteHighlight(target);
+    badge.style.setProperty("--c", isNote ? "#ffd54a" : HIGHLIGHT_COLORS[color] ?? HIGHLIGHT_COLORS["1"]);
+    badge.innerHTML = isNote ? ICON.note : ICON.highlight;
+  }
+  for (const dot of Array.from(row.querySelectorAll<HTMLButtonElement>(".ed-dot"))) {
+    dot.classList.toggle("active", dot.dataset.color === color);
+  }
+  const fav = row.querySelector<HTMLButtonElement>(".ie-toolbar .mark-star");
+  if (fav) {
+    const on = Boolean(target.fav);
+    const label = on ? "取消收藏" : "收藏";
+    fav.classList.toggle("on", on);
+    fav.title = label;
+    fav.setAttribute("aria-label", label);
+    fav.setAttribute("aria-pressed", String(on));
+  }
+}
+
+function updatePanelAfterMutation(
+  targetId: string,
+  options: { closeEditorFor?: string; updateEditor?: (target: Highlight) => void; previous?: Highlight } = {},
+): void {
+  if (panel.hidden) return;
+  const target = findHighlightIn(highlights, targetId);
+  const previousIds = new Set<string>([targetId, options.closeEditorFor ?? ""]);
+  if (options.previous) {
+    previousIds.add(options.previous.id);
+    for (const alias of options.previous.sync?.aliases ?? []) previousIds.add(alias);
+  }
+  if (editing !== null) {
+    const editingTarget = findHighlightIn(highlights, editing);
+    const editingId = editingTarget?.id ?? editing;
+    const editingIsTarget = target
+      ? editingId === target.id || Boolean(target.sync?.aliases?.includes(editingId))
+      : editingId === targetId
+        || Boolean(options.previous && (editingId === options.previous.id || options.previous.sync?.aliases?.includes(editingId)));
+    if (editingIsTarget) {
+      if (options.closeEditorFor && (editing === options.closeEditorFor || editingId === options.closeEditorFor || previousIds.has(editing))) {
+        editing = null;
+        render();
+        return;
+      }
+      if (!target) {
+        editing = null;
+        render();
+        return;
+      }
+      if (options.updateEditor) options.updateEditor(target);
+      return;
+    }
+    // 正在编辑另一条：只原位更新目标卡片，保留当前草稿与焦点。
+    const rows = Array.from(list.querySelectorAll<HTMLElement>(".mark-row"));
+    const row = rows.find((item) => item.dataset.id === targetId
+      || Boolean(target && item.dataset.id && (item.dataset.id === target.id || target.sync?.aliases?.includes(item.dataset.id)))
+      || Boolean(options.previous && item.dataset.id && (options.previous.id === item.dataset.id || options.previous.sync?.aliases?.includes(item.dataset.id))));
+    if (target) {
+      const nextRow = highlightRow(target, isNoteHighlight(target));
+      if (row) row.replaceWith(nextRow);
+    } else if (row) {
+      row.remove();
+    }
+    return;
+  }
+  render();
+}
+
+function syncReaderHighlight(targetBook: string, targetId: string, previous?: Highlight): void {
+  if (!isCurrentBookId(targetBook)) return;
+  const target = findHighlightIn(highlights, targetId);
+  const handle = ctx?.handle?.();
+  if (!handle) return;
+  try {
+    if (target) handle.addHighlight(target);
+    else if (previous) handle.removeHighlight(previous);
+  } catch { /* 阅读器可能正在切换或销毁 */ }
+}
+
+function adoptPersistedList(
+  targetBook: string,
+  latestRaw: Highlight[],
+  targetId: string,
+  previous?: Highlight,
+  options: { closeEditorFor?: string; updateEditor?: (target: Highlight) => void } = {},
+): void {
+  if (!isCurrentBookId(targetBook)) return;
+  for (const key of [...conflictStaged.keys()]) {
+    const item = latestRaw.find((h) => h.id === key || Boolean(h.sync?.aliases?.includes(key)));
+    if (!item || !item.sync?.conflict) conflictStaged.delete(key);
+  }
+  highlights = decorateHighlights(latestRaw);
+  syncReaderHighlight(targetBook, targetId, previous);
+  renderCount();
+  updatePanelAfterMutation(targetId, { ...options, previous });
+}
 
 export function initAnnotationUI(context: AnnCtx): void {
   ctx = context;
@@ -144,12 +308,14 @@ export async function annLoadFor(id: string): Promise<Highlight[]> {
   highlights = loadedHighlights;
   bookmarks = loadedBookmarks;
   renderCount();
-  if (!panel.hidden) render();
+  // 后台刷新不能重建正在编辑的卡片，避免覆盖用户草稿。
+  if (!panel.hidden && editing === null) render();
   return highlights;
 }
 
 export function annClear(): void {
   ++loadVersion;
+  ++editSession;
   closeReadingAi();
   closeDictionary();
   bookId = null;
@@ -176,6 +342,7 @@ export function annOpen(next?: Filter): void {
   scope = filter === "bm" ? "bm" : "marks";
   if (scope === "marks") favOnly = false;
   editing = null;
+  ++editSession;
   filterLabel.textContent = FILTER_TEXT[filter];
   syncFilterMenu();
   ctx?.onPanelOpen?.();
@@ -188,6 +355,8 @@ export function annClosePanel(): void {
   panel.hidden = true;
   filterMenu.hidden = true;
   editing = null;
+  ++editSession;
+  if (hoverId !== null) applyHover(null);
 }
 
 /** 从正文双击高亮或 hlBar「编辑批注」进入右侧边栏原地编辑（不遮挡正文） */
@@ -200,9 +369,11 @@ export function annEditInline(id: string): void {
 export function annDismissPopups(): void {
   hideBar();
   editing = null;
+  ++editSession;
   panel.hidden = true;
   filterMenu.hidden = true;
-  ctx?.handle()?.setHighlightHover?.(null);
+  if (hoverId !== null) applyHover(null);
+  else ctx?.handle()?.setHighlightHover?.(null);
   closeReadingAi();
   closeDictionary();
 }
@@ -289,25 +460,229 @@ function renderCount(): void {
   bmCount.hidden = bookmarks.length === 0;
 }
 
-function baseRevIdsFor(h: Highlight): string[] {
-  if (h.sync?.conflict?.heads?.length) return [...h.sync.conflict.heads];
-  return (h.sync?.noteVersions ?? []).map((v) => v.revId);
-}
-
-function replaceHighlight(updated: Highlight, oldId?: string): void {
-  let index = highlights.findIndex((h) => h.id === updated.id);
-  if (index < 0 && oldId) index = highlights.findIndex((h) => h.id === oldId);
-  if (index < 0) {
-    index = highlights.findIndex((h) =>
-      (updated.sync?.aliases ?? []).includes(h.id) || (h.sync?.aliases ?? []).includes(updated.id));
-  }
-  if (index >= 0) highlights[index] = updated;
-  else highlights.push(updated);
-}
-
 function showActionError(error: unknown): void {
   console.error(error);
   try { window.alert(error instanceof Error ? error.message : String(error)); } catch { /* ignore */ }
+}
+
+async function toggleHighlightFav(targetBook: string, targetId: string, nextFav: boolean): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) {
+      adoptPersistedList(targetBook, rawLatest, targetId);
+      throw new Error("未找到该批注，可能已被删除。");
+    }
+    const live = effectiveHighlight(liveRaw);
+    if (live.sync?.conflict) {
+      const staged = conflictStaged.get(liveRaw.id) ?? {};
+      staged.fav = nextFav;
+      conflictStaged.set(liveRaw.id, staged);
+      adoptPersistedList(targetBook, rawLatest, liveRaw.id, undefined, { updateEditor: refreshEditorControls });
+      return;
+    }
+    const updated = await editAnnotation(targetBook, liveRaw.id, { fav: nextFav }, []);
+    const rawAfter = await loadAnnotations(targetBook);
+    const persistedRaw = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, updated.id);
+    const persisted = persistedRaw ? effectiveHighlight(persistedRaw) : undefined;
+    if (!persisted || Boolean(persisted.fav) !== nextFav) {
+      adoptPersistedList(targetBook, rawAfter, targetId, undefined, { updateEditor: refreshEditorControls });
+      throw new Error("收藏状态保存校验失败，请重试。");
+    }
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { updateEditor: refreshEditorControls });
+  });
+}
+
+async function setHighlightColor(targetBook: string, targetId: string, color: string): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) {
+      adoptPersistedList(targetBook, rawLatest, targetId);
+      throw new Error("未找到该批注，可能已被删除。");
+    }
+    const live = effectiveHighlight(liveRaw);
+    if (live.sync?.conflict) {
+      const staged = conflictStaged.get(liveRaw.id) ?? {};
+      staged.color = color;
+      conflictStaged.set(liveRaw.id, staged);
+      adoptPersistedList(targetBook, rawLatest, liveRaw.id, undefined, { updateEditor: refreshEditorControls });
+      return;
+    }
+    const updated = await editAnnotation(targetBook, liveRaw.id, { color }, []);
+    const rawAfter = await loadAnnotations(targetBook);
+    const persistedRaw = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, updated.id);
+    if (!persistedRaw || (persistedRaw.color || "1") !== color) {
+      adoptPersistedList(targetBook, rawAfter, targetId, undefined, { updateEditor: refreshEditorControls });
+      throw new Error("高亮颜色保存校验失败，请重试。");
+    }
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { updateEditor: refreshEditorControls });
+  });
+}
+
+async function saveInlineEditRequest(
+  targetBook: string,
+  targetId: string,
+  rawValue: string,
+  session: number,
+): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) {
+      adoptPersistedList(targetBook, rawLatest, targetId, undefined, { closeEditorFor: targetId });
+      throw new Error("这条批注已被删除，无法保存。");
+    }
+    const live = effectiveHighlight(liveRaw);
+    const value = rawValue.trim() || undefined;
+    let rawAfter: Highlight[];
+    if (live.sync?.conflict) {
+      const merged = await mergeAnnotationVersions(targetBook, liveRaw.id, {
+        note: value ?? "",
+        color: live.color,
+        fav: Boolean(live.fav),
+      }, []);
+      conflictStaged.delete(liveRaw.id);
+      rawAfter = await loadAnnotations(targetBook);
+      const persisted = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, merged.id);
+      if (!persisted || persisted.sync?.conflict || (persisted.note ?? "") !== (value ?? "")) {
+        adoptPersistedList(targetBook, rawAfter, targetId, undefined, { updateEditor: refreshEditorControls });
+        throw new Error("冲突合并保存校验失败，请重试。");
+      }
+    } else {
+      const updated = await editAnnotation(targetBook, liveRaw.id, { note: value }, []);
+      rawAfter = await loadAnnotations(targetBook);
+      const persisted = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, updated.id);
+      if (!persisted || (persisted.note ?? "") !== (value ?? "")) {
+        adoptPersistedList(targetBook, rawAfter, targetId, undefined, { updateEditor: refreshEditorControls });
+        throw new Error("批注保存校验失败，请重试。");
+      }
+    }
+    if (!isCurrentBookId(targetBook)) return;
+    if (editSession === session) editing = null;
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { closeEditorFor: targetId });
+    focusCardAction(targetId, ".mark-edit");
+  });
+}
+
+async function deleteHighlightFlow(targetBook: string, targetId: string): Promise<boolean> {
+  let deleted = false;
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) {
+      conflictStaged.delete(targetId);
+      adoptPersistedList(targetBook, rawLatest, targetId, undefined, { closeEditorFor: targetId });
+      deleted = true;
+      return;
+    }
+    const live = effectiveHighlight(liveRaw);
+    if (live.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
+    await deleteAnnotation(targetBook, liveRaw.id, []);
+    const rawAfter = await loadAnnotations(targetBook);
+    const still = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, liveRaw.id);
+    if (still) {
+      adoptPersistedList(targetBook, rawAfter, targetId, live);
+      throw new Error("删除未完成：存储中仍存在该批注的冲突记录，请重试。");
+    }
+    conflictStaged.delete(liveRaw.id);
+    conflictStaged.delete(targetId);
+    adoptPersistedList(targetBook, rawAfter, targetId, live, { closeEditorFor: targetId });
+    deleted = true;
+  });
+  return deleted;
+}
+
+async function pickConflictVersion(targetBook: string, targetId: string, noteValue: string): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) throw new Error("未找到该批注，可能已被删除。");
+    const live = effectiveHighlight(liveRaw);
+    if (!live.sync?.conflict) {
+      adoptPersistedList(targetBook, rawLatest, targetId);
+      return;
+    }
+    const merged = await mergeAnnotationVersions(targetBook, liveRaw.id, {
+      note: noteValue,
+      color: live.color,
+      fav: Boolean(live.fav),
+    }, []);
+    conflictStaged.delete(liveRaw.id);
+    const rawAfter = await loadAnnotations(targetBook);
+    const persisted = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, merged.id);
+    if (!persisted || persisted.sync?.conflict) {
+      adoptPersistedList(targetBook, rawAfter, targetId);
+      throw new Error("合并版本校验失败，请重试。");
+    }
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { closeEditorFor: targetId });
+  });
+}
+
+async function resolveConflictChoice(targetBook: string, targetId: string, choice: "keep-edit" | "delete"): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) throw new Error("未找到该批注，可能已被删除。");
+    await confirmDeleteConflict(targetBook, liveRaw.id, choice);
+    let rawAfter = await loadAnnotations(targetBook);
+    if (choice === "delete") {
+      const still = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, liveRaw.id);
+      if (still) {
+        adoptPersistedList(targetBook, rawAfter, targetId, liveRaw);
+        throw new Error("冲突删除未生效，请重试。");
+      }
+      conflictStaged.delete(liveRaw.id);
+      adoptPersistedList(targetBook, rawAfter, targetId, liveRaw, { closeEditorFor: targetId });
+      return;
+    }
+    let persisted = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, liveRaw.id);
+    if (!persisted || persisted.sync?.conflict) {
+      adoptPersistedList(targetBook, rawAfter, targetId);
+      throw new Error("保留修改未生效，请重试。");
+    }
+    const staged = conflictStaged.get(liveRaw.id);
+    if (staged && (staged.color !== undefined || staged.fav !== undefined)) {
+      const patch: { color?: string; fav?: boolean } = {};
+      if (staged.color !== undefined) patch.color = staged.color;
+      if (staged.fav !== undefined) patch.fav = staged.fav;
+      await editAnnotation(targetBook, liveRaw.id, patch, []);
+      rawAfter = await loadAnnotations(targetBook);
+      persisted = findHighlightIn(rawAfter, targetId) ?? findHighlightIn(rawAfter, liveRaw.id);
+      if (!persisted || persisted.sync?.conflict
+        || (staged.color !== undefined && (persisted.color || "1") !== staged.color)
+        || (staged.fav !== undefined && Boolean(persisted.fav) !== staged.fav)) {
+        adoptPersistedList(targetBook, rawAfter, targetId);
+        throw new Error("保留修改后的收藏/颜色保存校验失败，请重试。");
+      }
+    }
+    conflictStaged.delete(liveRaw.id);
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { closeEditorFor: targetId });
+  });
+}
+
+async function retryPendingFlow(targetBook: string, targetId: string, edition: string): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) throw new Error("未找到该批注，可能已被删除。");
+    await retryRelocation(targetBook, liveRaw.id, edition);
+    const rawAfter = await loadAnnotations(targetBook);
+    if (!findHighlightIn(rawAfter, targetId)) throw new Error("重新定位校验失败：批注已不存在。");
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { closeEditorFor: targetId });
+  });
+}
+
+async function manualPlaceFlow(targetBook: string, targetId: string, edition: string, cfi: string): Promise<void> {
+  await queueHighlightOp(targetBook, targetId, async () => {
+    const rawLatest = await loadAnnotations(targetBook);
+    const liveRaw = findHighlightIn(rawLatest, targetId);
+    if (!liveRaw) throw new Error("未找到该批注，可能已被删除。");
+    await setManualPlacement(targetBook, liveRaw.id, edition, cfi);
+    const rawAfter = await loadAnnotations(targetBook);
+    if (!findHighlightIn(rawAfter, targetId)) throw new Error("手动定位校验失败：批注已不存在。");
+    adoptPersistedList(targetBook, rawAfter, targetId, undefined, { closeEditorFor: targetId });
+  });
 }
 
 function reasonLabel(reason?: string): string {
@@ -390,6 +765,7 @@ function startInlineEdit(h: Highlight): void {
   activeHighlightId = null;
   pending = null;
   hideBar();
+  ++editSession;
   // 内联编辑必须能看到目标卡片：切回标注视图并清除会隐藏它的筛选。
   filter = "all";
   scope = "marks";
@@ -417,8 +793,13 @@ function startInlineEdit(h: Highlight): void {
 
 function cancelInlineEdit(): void {
   if (editing === null) return;
+  const targetId = editing;
   editing = null;
-  if (!panel.hidden) render();
+  ++editSession;
+  if (!panel.hidden) {
+    render();
+    focusCardAction(targetId, ".mark-edit");
+  }
 }
 
 function clearSelection(): void {
@@ -491,33 +872,12 @@ function render(): void {
           : "还没有标注。选中文字即可高亮或写笔记。";
 }
 
-function saveInlineEdit(h: Highlight, rawValue: string): void {
-  const targetId = h.id;
-  if (!bookId) {
-    editing = null;
-    if (!panel.hidden) render();
-    return;
-  }
-  const live = highlights.find((item) => item.id === targetId) ?? h;
-  const value = rawValue.trim() || undefined;
-  const base = baseRevIdsFor(live);
-  const promise = live.sync?.conflict
-    ? mergeAnnotationVersions(bookId, targetId, { note: value ?? "", color: live.color, fav: Boolean(live.fav) }, base)
-    : editAnnotation(bookId, targetId, { note: value }, base);
-  editing = null;
-  if (!panel.hidden) render();
-  void promise.then((updated) => {
-    replaceHighlight(updated, targetId);
-    ctx?.handle()?.addHighlight(updated);
-    renderCount();
-    if (!panel.hidden) render();
-  }).catch(showActionError);
-}
-
 function buildInlineEditor(h: Highlight): HTMLElement {
   const editor = document.createElement("div");
   editor.className = "inline-editor";
   editor.addEventListener("click", (event) => event.stopPropagation());
+
+  let busy = false;
 
   const toolbar = document.createElement("div");
   toolbar.className = "ie-toolbar";
@@ -532,22 +892,14 @@ function buildInlineEditor(h: Highlight): HTMLElement {
     dot.style.setProperty("--c", color);
     dot.title = colorNames[colorId] ?? "高亮颜色";
     dot.setAttribute("aria-label", `改为${colorNames[colorId] ?? "高亮"}颜色`);
-    dot.addEventListener("click", () => {
-      if (!bookId) return;
-      const live = highlights.find((item) => item.id === h.id);
-      if (!live || live.color === colorId) return;
-      void editAnnotation(bookId, h.id, { color: colorId }, baseRevIdsFor(live)).then((updated) => {
-        replaceHighlight(updated, h.id);
-        ctx?.handle()?.addHighlight(updated);
-        for (const btn of Array.from(colors.querySelectorAll<HTMLButtonElement>(".ed-dot"))) {
-          btn.classList.toggle("active", btn.dataset.color === String(updated.color || "1"));
-        }
-        const card = editor.closest<HTMLElement>(".mark-row");
-        if (card) {
-          card.dataset.color = updated.color || "1";
-          card.style.setProperty("--mark-c", HIGHLIGHT_COLORS[updated.color] ?? HIGHLIGHT_COLORS["1"]);
-        }
-      }).catch(showActionError);
+    dot.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (busy) return;
+      const targetBook = bookId;
+      if (!targetBook) return;
+      const live = highlights.find((item) => item.id === h.id) ?? h;
+      if (String(live.color || "1") === colorId) return;
+      void setHighlightColor(targetBook, h.id, colorId).catch((error) => reportOpError(targetBook, error));
     });
     colors.appendChild(dot);
   }
@@ -557,21 +909,18 @@ function buildInlineEditor(h: Highlight): HTMLElement {
   fav.type = "button";
   fav.className = `mark-act mark-star${h.fav ? " on" : ""}`;
   fav.dataset.act = "fav";
-  fav.title = h.fav ? "取消收藏" : "收藏";
-  fav.setAttribute("aria-label", fav.title);
+  const favLabel = h.fav ? "取消收藏" : "收藏";
+  fav.title = favLabel;
+  fav.setAttribute("aria-label", favLabel);
+  fav.setAttribute("aria-pressed", String(Boolean(h.fav)));
   fav.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
   fav.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (!bookId) return;
-    const live = highlights.find((item) => item.id === h.id);
-    if (!live) return;
-    const nextFav = !live.fav;
-    void editAnnotation(bookId, live.id, { fav: nextFav }, baseRevIdsFor(live)).then((updated) => {
-      replaceHighlight(updated, live.id);
-      ctx?.handle()?.addHighlight(updated);
-      fav.classList.toggle("on", Boolean(updated.fav));
-      fav.title = updated.fav ? "取消收藏" : "收藏";
-    }).catch(showActionError);
+    if (busy) return;
+    const targetBook = bookId;
+    if (!targetBook) return;
+    const live = highlights.find((item) => item.id === h.id) ?? h;
+    void toggleHighlightFav(targetBook, h.id, !live.fav).catch((error) => reportOpError(targetBook, error));
   });
   toolbar.append(colors, spacer, fav);
   editor.appendChild(toolbar);
@@ -587,23 +936,12 @@ function buildInlineEditor(h: Highlight): HTMLElement {
     textarea.style.height = `${Math.min(maxHeight, Math.max(96, textarea.scrollHeight + 2))}px`;
   };
   textarea.addEventListener("input", autoResize);
-  textarea.addEventListener("keydown", (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      saveInlineEdit(h, textarea.value);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      cancelInlineEdit();
-    }
-  });
-  requestAnimationFrame(autoResize);
   editor.appendChild(textarea);
 
   const hint = document.createElement("div");
   hint.className = "ie-hint";
   const hintLeft = document.createElement("span");
-  hintLeft.textContent = "支持 Markdown · 左侧正文无遮挡";
+  hintLeft.textContent = "支持 Markdown · 正文无遮挡";
   const hintRight = document.createElement("span");
   hintRight.textContent = "Ctrl/⌘ + Enter 保存";
   hint.append(hintLeft, hintRight);
@@ -616,18 +954,6 @@ function buildInlineEditor(h: Highlight): HTMLElement {
   del.className = "btn danger";
   del.dataset.act = "del";
   del.textContent = "删除高亮";
-  del.addEventListener("click", (event) => {
-    event.stopPropagation();
-    if (!bookId) return;
-    if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
-    void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
-      highlights = highlights.filter((item) => item.id !== h.id);
-      ctx?.handle()?.removeHighlight(h);
-      if (editing === h.id) editing = null;
-      renderCount();
-      if (!panel.hidden) render();
-    }).catch(showActionError);
-  });
   const actionSpacer = document.createElement("span");
   actionSpacer.className = "ie-spacer";
   const cancel = document.createElement("button");
@@ -635,21 +961,84 @@ function buildInlineEditor(h: Highlight): HTMLElement {
   cancel.className = "btn";
   cancel.dataset.act = "cancel";
   cancel.textContent = "取消";
-  cancel.addEventListener("click", (event) => {
-    event.stopPropagation();
-    cancelInlineEdit();
-  });
   const save = document.createElement("button");
   save.type = "button";
   save.className = "btn accent";
   save.dataset.act = "save";
   save.textContent = "保存";
-  save.addEventListener("click", (event) => {
-    event.stopPropagation();
-    saveInlineEdit(h, textarea.value);
-  });
   actions.append(del, actionSpacer, cancel, save);
   editor.appendChild(actions);
+
+  const controls: Array<HTMLTextAreaElement | HTMLButtonElement> = [
+    ...Array.from(colors.querySelectorAll<HTMLButtonElement>(".ed-dot")),
+    fav,
+    textarea,
+    del,
+    cancel,
+    save,
+  ];
+  const setBusy = (next: boolean) => {
+    busy = next;
+    editor.classList.toggle("is-saving", next);
+    for (const control of controls) {
+      if (control === textarea) control.readOnly = next;
+      else control.disabled = next;
+    }
+    save.textContent = next ? "保存中…" : "保存";
+  };
+
+  const triggerSave = () => {
+    if (busy) return;
+    const targetBook = bookId;
+    if (!targetBook) return;
+    const targetId = h.id;
+    const session = editSession;
+    setBusy(true);
+    void saveInlineEditRequest(targetBook, targetId, textarea.value, session).catch((error) => {
+      reportOpError(targetBook, error);
+      if (isCurrentBookId(targetBook) && editSession === session && editing === targetId && editor.isConnected) {
+        setBusy(false);
+        textarea.focus();
+      }
+    });
+  };
+
+  const triggerDelete = () => {
+    if (busy) return;
+    const targetBook = bookId;
+    if (!targetBook) return;
+    const targetId = h.id;
+    const session = editSession;
+    setBusy(true);
+    void deleteHighlightFlow(targetBook, targetId).then((didDelete) => {
+      if (didDelete) return;
+      if (isCurrentBookId(targetBook) && editSession === session && editing === targetId && editor.isConnected) setBusy(false);
+    }).catch((error) => {
+      reportOpError(targetBook, error);
+      if (isCurrentBookId(targetBook) && editSession === session && editing === targetId && editor.isConnected) setBusy(false);
+    });
+  };
+
+  textarea.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      triggerSave();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!busy) cancelInlineEdit();
+    }
+  });
+  del.addEventListener("click", (event) => { event.stopPropagation(); triggerDelete(); });
+  cancel.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!busy) cancelInlineEdit();
+  });
+  save.addEventListener("click", (event) => {
+    event.stopPropagation();
+    triggerSave();
+  });
+  requestAnimationFrame(autoResize);
   return editor;
 }
 
@@ -699,17 +1088,9 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
         pick.className = "mark-btn-primary";
         pick.textContent = "选用此版本";
         pick.addEventListener("click", stop(() => {
-          if (!bookId) return;
-          void mergeAnnotationVersions(bookId, h.id, {
-            note: version.note ?? "",
-            color: h.color,
-            fav: Boolean(h.fav),
-          }, conflict.heads).then((updated) => {
-            replaceHighlight(updated, h.id);
-            ctx?.handle()?.addHighlight(updated);
-            renderCount();
-            if (!panel.hidden) render();
-          }).catch(showActionError);
+          const targetBook = bookId;
+          if (!targetBook) return;
+          void pickConflictVersion(targetBook, h.id, version.note ?? "").catch((error) => reportOpError(targetBook, error));
         }));
         row.appendChild(pick);
       }
@@ -725,40 +1106,17 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
       b.addEventListener("click", stop(fn));
       actions.appendChild(b);
     };
+    const runChoice = (choice: "keep-edit" | "delete") => {
+      const targetBook = bookId;
+      if (!targetBook) return;
+      void resolveConflictChoice(targetBook, h.id, choice).catch((error) => reportOpError(targetBook, error));
+    };
     if (conflict.kind === "delete-vs-edit") {
-      addAction("保留修改", () => {
-        if (!bookId) return;
-        void confirmDeleteConflict(bookId, h.id, "keep-edit").then(async () => {
-          if (!bookId) return;
-          highlights = await loadAnnotations(bookId);
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
-      }, "primary");
-      addAction("确认删除", () => {
-        if (!bookId) return;
-        void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
-          ctx?.handle()?.removeHighlight(h);
-          if (!bookId) return;
-          highlights = await loadAnnotations(bookId);
-          if (editing === h.id) editing = null;
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
-      }, "danger");
+      addAction("保留修改", () => runChoice("keep-edit"), "primary");
+      addAction("确认删除", () => runChoice("delete"), "danger");
     } else {
       addAction("合并编辑", () => startInlineEdit(h), "primary");
-      addAction("确认删除", () => {
-        if (!bookId) return;
-        void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
-          ctx?.handle()?.removeHighlight(h);
-          if (!bookId) return;
-          highlights = await loadAnnotations(bookId);
-          if (editing === h.id) editing = null;
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
-      }, "danger");
+      addAction("确认删除", () => runChoice("delete"), "danger");
     }
     box.appendChild(actions);
     body.appendChild(box);
@@ -789,25 +1147,17 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
     };
     if (bookId && edition) {
       addAction("重新定位", () => {
-        if (!bookId || !edition) return;
-        void retryRelocation(bookId, h.id, edition).then(async () => {
-          if (!bookId) return;
-          highlights = await loadAnnotations(bookId);
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
+        const targetBook = bookId;
+        if (!targetBook || !edition) return;
+        void retryPendingFlow(targetBook, h.id, edition).catch((error) => reportOpError(targetBook, error));
       }, "primary");
       addAction("手动定位", () => {
-        if (!bookId || !edition) return;
+        const targetBook = bookId;
+        if (!targetBook || !edition) return;
         let cfi: string | null = null;
         try { cfi = window.prompt("输入手动定位 CFI", anchor.originCfi ?? ""); } catch { cfi = null; }
         if (!cfi || !cfi.trim()) return;
-        void setManualPlacement(bookId, h.id, edition, cfi.trim()).then(async () => {
-          if (!bookId) return;
-          highlights = await loadAnnotations(bookId);
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
+        void manualPlaceFlow(targetBook, h.id, edition, cfi.trim()).catch((error) => reportOpError(targetBook, error));
       });
     } else {
       addAction("稍后再说", () => { if (editing === h.id) cancelInlineEdit(); });
@@ -857,20 +1207,15 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
     star.className = `mark-act mark-star${h.fav ? " on" : ""}`;
     star.title = h.fav ? "取消收藏" : "收藏这条标注";
     star.setAttribute("aria-label", star.title);
+    star.setAttribute("aria-pressed", String(Boolean(h.fav)));
     star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
     star.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!bookId) return;
-      const target = highlights.find((x) => x.id === h.id);
-      if (!target) return;
-      const nextFav = !target.fav;
-      void editAnnotation(bookId, target.id, { fav: nextFav }, baseRevIdsFor(target)).then((updated) => {
-        replaceHighlight(updated, target.id);
-        ctx?.handle()?.addHighlight(updated);
-        if (favOnly) { if (!panel.hidden) render(); return; }
-        star.classList.toggle("on", Boolean(updated.fav));
-        star.title = updated.fav ? "取消收藏" : "收藏这条标注";
-      }).catch(showActionError);
+      const targetBook = bookId;
+      if (!targetBook) return;
+      const target = highlights.find((x) => x.id === h.id) ?? h;
+      void toggleHighlightFav(targetBook, h.id, !target.fav)
+        .catch((error) => reportOpError(targetBook, error));
     });
 
     const edit = document.createElement("button");
@@ -889,15 +1234,9 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
     del.textContent = "✕";
     del.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!bookId) return;
-      if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
-      void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
-        highlights = highlights.filter((x) => x.id !== h.id);
-        ctx?.handle()?.removeHighlight(h);
-        if (editing === h.id) editing = null;
-        renderCount();
-        if (!panel.hidden) render();
-      }).catch(showActionError);
+      const targetBook = bookId;
+      if (!targetBook) return;
+      void deleteHighlightFlow(targetBook, h.id).catch((error) => reportOpError(targetBook, error));
     });
 
     actions.append(star, edit, del);
@@ -1013,14 +1352,11 @@ function wireOnce(): void {
       e.stopPropagation();
       const color = dot.dataset.color || "1";
       if (activeHighlightId) {
+        const targetBook = bookId;
         const h = highlights.find((x) => x.id === activeHighlightId);
-        if (h && h.color !== color && bookId) {
-          const targetId = h.id;
-          void editAnnotation(bookId, targetId, { color }, baseRevIdsFor(h)).then((updated) => {
-            replaceHighlight(updated, targetId);
-            ctx?.handle()?.addHighlight(updated);
-            if (!panel.hidden) render();
-          }).catch(showActionError);
+        if (h && targetBook && String(h.color || "1") !== color) {
+          void setHighlightColor(targetBook, h.id, color)
+            .catch((error) => reportOpError(targetBook, error));
         }
         hideBar();
         pending = null;
@@ -1054,16 +1390,10 @@ function wireOnce(): void {
   document.getElementById("hlDelete")?.addEventListener("click", (e) => {
     e.stopPropagation();
     if (!activeHighlightId) return;
+    const targetBook = bookId;
     const h = highlights.find((x) => x.id === activeHighlightId);
-    if (h && bookId) {
-      const targetId = h.id;
-      void deleteAnnotation(bookId, targetId, baseRevIdsFor(h)).then(() => {
-        highlights = highlights.filter((x) => x.id !== targetId);
-        ctx?.handle()?.removeHighlight(h);
-        if (editing === targetId) editing = null;
-        renderCount();
-        if (!panel.hidden) render();
-      }).catch(showActionError);
+    if (h && targetBook) {
+      void deleteHighlightFlow(targetBook, h.id).catch((error) => reportOpError(targetBook, error));
     }
     pending = null;
     hideBar();
@@ -1084,6 +1414,7 @@ function wireOnce(): void {
     if (!f) return;
     filter = f;
     editing = null;
+    ++editSession;
     filterLabel.textContent = FILTER_TEXT[f];
     render();
   });
@@ -1104,7 +1435,9 @@ function wireOnce(): void {
     e.stopPropagation();
     favOnly = !favOnly;
     editing = null;
+    ++editSession;
     $<HTMLElement>("#marksFav").classList.toggle("on", favOnly);
+    $<HTMLElement>("#marksFav").setAttribute("aria-pressed", String(favOnly));
     render();
   });
 
@@ -1118,36 +1451,53 @@ function wireOnce(): void {
     if (bookId !== selection.bookId || ctx?.bookId() !== selection.bookId) {
       throw new Error("已切换图书，请回到原书后重试。");
     }
-    const version = loadVersion;
+    const targetBook = selection.bookId;
     const selectionAnchor = (selection as any).anchor as Anchor | undefined;
-    const existing = highlights.find((h) => h.cfi === selection.cfi || Boolean(selectionAnchor && h.sync?.anchor
+    const suffix = `${label}：\n` + output;
+    const matchExisting = (list: Highlight[]) => list.find((h) => h.cfi === selection.cfi || Boolean(selectionAnchor && h.sync?.anchor
       && h.sync.anchor.chapterHash === selectionAnchor.chapterHash
       && h.sync.anchor.quoteHash === selectionAnchor.quoteHash
       && JSON.stringify(h.sync.anchor.position) === JSON.stringify(selectionAnchor.position)));
-    const suffix = `${label}：\n` + output;
-    if (existing) {
-      const nextNote = existing.note ? existing.note + "\n\n" + suffix : suffix;
-      const updated = await editAnnotation(selection.bookId, existing.id, {
-        note: nextNote,
-        ...(dictionary ? { dictionary } : {}),
-      }, baseRevIdsFor(existing));
-      if (version !== loadVersion) return;
-      replaceHighlight(updated, existing.id);
-      ctx?.handle()?.addHighlight(updated);
-    } else {
-      if (!selectionAnchor) throw new Error("无法保存同步批注：选区锚点缺失，请重新选择文本。");
-      const created = await createAnnotation(selection.bookId, {
-        anchor: selectionAnchor,
-        color: "1",
-        note: suffix,
-        ...(dictionary ? { dictionary } : {}),
-      });
-      if (version !== loadVersion) return;
-      highlights.push(created);
-      ctx?.handle()?.addHighlight(created);
-    }
-    renderCount();
-    if (!panel.hidden) render();
+    const preExisting = matchExisting(await loadAnnotations(targetBook));
+    const opKey = preExisting?.id ?? (selection.cfi || `new:${selection.text.slice(0, 24)}`);
+    await queueHighlightOp(targetBook, opKey, async () => {
+      if (!isCurrentBookId(targetBook)) throw new Error("已切换图书，请回到原书后重试。");
+      const rawLatest = await loadAnnotations(targetBook);
+      const existingRaw = matchExisting(rawLatest);
+      if (existingRaw) {
+        const existing = effectiveHighlight(existingRaw);
+        if (existing.sync?.conflict) {
+          throw new Error("这条标注存在跨设备冲突，请先在「标注与笔记」中处理冲突后再补充。");
+        }
+        const nextNote = existing.note ? existing.note + "\n\n" + suffix : suffix;
+        const updated = await editAnnotation(targetBook, existingRaw.id, {
+          note: nextNote,
+          ...(dictionary ? { dictionary } : {}),
+        }, []);
+        const rawAfter = await loadAnnotations(targetBook);
+        const persisted = findHighlightIn(rawAfter, existingRaw.id) ?? findHighlightIn(rawAfter, updated.id);
+        if (!persisted || (persisted.note ?? "") !== nextNote) {
+          adoptPersistedList(targetBook, rawAfter, existingRaw.id);
+          throw new Error("补充到批注保存校验失败，请重试。");
+        }
+        adoptPersistedList(targetBook, rawAfter, existingRaw.id);
+      } else {
+        if (!selectionAnchor) throw new Error("无法保存同步批注：选区锚点缺失，请重新选择文本。");
+        const created = await createAnnotation(targetBook, {
+          anchor: selectionAnchor,
+          color: "1",
+          note: suffix,
+          ...(dictionary ? { dictionary } : {}),
+        });
+        const rawAfter = await loadAnnotations(targetBook);
+        const persisted = findHighlightIn(rawAfter, created.id);
+        if (!persisted) {
+          adoptPersistedList(targetBook, rawAfter, created.id);
+          throw new Error("补充到批注保存校验失败，请重试。");
+        }
+        adoptPersistedList(targetBook, rawAfter, created.id);
+      }
+    });
   };
   initReadingAi((selection, output) => savePassageNote(selection, output, "AI 理解"), () => ctx?.openAiSettings());
   initDictionary((selection, dictionary) => savePassageNote(selection,
@@ -1195,6 +1545,7 @@ function wireOnce(): void {
       panel.hidden = true;
       filterMenu.hidden = true;
       editing = null;
+      ++editSession;
       ctx?.handle()?.setHighlightHover?.(null);
     }
   });
@@ -1222,6 +1573,7 @@ function wireOnce(): void {
         panel.hidden = true;
         filterMenu.hidden = true;
         editing = null;
+        ++editSession;
         e.preventDefault();
       }
     },

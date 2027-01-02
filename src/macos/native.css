@@ -1822,8 +1822,13 @@ html[data-desktop-chrome="macos"] .ed-dot.active {
   box-shadow: 0 0 0 2px var(--sheet-bg, var(--card-bg)), 0 0 0 3.5px var(--c);
 }
 html[data-desktop-chrome="macos"] .ie-textarea {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: 96px;
   max-height: 45vh;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   padding: 9px 11px;
   border-radius: 8.5px;
   border: 1px solid color-mix(in srgb, var(--sheet-fg, var(--text)) 14%, transparent);
@@ -1842,13 +1847,16 @@ html[data-desktop-chrome="macos"] .ie-hint {
   color: var(--sheet-time, var(--muted));
 }
 html[data-desktop-chrome="macos"] .ie-actions .btn {
-  height: 27px;
-  padding: 0 11px;
+  min-height: 27px;
+  height: auto;
+  padding: 4px 11px;
   border-radius: 6.5px;
   font-size: 12px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  white-space: normal;
 }
 
 /* Cross-Device Conflict & Pending Relocation Callout Cards (Restrained Apple Neutral Surface) */
@@ -1862,16 +1870,24 @@ html[data-desktop-chrome="macos"] .mark-pending {
   border-left: 2.5px solid var(--mac-amber);
   font-size: 12px;
   line-height: 1.5;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 html[data-desktop-chrome="macos"] .mark-conflict > b,
 html[data-desktop-chrome="macos"] .mark-pending > b {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: var(--sheet-fg, var(--text));
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 html[data-desktop-chrome="macos"] .mark-conflict > b::before,
 html[data-desktop-chrome="macos"] .mark-pending > b::before {
@@ -1884,7 +1900,8 @@ html[data-desktop-chrome="macos"] .mark-pending > b::before {
 }
 html[data-desktop-chrome="macos"] .mark-version {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px;
@@ -1894,6 +1911,16 @@ html[data-desktop-chrome="macos"] .mark-version {
   background: var(--sheet-bg, var(--card-bg));
   color: var(--sheet-fg, var(--text));
   font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+html[data-desktop-chrome="macos"] .mark-version > span {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 html[data-desktop-chrome="macos"] .mark-version.is-empty {
   padding: 2px 0 4px;
@@ -1907,11 +1934,23 @@ html[data-desktop-chrome="macos"] .mark-conflict-actions {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+  min-width: 0;
+}
+html[data-desktop-chrome="macos"] .mark-pending-context {
+  font-size: 11.5px;
+  color: var(--sheet-sub, var(--muted));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
 }
 html[data-desktop-chrome="macos"] .mark-version button,
 html[data-desktop-chrome="macos"] .mark-conflict-actions button {
-  height: 27px;
-  padding: 0 11px;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-height: 27px;
+  height: auto;
+  padding: 4px 11px;
   border-radius: 6.5px;
   border: 0.5px solid var(--mac-control-border);
   background: var(--sheet-bg, var(--card-bg));

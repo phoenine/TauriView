@@ -149,6 +149,33 @@ test("captureAnchorFromRange computes position/context and is stable under re-ca
   assert.deepEqual(bogus.position, { offset: 0, occurrence: 0, charLength: 5 });
 });
 
+test("captureAnchorFromRange spans adjacent block paragraphs without source whitespace", () => {
+  const loader = createLoader();
+  const anchorMod = loader.load("src/shared/reader/anchor.ts");
+  const { doc, p1Text, p2Text } = buildFixture();
+  p2Text.data = "gamma";
+  p2Text.textContent = "gamma";
+  const index = anchorMod.buildChapterTextIndex(doc);
+  assert.equal(index.searchText, "Alpha beta gamma xyfi");
+  const cross = doc.createRange();
+  cross.startContainer = p1Text;
+  cross.startOffset = 7;
+  cross.endContainer = p2Text;
+  cross.endOffset = 5;
+  const captured = anchorMod.captureAnchorFromRange({
+    doc, range: cross, fileHash: FILE, chapterHash: HASH, chapterIndex: 0,
+    chapterHref: "c1.xhtml", chapterTitle: "Ch 1", cfi: "epubcfi(/6/2!/4/2/1:7,/6/2!/4/4/1:5)",
+    percent: 0.25, index,
+  });
+  assert.ok(captured, "cross-paragraph selection must produce a complete anchor");
+  assert.equal(captured.quote, "beta gamma");
+  assert.equal(captured.quoteNorm, "beta gamma");
+  assert.deepEqual(captured.position, { offset: 6, occurrence: 0, charLength: 10 });
+  assert.equal(captured.contextBefore, "Alpha ");
+  assert.equal(captured.contextAfter, " xyfi");
+  assert.equal(captured.originCfi, "epubcfi(/6/2!/4/2/1:7,/6/2!/4/4/1:5)");
+});
+
 test("capturePointAnchor builds empty-quote point anchors with context and placedKey", () => {
   const loader = createLoader();
   const anchorMod = loader.load("src/shared/reader/anchor.ts");

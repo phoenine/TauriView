@@ -289,11 +289,19 @@ export function captureAnchorFromRange(params: CaptureAnchorParams): Anchor | un
   const { doc, range, fileHash } = params;
   const index = params.index ?? buildChapterTextIndex(doc);
   const map = index.map;
-  const quote = (range.toString() ?? "").trim();
-  const fp = quoteFingerprint(quote);
-  if (!fp.quoteNorm) return undefined;
   const spanStart = map.offsetForDomPoint(range.startContainer, range.startOffset);
   const spanEnd = map.offsetForDomPoint(range.endContainer, range.endOffset);
+  // 使用与章节索引相同的规范化文本切出选区，避免相邻块级元素之间缺失的空白造成锚点无法落位。
+  const mappedChars = map.chars.slice(spanStart, spanEnd);
+  let first = 0;
+  let last = mappedChars.length;
+  while (first < last && /^\s$/u.test(mappedChars[first])) first++;
+  while (last > first && /^\s$/u.test(mappedChars[last - 1])) last--;
+  const normalizedQuote = mappedChars.slice(first, last).join("");
+  const fp = quoteFingerprint(normalizedQuote);
+  if (!fp.quoteNorm) return undefined;
+  const quote = normalizedQuote;
+  const mappedStart = spanStart + first;
   const needleChars = Array.from(fp.quoteNorm);
   const normalizedChars = map.chars;
   const occurrences: number[] = [];
@@ -305,18 +313,17 @@ export function captureAnchorFromRange(params: CaptureAnchorParams): Anchor | un
     if (ok) occurrences.push(i);
   }
   if (!occurrences.length) return undefined;
-  const mapped = normalizedChars.slice(spanStart, spanEnd).join("");
-  let offset: number | undefined;
-  const mappedMatches = mapped === fp.quoteNorm;
+  const mappedMatches = normalizedQuote === fp.quoteNorm && occurrences.includes(mappedStart);
   const occurrenceOf = (off: number): number => occurrences.filter((o) => o < off).length;
+  let offset: number | undefined;
   if (mappedMatches) {
-    offset = spanStart;
+    offset = mappedStart;
   } else {
     // pick occurrence closest to mapped start
     let best: number | undefined;
     let bestDist = Infinity;
     for (const o of occurrences) {
-      const d = Math.abs(o - spanStart);
+      const d = Math.abs(o - mappedStart);
       if (d < bestDist) { bestDist = d; best = o; }
     }
     offset = best;

@@ -3,7 +3,7 @@ import { readerHooks } from "../../platform";
 import type { Highlight } from "../storage";
 import { capturePassageContext, type ReadingContext } from "../ai/context";
 import { speechSegments } from "../listening/segments";
-import { attachHighlightUnderline, highlightMarkRects } from "./note-marker";
+import { attachHighlightLines, highlightMarkRects } from "./note-marker";
 import { readingChapterEnd, readingTocTarget } from "./reading-chapter";
 import { EarlierReadingIndex, readingBlocks } from "./reading-index";
 import { openComic } from "./epub-comic";
@@ -889,7 +889,22 @@ async function openText(
           found = true;
           const expected = anchor.quoteNorm || normalizeForMatch(anchor.quote ?? "");
           if (expected === "") textMatches = true;
-          else textMatches = normalizeForMatch(range.toString() ?? "") === expected;
+          else {
+            const rangeDoc = range.startContainer.ownerDocument;
+            if (rangeDoc) {
+              try {
+                const map = indexForDoc(rangeDoc).map;
+                const start = map.offsetForDomPoint(range.startContainer, range.startOffset);
+                const end = map.offsetForDomPoint(range.endContainer, range.endOffset);
+                const mapped = map.chars.slice(start, end).join("").trim();
+                textMatches = mapped === expected || normalizeForMatch(range.toString() ?? "") === expected;
+              } catch {
+                textMatches = normalizeForMatch(range.toString() ?? "") === expected;
+              }
+            } else {
+              textMatches = normalizeForMatch(range.toString() ?? "") === expected;
+            }
+          }
           if (typeof c?.section?.index === "number") spineIndex = c.section.index;
           break;
         } catch { /* try next content */ }
@@ -1136,7 +1151,7 @@ async function openText(
         };
         group.addEventListener("dblclick", onDoubleClick);
         cleanups.push(() => group.removeEventListener("dblclick", onDoubleClick));
-        if (hasNote || hasConflict) cleanups.push(attachHighlightUnderline(mark));
+        cleanups.push(attachHighlightLines(mark, { underline: hasNote || hasConflict }));
         highlightDecorations.set(h.cfi, () => {
           for (const fn of cleanups) fn();
           group.classList.remove("is-hovered");
@@ -1467,6 +1482,25 @@ async function openText(
     addHighlight: (h: Highlight) => { unpaintHighlight(h); paintHighlight(h); },
     removeHighlight: (h: Highlight) => { unpaintHighlight(h); },
     setHighlightHover: (id: string | null) => { setHoveredHighlight(id); },
+    highlightAtPoint: (clientX: number, clientY: number) => {
+      try {
+        const rawViews: any = rendition.views?.();
+        const views: any[] = rawViews && typeof rawViews.all === "function"
+          ? rawViews.all()
+          : Array.isArray(rawViews) ? rawViews : [];
+        for (const view of views) {
+          const items = Object.values(view?.highlights ?? {}) as any[];
+          for (const item of items) {
+            const id = item?.element?.dataset?.id as string | undefined;
+            if (!id) continue;
+            for (const rect of highlightMarkRects(item.mark)) {
+              if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) return id;
+            }
+          }
+        }
+      } catch { /* 章节尚未就绪 */ }
+      return null;
+    },
     canGoBack: () => jumpStack.length > 0,
     goBack: goBackToText,
     setListenHighlight: (cfi: string | null, follow = false) => {

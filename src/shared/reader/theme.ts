@@ -219,6 +219,8 @@ export interface EpubHandle {
   removeHighlight(h: Highlight): void;
   /** 悬停同步：仅加深正文中对应高亮的填充与底线（不弹任何浮层） */
   setHighlightHover?(id: string | null): void;
+  /** 外层坐标命中当前正文高亮（抽屉打开后 iframe 不接收鼠标时用于联动） */
+  highlightAtPoint?(clientX: number, clientY: number): string | null;
   /** 跳到某个 CFI（高亮定位） */
   display(cfi: string): void;
   /** 脚注跳转后能否回到正文 */

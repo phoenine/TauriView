@@ -348,6 +348,96 @@ window.addEventListener("load", async () => {
     document.getElementById("hlDelete").click();
     await until(() => document.getElementById("hlBar").hidden && !document.querySelector("#viewer .tv-highlight rect"),
       "deleting highlight from toolbar failed");
+    // Cross-paragraph selection in WKWebView draws per-text-line boxes instead of block boxes.
+    const crossFound = (() => {
+      for (const f of document.querySelectorAll("#viewer iframe")) {
+        const d = f.contentDocument;
+        if (!d) continue;
+        const ps = [...d.querySelectorAll("p")].filter(n => n.firstChild?.nodeType === 3 && n.firstChild.textContent.trim().length >= 40);
+        if (ps.length >= 2) return { doc: d, first: ps[0], second: ps[1], frame: f };
+      }
+      return null;
+    })();
+    if (!crossFound) throw Error("no adjacent paragraphs for cross-paragraph highlight");
+    const crossRange = crossFound.doc.createRange();
+    crossRange.setStart(crossFound.first.firstChild, 0);
+    crossRange.setEnd(crossFound.second.firstChild, Math.min(crossFound.second.firstChild.textContent.length, 60));
+    crossFound.doc.getSelection().removeAllRanges();
+    crossFound.doc.getSelection().addRange(crossRange);
+    crossFound.doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await until(() => !document.getElementById("hlBar").hidden, "selection toolbar did not open for cross-paragraph test");
+    document.getElementById("hlNote").click();
+    await until(() => !annPanel.hidden && annPanel.querySelector(".inline-editor .ie-textarea"),
+      "cross-paragraph inline editor did not open");
+    const crossTextarea = annPanel.querySelector(".inline-editor .ie-textarea");
+    crossTextarea.value = "跨段下划线";
+    crossTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+    annPanel.querySelector('.inline-editor [data-act="save"]').click();
+    await until(() => document.querySelector("#viewer .tv-highlight.has-note .tv-hl-underline"),
+      "cross-paragraph underline missing");
+    const crossGroup = document.querySelector("#viewer .tv-highlight.has-note");
+    const crossRectEls = [...crossGroup.querySelectorAll(":scope > rect")];
+    const crossLines = [...crossGroup.querySelectorAll(":scope > line.tv-hl-underline")];
+    if (crossRectEls.length < 4 || crossLines.length !== crossRectEls.length) {
+      throw Error("cross-paragraph line boxes mismatch " + crossLines.length + "/" + crossRectEls.length);
+    }
+    const crossHeights = crossRectEls.map(el => el.getBoundingClientRect().height).filter(h => h > 0);
+    const maxH = Math.max(...crossHeights), minH = Math.min(...crossHeights);
+    if (maxH > 45 || maxH / Math.max(1, minH) > 1.5) throw Error("cross-paragraph block box remains " + minH + ".." + maxH);
+    const expectedLines = [];
+    const crossWalker = crossFound.doc.createTreeWalker(crossFound.doc.body, NodeFilter.SHOW_TEXT);
+    let crossNode;
+    while ((crossNode = crossWalker.nextNode())) {
+      if (!crossRange.intersectsNode(crossNode)) continue;
+      const start = crossNode === crossRange.startContainer ? crossRange.startOffset : 0;
+      const end = crossNode === crossRange.endContainer ? crossRange.endOffset : crossNode.data.length;
+      if (end <= start || !crossNode.data.slice(start, end).trim()) continue;
+      const subRange = crossFound.doc.createRange();
+      subRange.setStart(crossNode, start);
+      subRange.setEnd(crossNode, end);
+      for (const rect of subRange.getClientRects()) {
+        if (rect.width > 0.5 && rect.height > 0.5) {
+          expectedLines.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height });
+        }
+      }
+    }
+    expectedLines.sort((a, b) => (a.top - b.top) || (a.left - b.left));
+    const mergedExpected = [];
+    for (const box of expectedLines) {
+      let hit = null;
+      for (const candidate of mergedExpected) {
+        const overlapY = Math.min(candidate.bottom, box.bottom) - Math.max(candidate.top, box.top);
+        const minHeight = Math.min(candidate.height, box.height);
+        if (overlapY < minHeight * 0.5) continue;
+        const gap = Math.max(box.left - candidate.right, candidate.left - box.right);
+        if (gap > 2) continue;
+        hit = candidate;
+        break;
+      }
+      if (!hit) { mergedExpected.push({ ...box }); continue; }
+      hit.left = Math.min(hit.left, box.left);
+      hit.top = Math.min(hit.top, box.top);
+      hit.right = Math.max(hit.right, box.right);
+      hit.bottom = Math.max(hit.bottom, box.bottom);
+      hit.width = hit.right - hit.left;
+      hit.height = hit.bottom - hit.top;
+    }
+    if (mergedExpected.length !== crossRectEls.length) {
+      throw Error("cross-paragraph expected lines mismatch " + mergedExpected.length + "/" + crossRectEls.length);
+    }
+    document.getElementById("annClose").click();
+    await until(() => annPanel.hidden, "close after cross-paragraph save failed");
+    const crossRect = document.querySelector("#viewer .tv-highlight.has-note rect");
+    const crossBox = crossRect.getBoundingClientRect();
+    crossRect.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true,
+      clientX: crossBox.left + crossBox.width / 2,
+      clientY: crossBox.top + crossBox.height / 2,
+    }));
+    await until(() => !document.getElementById("hlBar").hidden && !document.getElementById("hlDelete").hidden,
+      "cross-paragraph highlight toolbar did not open");
+    document.getElementById("hlDelete").click();
+    await until(() => document.querySelectorAll("#viewer .tv-highlight").length === 0, "cross-paragraph delete failed");
     // Start in a multi-paragraph chapter, independent of the cover's text.
     localStorage.setItem("tauriview.mac.speech." + bookId, target);
     window.__TAURI_INTERNALS__ = speechBridge;

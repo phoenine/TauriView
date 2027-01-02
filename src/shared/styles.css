@@ -1322,7 +1322,8 @@ body.narrow-margin .epub-page { inset: 3%; }
 .marks-sheet {
   position: fixed;
   top: 104px;
-  left: 12px;
+  right: 12px;
+  left: auto;
   width: min(376px, 88vw);
   max-height: min(calc(100vh - 122px), 66vh);
   display: flex;
@@ -1382,12 +1383,13 @@ body.narrow-margin .epub-page { inset: 3%; }
 
 .marks-scroll {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   padding-bottom: 6px;
 }
 
-#annList { margin: 0; padding: 0; list-style: none; }
+#annList { margin: 0; padding: 0; list-style: none; min-width: 0; }
 
 /* 5 组高亮色：下划线与边栏左杠同色（macOS 在 native.css 用外观 token 覆写） */
 .mark-row[data-color="1"] { --mark-bar: #c6922b; }
@@ -1524,8 +1526,8 @@ body.narrow-margin .epub-page { inset: 3%; }
   gap: 9px;
   cursor: default;
 }
-.ie-toolbar { display: flex; align-items: center; gap: 6px; }
-.ie-colors { display: inline-flex; align-items: center; gap: 6px; }
+.ie-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ie-colors { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .ed-dot {
   width: 16px;
   height: 16px;
@@ -1542,10 +1544,13 @@ body.narrow-margin .epub-page { inset: 3%; }
 .ie-textarea {
   display: block;
   width: 100%;
+  max-width: 100%;
   box-sizing: border-box;
   min-height: 96px;
   max-height: 45vh;
   resize: vertical;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   padding: 9px 11px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--sheet-fg, #14161a) 13%, transparent);
@@ -1570,8 +1575,121 @@ body.narrow-margin .epub-page { inset: 3%; }
   font-size: 11px;
   color: var(--sheet-time, #8d8d8d);
 }
-.ie-actions { display: flex; align-items: center; gap: 8px; }
-.ie-actions .btn { padding: 6px 12px; font-size: 12.5px; }
+.ie-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.ie-actions .btn { padding: 6px 12px; font-size: 12.5px; max-width: 100%; white-space: normal; }
+.inline-editor.is-saving { opacity: .78; }
+.inline-editor :is(.ed-dot, .mark-act, .btn, .ie-textarea):disabled { cursor: wait; }
+.inline-editor .ie-textarea[readonly] { opacity: .82; }
+
+/* 跨设备冲突 / 待重定位卡：长文本与按钮均允许换行，防止横向溢出 */
+.mark-conflict,
+.mark-pending {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--sheet-line, rgba(0, 0, 0, .08));
+  border-left: 2.5px solid #d97706;
+  background: color-mix(in srgb, var(--sheet-fg, #14161a) 3.5%, transparent);
+  color: var(--sheet-fg, #14161a);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mark-conflict > b,
+.mark-pending > b {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mark-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  border: 1px solid var(--sheet-line, rgba(0, 0, 0, .08));
+  background: var(--sheet-bg, #faf8f3);
+  color: var(--sheet-fg, #14161a);
+  font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.mark-version > span {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mark-version.is-empty {
+  padding: 2px 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--sheet-time, #8d8d8d);
+  font-size: 11.5px;
+}
+.mark-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
+.mark-pending-context {
+  font-size: 11.5px;
+  color: var(--sheet-sub, #6b6b6b);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+.mark-version button,
+.mark-conflict-actions button {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-height: 27px;
+  height: auto;
+  padding: 4px 11px;
+  border-radius: 6.5px;
+  border: 1px solid var(--sheet-line, rgba(0, 0, 0, .14));
+  background: var(--sheet-bg, #faf8f3);
+  color: var(--sheet-fg, #14161a);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  cursor: pointer;
+}
+.mark-version button:hover,
+.mark-conflict-actions button:hover { background: var(--sheet-hover, rgba(0, 0, 0, .06)); }
+.mark-version button.mark-btn-primary,
+.mark-conflict-actions button.mark-btn-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+}
+.mark-version button.mark-btn-danger,
+.mark-conflict-actions button.mark-btn-danger {
+  background: transparent;
+  border-color: rgba(255, 90, 90, .4);
+  color: #c0392b;
+}
 
 /* 空状态：大号书签图标 + 说明 */
 .marks-empty {

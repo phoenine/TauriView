@@ -168,6 +168,7 @@ async function chineseBook() {
       };
       return {
         panelWidth: panel.getBoundingClientRect().width,
+        panelRect: panel.getBoundingClientRect().toJSON(),
         text: read(text), note: read(note), sub: read(sub),
         textPaddingRight: getComputedStyle(text).paddingRight,
         textRect: text.getBoundingClientRect().toJSON(),
@@ -177,6 +178,7 @@ async function chineseBook() {
       };
     });
     assert.ok(Math.abs(sidebarInfo.panelWidth - 376) < 1, `annotation sidebar width ${sidebarInfo.panelWidth}`);
+    assert.ok(Math.abs(sidebarInfo.panelRect.right - (1280 - 12)) < 1.5, "shared/Windows sidebar must dock to the right edge");
     for (const [name, info] of Object.entries({ text: sidebarInfo.text, note: sidebarInfo.note, sub: sidebarInfo.sub })) {
       assert.equal(info.whiteSpace, "normal", `${name} must wrap`);
       assert.ok(info.textOverflow !== "ellipsis", `${name} must not ellipsis`);
@@ -275,9 +277,21 @@ async function chineseBook() {
     await page.mouse.move(10, 10);
     await expect.poll(() => page.locator('.tv-highlight.is-hovered').count()).toBe(0);
 
-    // Open sidebar: hovering the card in the sidebar highlights the matching text underline; no overlay.
+    // Open sidebar: text hover works through the outer hit-test and links card + underline; card hover also links.
     await page.locator('#annBtn').click();
     await expect(page.locator('#annPanel')).toBeVisible();
+    const openHover = await page.evaluate(() => {
+      const r = Array.from(document.querySelectorAll('.tv-highlight rect')).map((el) => el.getBoundingClientRect())
+        .find((rect) => rect.width > 10 && rect.right < 880 && rect.top > 100);
+      return r ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+    });
+    assert.ok(openHover, "need an uncovered text highlight for drawer-open hover");
+    await page.mouse.move(10, 10);
+    await page.mouse.move(openHover[0], openHover[1]);
+    await expect.poll(() => page.locator('#annList .is-hover-linked').count()).toBe(1);
+    await expect.poll(() => page.locator('.tv-highlight.is-hovered').count()).toBe(1);
+    await page.mouse.move(10, 10);
+    await expect.poll(() => page.locator('#annList .is-hover-linked').count()).toBe(0);
     await page.locator('#annList .mark-row').hover();
     await expect.poll(() => page.locator('.tv-highlight.is-hovered').count()).toBe(1);
     await page.mouse.move(10, 10);
@@ -301,6 +315,7 @@ async function chineseBook() {
     await page.locator('#annList .inline-editor [data-act="save"]').click();
     await expect(page.locator('#annList .mark-note')).toContainText("修改后的备注");
     await expect(page.locator('.tv-highlight.has-note .tv-hl-underline').first()).toBeAttached();
+    await expect(page.locator('#annList .mark-edit')).toBeFocused();
     await page.locator('#annClose').click();
 
     // Double-click shortcut opens the sidebar inline editor directly.
@@ -313,6 +328,7 @@ async function chineseBook() {
     await page.keyboard.press("Escape");
     await expect(page.locator('#annList .inline-editor')).toHaveCount(0);
     await expect(page.locator('#annPanel')).toBeVisible();
+    await expect(page.locator('#annList .mark-edit')).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.locator('#annPanel')).toBeHidden();
 
@@ -399,12 +415,184 @@ async function chineseBook() {
     const restored = await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId))[0], original.bookId);
     assert.equal(restored.cfi, original.highlight.cfi); assert.equal(restored.text, original.highlight.text);
 
-    // Inline delete removes the highlight and underline immediately.
+    // Failed save must keep the editor open with the draft and recover on retry.
+    await page.locator('#annList .mark-edit').click();
+    await page.locator('#annList .inline-editor .ie-textarea').fill("失败保留草稿");
+    await page.evaluate(() => {
+      window.__origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (String(key).includes("books/sync/books/")) throw new Error("disk full");
+        return window.__origSetItem.call(this, key, value);
+      };
+    });
+    page.once('dialog', async (dialog) => { await dialog.accept(); });
+    await page.locator('#annList .inline-editor [data-act="save"]').click();
+    await expect(page.locator('#annList .inline-editor .ie-textarea')).toHaveValue("失败保留草稿");
+    await expect(page.locator('#annList .inline-editor .ie-textarea')).toHaveJSProperty('readOnly', false);
+    await expect(page.locator('#annList .inline-editor [data-act="save"]')).toBeEnabled();
+    await expect(page.locator('#annList .inline-editor [data-act="save"]')).toHaveText("保存");
+    const afterFailedSave = await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId))[0], original.bookId);
+    assert.equal(afterFailedSave.note, "重新补充批注", "failed save must not change persisted note");
+    await page.evaluate(() => { Storage.prototype.setItem = window.__origSetItem; });
+    await page.locator('#annList .inline-editor [data-act="save"]').click();
+    await expect(page.locator('#annList .mark-note')).toContainText("失败保留草稿");
+    const afterRetrySave = await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId))[0], original.bookId);
+    assert.equal(afterRetrySave.note, "失败保留草稿");
+
+    // Switching books while a save is in flight binds the write to the original book and leaves the new view clean.
     await expect(page.locator('#annPanel')).toBeVisible();
     await page.locator('#annList .mark-edit').click();
+    await page.locator('#annList .inline-editor .ie-textarea').fill("切换书保存");
+    await page.evaluate(() => {
+      document.querySelector('#annList .inline-editor [data-act="save"]').click();
+      window.__tauriview.showLibrary();
+    });
+    await expect(page.locator('#libraryView')).toBeVisible();
+    await expect.poll(async () => page.evaluate(async bookId => {
+      const s = await import('/src/shared/storage.ts');
+      return (await s.loadAnnotations(bookId))[0]?.note ?? null;
+    }, original.bookId)).toBe("切换书保存");
+    await expect(page.locator('#annPanel')).toBeHidden();
+    await page.evaluate(async bookId => window.__tauriview.openBook(bookId), original.bookId);
+    await expect(page.locator('.tv-highlight.has-note .tv-hl-underline').first()).toBeAttached();
+    await page.locator('#annBtn').click();
+    await expect(page.locator('#annPanel')).toBeVisible();
+    await page.locator('#annList .mark-edit').click();
+
+    // Favorite then delete (serialized per annotation) must not leave a delete-vs-edit conflict.
+    await expect(page.locator('#annPanel')).toBeVisible();
+    const inlineStar = page.locator('#annList .inline-editor .ie-toolbar .mark-star');
+    await expect(inlineStar).toHaveAttribute('aria-pressed', 'false');
+    await inlineStar.click();
+    await expect(inlineStar).toHaveAttribute('aria-pressed', 'true');
+    await expect(inlineStar).toHaveAttribute('aria-label', '取消收藏');
+    const afterFav = await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId))[0], original.bookId);
+    assert.equal(afterFav.fav, true);
+    assert.equal(afterFav.sync?.conflict, undefined);
     await page.locator('#annList .inline-editor [data-act="del"]').click();
     await expect(page.locator('.tv-highlight')).toHaveCount(0);
     await expect(page.locator('.tv-hl-underline')).toHaveCount(0);
+    await expect(page.locator('#annList .mark-row')).toHaveCount(0);
+    const afterDelete = await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId)), original.bookId);
+    assert.equal(afterDelete.length, 0, "favorite-then-delete must remove the annotation cleanly");
+    // Create a fresh highlight, then reproduce a cross-device note conflict with a long unbroken version.
+    await page.locator('#annClose').click();
+    await page.evaluate(() => {
+      const frame = Array.from(document.querySelectorAll("#viewer iframe")).find((f) => f.contentDocument?.body?.textContent.trim().length > 10);
+      const doc = frame.contentDocument;
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.textContent.trim().length < 80) continue;
+        const probe = doc.createRange(); probe.selectNodeContents(node);
+        const r = probe.getBoundingClientRect();
+        if (r.width > 0 && r.right > 0 && r.left < frame.clientWidth && r.bottom > 0 && r.top < frame.clientHeight) break;
+      }
+      const range = doc.createRange(); range.setStart(node, 3); range.setEnd(node, Math.min(node.textContent.length, 100));
+      const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      document.getElementById("hlNote").click();
+      sel.removeAllRanges();
+    });
+    await expect(page.locator('#annList .inline-editor')).toBeVisible();
+    await page.locator('#annList .inline-editor .ie-textarea').fill("冲突基础");
+    await page.locator('#annList .inline-editor [data-act="save"]').click();
+    await expect(page.locator('.tv-highlight.has-note .tv-hl-underline').first()).toBeAttached();
+    const conflictData = await page.evaluate(async () => {
+      const s = await import('/src/shared/storage.ts');
+      const b = s.listBooks()[0].id;
+      const h = (await s.loadAnnotations(b))[0];
+      const base = h.sync.noteVersions.map((v) => v.revId);
+      const longNote = "X".repeat(200) + "甲版本";
+      await s.editAnnotation(b, h.id, { note: longNote }, base);
+      await s.editAnnotation(b, h.id, { note: "乙版本" }, base);
+      await window.__tauriview.openBook(b, h.cfi);
+      return { bookId: b, id: h.id, cfi: h.cfi, longNote };
+    });
+    await expect(page.locator('.tv-highlight.has-conflict .tv-hl-underline').first()).toBeAttached();
+    await page.locator('#annBtn').click();
+    await expect(page.locator('#annPanel .mark-conflict')).toBeVisible();
+    const conflictOverflow = await page.evaluate(() => {
+      const panel = document.getElementById('annPanel');
+      const list = document.getElementById('annList');
+      const row = panel.querySelector('.mark-row');
+      const versions = Array.from(panel.querySelectorAll('.mark-version')).map((el) => ({
+        sw: el.scrollWidth, cw: el.clientWidth,
+        spans: Array.from(el.querySelectorAll('span')).map((span) => ({ sw: span.scrollWidth, cw: span.clientWidth })),
+      }));
+      return { panel: [panel.clientWidth, panel.scrollWidth], list: [list.clientWidth, list.scrollWidth], row: [row.clientWidth, row.scrollWidth], versions };
+    });
+    assert.ok(conflictOverflow.panel[1] <= conflictOverflow.panel[0] + 1, "conflict panel must not overflow horizontally");
+    assert.ok(conflictOverflow.list[1] <= conflictOverflow.list[0] + 1, "conflict list must not overflow horizontally");
+    assert.ok(conflictOverflow.row[1] <= conflictOverflow.row[0] + 1, "conflict row must not overflow horizontally");
+    for (const version of conflictOverflow.versions) {
+      assert.ok(version.sw <= version.cw + 1, "conflict version row must wrap long text");
+      for (const span of version.spans) assert.ok(span.sw <= span.cw + 1, "conflict version text must wrap long text");
+    }
+    await page.locator('#annList .mark-edit').click();
+    await expect(page.locator('#annList .inline-editor .ie-textarea')).toHaveValue(/X{200}甲版本/);
+    const conflictRead = () => page.evaluate(async bookId => {
+      const s = await import('/src/shared/storage.ts');
+      const h = (await s.loadAnnotations(bookId))[0];
+      return { conflict: h?.sync?.conflict ?? null, versions: (h?.sync?.noteVersions ?? []).map((v) => v.note), fav: h?.fav, color: h?.color, note: h?.note };
+    }, conflictData.bookId);
+    const initialConflict = await conflictRead();
+    assert.equal(initialConflict.conflict?.kind, "note-diverged");
+    assert.equal(initialConflict.versions.length, 2);
+    // Favorite / color while conflicted are staged only and must keep both heads and the conflict marker.
+    const editorFav = page.locator('#annList .inline-editor .ie-toolbar .mark-star');
+    await editorFav.click();
+    await expect(editorFav).toHaveAttribute('aria-pressed', 'true');
+    const afterConflictFav = await conflictRead();
+    assert.equal(afterConflictFav.conflict?.kind, "note-diverged", "favorite must not merge conflict versions");
+    assert.equal(afterConflictFav.versions.length, 2);
+    await page.locator('#annList .inline-editor .ed-dot[data-color="3"]').click();
+    await expect(page.locator('#annList .inline-editor .ed-dot[data-color="3"]')).toHaveClass(/active/);
+    const afterConflictColor = await conflictRead();
+    assert.equal(afterConflictColor.conflict?.kind, "note-diverged", "color change must not merge conflict versions");
+    assert.equal(afterConflictColor.versions.length, 2);
+    assert.equal(await page.locator('#annList .mark-conflict').count(), 1);
+    // Explicit version pick resolves the conflict and commits the staged favorite/color.
+    const pickedNote = initialConflict.versions[0];
+    await page.locator('#annList .mark-version button').first().click();
+    await expect(page.locator('#annList .mark-conflict')).toHaveCount(0);
+    await expect.poll(async () => (await conflictRead()).conflict).toBeNull();
+    const merged = await conflictRead();
+    assert.equal(merged.note, pickedNote);
+    assert.equal(merged.color, "3");
+    assert.equal(merged.fav, true);
+    assert.equal(await page.locator('.tv-highlight.has-conflict').count(), 0);
+    await expect(page.locator('.tv-highlight.has-note .tv-hl-underline').first()).toBeAttached();
+    // delete-vs-edit: 保留修改 resolves conflict and applies staged favorite toggled in the editor.
+    await page.evaluate(async (bookId) => {
+      const s = await import('/src/shared/storage.ts');
+      const h = (await s.loadAnnotations(bookId))[0];
+      const base = h.sync.noteVersions.map((v) => v.revId);
+      await s.editAnnotation(bookId, h.id, { note: "保留的修改" }, base);
+      await s.deleteAnnotation(bookId, h.id, base);
+      await window.__tauriview.openBook(bookId, h.cfi);
+    }, conflictData.bookId);
+    await expect(page.locator('.tv-highlight.has-conflict').first()).toBeAttached();
+    await page.locator('#annBtn').click();
+    await expect(page.locator('#annList .mark-conflict')).toBeVisible();
+    await page.locator('#annList .mark-edit').click();
+    const keepFav = page.locator('#annList .inline-editor .ie-toolbar .mark-star');
+    await keepFav.click();
+    await expect(keepFav).toHaveAttribute('aria-pressed', 'true');
+    await keepFav.click();
+    await expect(keepFav).toHaveAttribute('aria-pressed', 'false');
+    const beforeKeep = await conflictRead();
+    assert.equal(beforeKeep.conflict?.kind, "delete-vs-edit", "favorite must not resolve delete-vs-edit conflict");
+    await page.locator('#annList .mark-conflict-actions button').filter({ hasText: "保留修改" }).click();
+    await expect(page.locator('#annList .mark-conflict')).toHaveCount(0);
+    await expect.poll(async () => (await conflictRead()).conflict).toBeNull();
+    const kept = await conflictRead();
+    assert.equal(kept.note, "保留的修改");
+    assert.equal(kept.fav, false);
+    await page.locator('#annList .mark-del').click();
+    await expect(page.locator('.tv-highlight')).toHaveCount(0);
+    await expect.poll(async () => (await conflictRead()).conflict).toBe(null);
+    assert.equal((await page.evaluate(async bookId => (await (await import('/src/shared/storage.ts')).loadAnnotations(bookId)).length, conflictData.bookId)), 0);
     await page.evaluate(() => window.__tauriview.showLibrary());
     assert.equal(await page.locator("#notePreview, #noteBox, .note-preview, .note-box").count(), 0);
 
@@ -441,8 +629,127 @@ async function chineseBook() {
       assert.ok((await underlineAligned()).drift < 0.02);
       assert.equal(await page.locator('.tv-note-marker').count(), 0);
     }
+    // Multi-paragraph selection (adjacent </p><p> with no source whitespace): every text line gets fill + underline,
+    // and the anchor persists even though Range.toString() omits the block separator.
+    await page.evaluate(() => {
+      const frame = [...document.querySelectorAll('#viewer iframe')].find((f) => f.contentDocument?.title === '第二章');
+      const doc = frame.contentDocument;
+      const range = doc.createRange();
+      range.setStart(doc.getElementById('p0').firstChild, 8);
+      range.setEnd(doc.getElementById('p6').firstChild, 24);
+      const sel = doc.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      doc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      document.getElementById('hlNote').click();
+      sel.removeAllRanges();
+    });
+    await expect(page.locator('#annPanel .inline-editor')).toBeVisible();
+    await page.locator('#annPanel .ie-textarea').fill('跨段落下划线');
+    await page.locator('#annPanel [data-act="save"]').click();
+    await expect(page.locator('.tv-highlight.has-note')).toHaveCount(2);
+    const crossPersisted = await page.evaluate(async bookId => {
+      const s = await import('/src/shared/storage.ts');
+      const list = await s.loadAnnotations(bookId);
+      const cross = list.find((h) => h.note === '跨段落下划线');
+      return cross ? { pending: Boolean(cross.sync?.pending), cfi: cross.cfi, textLength: cross.text.length } : null;
+    }, id);
+    assert.ok(crossPersisted, "cross-paragraph highlight must persist with its note");
+    assert.equal(crossPersisted.pending, false, "cross-paragraph anchor must locate instead of turning pending");
+    assert.ok(crossPersisted.textLength > 700);
+    await page.locator('#annClose').click();
+    const crossLineReport = () => page.evaluate(() => {
+      const frame = [...document.querySelectorAll('#viewer iframe')].find((f) => f.contentDocument?.title === '第二章');
+      if (!frame) return { ok: false, reason: 'iframe missing' };
+      const doc = frame.contentDocument;
+      const p0 = doc.getElementById('p0');
+      const p6 = doc.getElementById('p6');
+      if (!p0?.firstChild || !p6?.firstChild) return { ok: false, reason: 'paragraph missing' };
+      const range = doc.createRange();
+      range.setStart(p0.firstChild, 8);
+      range.setEnd(p6.firstChild, 24);
+      const fr = frame.getBoundingClientRect();
+      const expected = [];
+      const walker = doc.createTreeWalker(doc.body, 4);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!range.intersectsNode(node)) continue;
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : node.data.length;
+        if (end <= start || !node.data.slice(start, end).trim()) continue;
+        const sub = doc.createRange();
+        sub.setStart(node, start);
+        sub.setEnd(node, end);
+        for (const rect of Array.from(sub.getClientRects())) {
+          if (rect.width > 0.5 && rect.height > 0.5) {
+            expected.push({ left: rect.left + fr.left, top: rect.top + fr.top, width: rect.width, height: rect.height });
+          }
+        }
+      }
+      const groups = Array.from(document.querySelectorAll('.tv-highlight.has-note'));
+      groups.sort((a, b) => b.querySelectorAll(':scope > line.tv-hl-underline').length - a.querySelectorAll(':scope > line.tv-hl-underline').length);
+      const group = groups[0];
+      if (!group) return { ok: false, reason: 'highlight group missing' };
+      const rectEls = Array.from(group.querySelectorAll(':scope > rect'));
+      const lines = Array.from(group.querySelectorAll(':scope > line.tv-hl-underline'));
+      const rects = rectEls.map((el) => el.getBoundingClientRect()).filter((rect) => rect.width > 0.5 && rect.height > 0.5);
+      const byPosition = (a, b) => (a.top - b.top) || (a.left - b.left);
+      expected.sort(byPosition);
+      rects.sort(byPosition);
+      const lineMatch = lines.length === rectEls.length && lines.every((line, i) => {
+        const rx = Number(rectEls[i].getAttribute('x'));
+        const ry = Number(rectEls[i].getAttribute('y'));
+        const rw = Number(rectEls[i].getAttribute('width'));
+        const rh = Number(rectEls[i].getAttribute('height'));
+        return Math.abs(Number(line.getAttribute('x1')) - (rx + 0.5)) < 0.02
+          && Math.abs(Number(line.getAttribute('x2')) - (rx + rw - 0.5)) < 0.02
+          && Math.abs(Number(line.getAttribute('y1')) - (ry + rh - 0.925)) < 0.02;
+      });
+      const heights = rects.map((rect) => rect.height);
+      const maxHeight = Math.max(...heights);
+      const minHeight = Math.min(...heights);
+      if (expected.length !== rects.length || lines.length !== rects.length) {
+        return { ok: false, reason: `counts expected=${expected.length} rects=${rects.length} lines=${lines.length} maxHeight=${maxHeight}` };
+      }
+      let drift = 0;
+      for (let i = 0; i < expected.length; i++) {
+        drift = Math.max(drift,
+          Math.abs(expected[i].left - rects[i].left),
+          Math.abs(expected[i].top - rects[i].top),
+          Math.abs(expected[i].width - rects[i].width),
+          Math.abs(expected[i].height - rects[i].height));
+      }
+      return {
+        ok: drift < 1.5 && lineMatch && maxHeight < 45 && expected.length > 15,
+        count: rects.length, lines: lines.length, drift, minHeight, maxHeight,
+        distinctTops: new Set(rects.map((rect) => Math.round(rect.top))).size,
+        lineMatch,
+      };
+    });
+    await expect.poll(async () => (await crossLineReport()).ok).toBe(true);
+    const crossReport = await crossLineReport();
+    console.log('Cross-paragraph lines:', crossReport);
+    assert.ok(crossReport.count > 15, "cross-paragraph selection must draw many per-line boxes");
+    assert.ok(crossReport.maxHeight < 45, "no block-height rectangle remains for multi-paragraph selection");
+    assert.ok(crossReport.distinctTops > 10, "underline covers many distinct text lines across paragraphs");
+    assert.ok(crossReport.lineMatch, "one underline per text line box");
+    // Reflow after viewport resize recomputes every line box from the original CFI range.
+    await page.setViewportSize({ width: 1024, height: 840 });
+    await page.waitForTimeout(1200);
+    await expect.poll(async () => (await crossLineReport()).ok, { timeout: 10000 }).toBe(true);
+    const reflowed = await crossLineReport();
+    console.log('Cross-paragraph after resize:', reflowed);
+    assert.ok(reflowed.drift < 1.5 && reflowed.lineMatch);
+    // Page-turn reflow also recomputes the line boxes (including columns that move off-screen).
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await page.mouse.move(600, 500);
+      await page.mouse.wheel(0, 600); await page.waitForTimeout(650);
+      await expect.poll(async () => (await crossLineReport()).ok, { timeout: 8000 }).toBe(true);
+      await page.mouse.wheel(0, -600); await page.waitForTimeout(650);
+      await expect.poll(async () => (await crossLineReport()).ok, { timeout: 8000 }).toBe(true);
+    }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, checks: 'underline, hover/no-overlay, sidebar inline editing, double-click, full-text sidebar/TOC/listen, footer alignment, four themes, reflow and stable CFIs', output }));
+    console.log(JSON.stringify({ passed: true, checks: 'underline, hover/no-overlay, sidebar inline editing, double-click, full-text sidebar/TOC/listen, footer alignment, four themes, conflict staging, reflow and stable CFIs', output }));
   } finally {
     await browser?.close(); server.kill();
   }
