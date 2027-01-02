@@ -55,6 +55,49 @@ window.addEventListener("load", async () => {
     if (ai("Key").value) throw Error("key reused on a different host");
     edit("Provider", "lmstudio");
     if (ai("Model").value !== "local-test") throw Error("local model not retained");
+    // Isolate the native boundary. WKWebView still decodes and plays the silent WAV.
+    const control = name => document.getElementById(name);
+    const change = (id, value) => {
+      control(id).value = value;
+      control(id).dispatchEvent(new Event("change"));
+    };
+    const calls = [];
+    function silentWav() {
+      const buffer = new ArrayBuffer(44 + 24000 * 2);
+      const view = new DataView(buffer);
+      const tag = (i, s) => [...s].forEach((c, j) => view.setUint8(i+j, c.charCodeAt(0)));
+      tag(0, "RIFF"); view.setUint32(4, buffer.byteLength-8, true); tag(8, "WAVEfmt ");
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, 24000, true); view.setUint32(28, 48000, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      tag(36, "data"); view.setUint32(40, buffer.byteLength-44, true);
+      return buffer;
+    }
+    const speechBridge = { async invoke(command, args) {
+      if (command === "cosy_project") return null;
+      if (command === "speech_models") return ["cosyvoice3-soft"];
+      if (command === "speech_cache") return 0;
+      if (command !== "speech_wav") throw Error("unexpected command " + command);
+      calls.push(args);
+      return silentWav();
+    }};
+    window.__TAURI_INTERNALS__ = speechBridge;
+    document.querySelector('.sn-item[data-pane="listening"]').click();
+    change("macEngine", "cosy");
+    if (!control("macSystemVoice").hidden || control("macSpeechService").hidden) throw Error("missing voice profile");
+    control("macSpeechCheck").click();
+    await until(() => control("macSpeechStatus").textContent.includes("已连接"), "service check");
+    control("macSpeechPreview").click();
+    await until(() => control("macSpeechStatus").textContent.includes("试听完成"), "WAV playback: preview");
+    if (calls.length !== 1 || calls[0].profile.model !== "cosyvoice3-soft" || calls[0].profile.voice !== "soft"
+      || calls[0].persist) throw Error("incorrect preview request");
+    change("macEngine", "system");
+    if (control("macSystemVoice").hidden || !control("macSpeechService").hidden) throw Error("system voice fallback");
+    change("macEngine", "cosy");
+    change("macSpeechRate", "1.25");
+    change("macPreload", "1");
+    await delay(100);
+    delete window.__TAURI_INTERNALS__;
     const bytes = await (await fetch("tauri://localhost/sherlock.epub")).arrayBuffer();
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;inset:0;background:white";
@@ -145,6 +188,35 @@ window.addEventListener("load", async () => {
       await until(() => btn("ToNote").textContent === "已补充", "deeper answer not saved");
       btn("Close").click();
     } finally { window.fetch = originalFetch; }
+    // Start in a multi-paragraph chapter, independent of the cover's text.
+    const bookId = window.__tauriview.listBooks()[0].id;
+    localStorage.setItem("tauriview.mac.speech." + bookId, target);
+    window.__TAURI_INTERNALS__ = speechBridge;
+    control("listenBtn").click();
+    await until(() => control("listenStatus").textContent === "正在朗读", "start listening");
+    control("listenPlay").click();
+    if (control("listenStatus").textContent !== "已暂停" || control("listenSpeed").value !== "1.25") throw Error("pause/speed");
+    const first = control("listenSeek").value;
+    if (control("listenNext").disabled) throw Error("expected multiple listening segments");
+    await until(() => [...document.querySelectorAll("#viewer iframe")].some(
+      f => f.contentDocument?.querySelector(".tv-listen")), "missing follow highlight");
+    await delay(150);
+    if (calls.length !== 3 || !calls[1].persist) throw Error("prefetch count " + calls.length);
+    control("listenPlay").click();
+    await until(() => control("listenSeek").value !== first && control("listenStatus").textContent === "正在朗读", "resume playback");
+    const continuedText = control("listenQuote").textContent;
+    control("listenClose").click();
+    control("listenBtn").click();
+    await until(() => control("listenStatus").textContent === "正在朗读", "no restored audio");
+    if (control("listenQuote").textContent !== continuedText) throw Error("listening progress lost");
+    control("listenNext").click();
+    const next = control("listenSeek").value;
+    control("listenPrev").click();
+    await until(() => control("listenStatus").textContent === "正在朗读", "seek didn't resume");
+    if (control("listenSeek").value === next || control("listenQuote").textContent !== continuedText) throw Error("stale audio after seek");
+    control("listenClose").click();
+    if (!control("listenPlayer").hidden) throw Error("player close");
+    delete window.__TAURI_INTERNALS__;
     await until(() => window.speechSynthesis?.getVoices().some(v => v.localService), "no local voice");
     if (typeof crypto.randomUUID !== "function") throw Error("missing UUID support");
     report("PASS");

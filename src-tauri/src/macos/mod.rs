@@ -1,3 +1,4 @@
+pub mod cosy;
 pub mod drive_sync_bridge;
 pub mod system_bridge;
 
@@ -5,7 +6,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem},
-    AppHandle, Emitter, Url,
+    AppHandle, Emitter, Manager, Url,
 };
 
 pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::PlatformDriveBridge> {
@@ -17,10 +18,16 @@ pub fn system_bridge() -> Arc<dyn crate::shared::system_bridge::PlatformSystemBr
 }
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.menu(menu)
+    builder
+        .menu(menu)
+        .manage(cosy::Cosy::default())
+        .manage(crate::local_speech::SpeechCache::default())
 }
 
 pub fn on_event(app: &AppHandle, event: tauri::RunEvent) {
+    if matches!(event, tauri::RunEvent::Exit) {
+        app.state::<cosy::Cosy>().shutdown();
+    }
     if let tauri::RunEvent::Opened { urls } = event {
         crate::shared::library::open_files(app, urls.into_iter().filter_map(local_path));
     }
