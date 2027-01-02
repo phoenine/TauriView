@@ -745,6 +745,17 @@ html[data-desktop-chrome="macos"] #readerBar .icon-btn:hover {
 html[data-desktop-chrome="macos"] #readerBar .icon-btn:active {
   transform: scale(0.95);
 }
+html[data-desktop-chrome="macos"] #readerBar .icon-btn.back {
+  width: auto;
+  padding: 0 9px 0 5px;
+  gap: 2px;
+  color: var(--sheet-fg, var(--text));
+}
+html[data-desktop-chrome="macos"] .mac-back-label {
+  display: inline;
+  font-size: 13px;
+  font-weight: 500;
+}
 html[data-desktop-chrome="macos"] #readerBar .icon-btn svg {
   width: 18px;
   height: 18px;
@@ -862,6 +873,16 @@ html[data-desktop-chrome="macos"] .mark-conflict-actions {
 }
 
 /* Apple Books Typography Popover */
+html[data-desktop-chrome="macos"] .search-pop {
+  top: 60px;
+  background: var(--mac-popover-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  color: var(--text);
+  border: 0.5px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: var(--mac-popover-shadow);
+}
 html[data-desktop-chrome="macos"] .settings-pop {
   background: var(--mac-popover-bg);
   backdrop-filter: blur(26px) saturate(190%);

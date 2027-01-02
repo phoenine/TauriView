@@ -115,6 +115,7 @@ body.reading .settings-pop { left: auto; bottom: auto; }
 .rail-badge,
 .rail-sync-pill,
 .mac-sidebar-btn,
+.mac-back-label,
 .lib-filter-seg {
   display: none;
 }

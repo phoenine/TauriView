@@ -313,6 +313,7 @@
             <select id="setTheme" class="sp-select">
               <option value="light">浅色</option>
               <option value="sepia">羊皮纸</option>
+              <option value="sage">护眼绿</option>
               <option value="dark">深色</option>
             </select>
           </div>
@@ -601,6 +602,7 @@
             <div class="rb-group rb-left">
               <button id="backToShelf" class="icon-btn back" title="返回书架（Esc）">
                 <svg viewBox="0 0 24 24"><path d="M15.5 4.5 8 12l7.5 7.5 1.4-1.4L10.8 12l6.1-6.1z"/></svg>
+                <span class="mac-back-label">书架</span>
               </button>
               <button id="tocBtn" class="icon-btn" title="目录">
                 <svg viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z"/></svg>
@@ -788,9 +790,10 @@
       </div>
       <div class="set-row">
         <span class="set-label">主题</span>
-        <button class="theme-dot" data-theme="light" style="--c:#fbf9f4"></button>
-        <button class="theme-dot" data-theme="sepia" style="--c:#f4ecd8"></button>
-        <button class="theme-dot" data-theme="dark" style="--c:#1b1d22"></button>
+        <button class="theme-dot" data-theme="light" style="--c:#fbf9f4" title="暖白纸面" aria-label="暖白纸面"></button>
+        <button class="theme-dot" data-theme="sepia" style="--c:#f4ecd8" title="羊皮纸" aria-label="羊皮纸"></button>
+        <button class="theme-dot" data-theme="sage" style="--c:#e8f0e6" title="护眼绿" aria-label="护眼绿"></button>
+        <button class="theme-dot" data-theme="dark" style="--c:#1b1d22" title="深色" aria-label="深色"></button>
       </div>
     </div>
 
