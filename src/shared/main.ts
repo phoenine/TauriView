@@ -1597,7 +1597,7 @@ let lastOpenId = "";
 
 async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBuffer): Promise<void> {
   const now = Date.now();
-  if (id === lastOpenId && now - lastOpenAt < 500) return;
+  if (!startCfi && id === lastOpenId && now - lastOpenAt < 500) return;
   lastOpenAt = now;
   lastOpenId = id;
 
