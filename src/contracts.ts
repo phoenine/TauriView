@@ -3,6 +3,14 @@ import type { Contents } from "epubjs";
 import type { EpubHandle } from "./shared/reader/theme";
 import type { BookMeta } from "./shared/storage";
 
+export type AppearanceMode = "system" | "light" | "dark";
+
+export interface AppearanceController {
+  get(): AppearanceMode;
+  set(mode: AppearanceMode): void;
+  toggle(): AppearanceMode;
+}
+
 export interface ListeningContext {
   current(): { book: BookMeta; reader: EpubHandle } | null;
   getBytes(book: BookMeta): Promise<ArrayBuffer | undefined>;
@@ -35,12 +43,24 @@ export interface MenuActions {
   open(): Promise<void>;
   settings(): void;
   find(): void;
+  exportObsidian?(): void;
+  toggleSidebar?(): void;
+  toggleAppearance?(): void;
+  backToShelf?(): void;
+  toggleToc?(): void;
+  toggleAnnotations?(): void;
+  toggleTypography?(): void;
+  adjustFontSize?(delta: number): void;
+  toggleListening?(): void;
+  toggleBookmark?(): void;
 }
 
 export interface DesktopPlatform {
   fallbackFonts: string[];
   sourceKey(path: string): string;
   fullscreenShortcut: string;
+  appearance?: AppearanceController;
+  toggleSidebar?(): boolean;
   updateTitle?(text: string): void;
   bindWindow(bindings: WindowBindings): void;
   bindMenu?(actions: MenuActions): Promise<void>;

@@ -1,0 +1,5188 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TauriView for macOS — 原生设计交互原型</title>
+<style>
+/* ==========================================================================
+   TauriView macOS Native Redesign — Interactive High-Fidelity Prototype
+   Design Benchmarks: Apple Books · Bear · Things 3 · Craft · macOS Sequoia
+   ========================================================================== */
+
+:root {
+  /* Fonts */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+  --font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "STSong", "Noto Serif SC", serif;
+  --font-kai: "Kaiti SC", "STKaiti", KaiTi, serif;
+
+  /* Easing (Apple Fluid Interfaces + Emil Design Eng) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* Layout */
+  --sidebar-w: 228px;
+  --titlebar-h: 52px;
+  --traffic-safe: 86px;
+
+  /* macOS Light Appearance Tokens */
+  --desktop-bg:
+    radial-gradient(ellipse 90% 70% at 15% 12%, rgba(255, 198, 152, 0.65), transparent 58%),
+    radial-gradient(ellipse 80% 75% at 88% 18%, rgba(145, 196, 255, 0.65), transparent 60%),
+    radial-gradient(ellipse 75% 65% at 55% 92%, rgba(214, 178, 255, 0.55), transparent 55%),
+    linear-gradient(155deg, #e7eef8 0%, #f3eae6 48%, #dde6f5 100%);
+  --menubar-bg: rgba(255, 255, 255, 0.58);
+  --menubar-text: #1d1d1f;
+  --menubar-border: rgba(0, 0, 0, 0.08);
+
+  --win-bg: #ffffff;
+  --win-canvas: #f5f5f7;
+  --win-border: rgba(0, 0, 0, 0.14);
+  --win-inner-ring: rgba(255, 255, 255, 0.72);
+  --win-shadow: 0 28px 80px rgba(15, 23, 42, 0.24), 0 8px 24px rgba(15, 23, 42, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+
+  --sidebar-bg: rgba(244, 244, 248, 0.72);
+  --sidebar-hover: rgba(0, 0, 0, 0.045);
+  --sidebar-active-bg: rgba(0, 122, 255, 0.12);
+  --sidebar-active-fg: #0066dc;
+
+  --toolbar-bg: rgba(255, 255, 255, 0.78);
+  --card-bg: #ffffff;
+  --card-subtle: rgba(0, 0, 0, 0.028);
+  --card-hover: rgba(0, 0, 0, 0.045);
+  --popover-bg: rgba(252, 252, 254, 0.90);
+  --menu-bg: rgba(248, 248, 251, 0.92);
+  --input-bg: rgba(0, 0, 0, 0.055);
+  --input-bg-focus: #ffffff;
+  --seg-bg: rgba(0, 0, 0, 0.06);
+  --seg-thumb: #ffffff;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+
+  --sep: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-control: rgba(0, 0, 0, 0.13);
+
+  --fg-primary: #1d1d1f;
+  --fg-secondary: #6e6e73;
+  --fg-tertiary: #8e8e93;
+
+  --accent: #007aff;
+  --accent-hover: #0066dc;
+  --accent-soft: rgba(0, 122, 255, 0.11);
+  --accent-fg: #ffffff;
+
+  --green: #34c759;
+  --green-soft: rgba(52, 199, 89, 0.14);
+  --amber: #d97706;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --red: #ff3b30;
+  --red-soft: rgba(255, 59, 48, 0.12);
+  --purple: #af52de;
+
+  --popover-shadow: 0 18px 46px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.07), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --book-shadow: 0 2px 5px rgba(0, 0, 0, 0.12), 0 10px 22px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --book-shadow-hover: 0 4px 8px rgba(0, 0, 0, 0.14), 0 16px 32px rgba(0, 0, 0, 0.20), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --hero-bg: linear-gradient(135deg, #fbfbfd 0%, #f3f5fa 100%);
+  --hl-bar-bg: rgba(34, 34, 38, 0.92);
+  --hl-bar-fg: #f5f5f7;
+  --scrim: rgba(15, 18, 26, 0.28);
+  color-scheme: light;
+}
+
+html[data-appearance="dark"] {
+  --desktop-bg:
+    radial-gradient(ellipse 85% 68% at 18% 14%, rgba(56, 86, 148, 0.58), transparent 58%),
+    radial-gradient(ellipse 80% 72% at 86% 20%, rgba(124, 58, 128, 0.45), transparent 58%),
+    radial-gradient(ellipse 75% 65% at 50% 90%, rgba(28, 72, 92, 0.52), transparent 55%),
+    linear-gradient(155deg, #0f1320 0%, #15141f 52%, #0d1622 100%);
+  --menubar-bg: rgba(24, 24, 28, 0.62);
+  --menubar-text: #f5f5f7;
+  --menubar-border: rgba(255, 255, 255, 0.09);
+
+  --win-bg: #1c1c1e;
+  --win-canvas: #161618;
+  --win-border: rgba(255, 255, 255, 0.14);
+  --win-inner-ring: rgba(255, 255, 255, 0.08);
+  --win-shadow: 0 32px 92px rgba(0, 0, 0, 0.62), 0 8px 26px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+
+  --sidebar-bg: rgba(34, 34, 38, 0.74);
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-active-bg: rgba(10, 132, 255, 0.24);
+  --sidebar-active-fg: #58a6ff;
+
+  --toolbar-bg: rgba(28, 28, 30, 0.78);
+  --card-bg: #252528;
+  --card-subtle: rgba(255, 255, 255, 0.038);
+  --card-hover: rgba(255, 255, 255, 0.065);
+  --popover-bg: rgba(40, 40, 44, 0.90);
+  --menu-bg: rgba(42, 42, 46, 0.92);
+  --input-bg: rgba(255, 255, 255, 0.08);
+  --input-bg-focus: rgba(255, 255, 255, 0.12);
+  --seg-bg: rgba(255, 255, 255, 0.085);
+  --seg-thumb: #3a3a3e;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+
+  --sep: rgba(255, 255, 255, 0.10);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-control: rgba(255, 255, 255, 0.15);
+
+  --fg-primary: #f5f5f7;
+  --fg-secondary: #a1a1a6;
+  --fg-tertiary: #6e6e73;
+
+  --accent: #0a84ff;
+  --accent-hover: #3399ff;
+  --accent-soft: rgba(10, 132, 255, 0.20);
+  --accent-fg: #ffffff;
+
+  --green: #30d158;
+  --green-soft: rgba(48, 209, 88, 0.18);
+  --amber: #ff9f0a;
+  --amber-soft: rgba(255, 159, 10, 0.18);
+  --red: #ff453a;
+  --red-soft: rgba(255, 69, 58, 0.18);
+  --purple: #bf5af2;
+
+  --popover-shadow: 0 22px 54px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --book-shadow: 0 3px 6px rgba(0, 0, 0, 0.36), 0 12px 26px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+  --book-shadow-hover: 0 6px 12px rgba(0, 0, 0, 0.45), 0 18px 36px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+  --hero-bg: linear-gradient(135deg, #27272b 0%, #202024 100%);
+  --hl-bar-bg: rgba(48, 48, 52, 0.95);
+  --hl-bar-fg: #f5f5f7;
+  --scrim: rgba(0, 0, 0, 0.48);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--fg-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* ---------------- macOS Desktop Stage & Menu Bar ---------------- */
+
+.mac-desktop {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--desktop-bg);
+  transition: background 240ms ease;
+}
+
+.mac-menubar {
+  height: 30px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: var(--menubar-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-bottom: 0.5px solid var(--menubar-border);
+  color: var(--menubar-text);
+  font-size: 12.5px;
+  user-select: none;
+  z-index: 200;
+}
+
+.mb-left, .mb-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.mb-apple {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.92;
+}
+
+.mb-appname {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.mb-item {
+  opacity: 0.85;
+  cursor: default;
+  font-size: 12.5px;
+}
+
+.demo-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.demo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 0.5px solid var(--border-control);
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), background 140ms ease, border-color 140ms ease;
+}
+.demo-pill:hover { border-color: var(--accent); }
+.demo-pill:active { transform: scale(0.96); }
+.demo-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.demo-pill svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mb-clock {
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  margin-left: 4px;
+}
+
+/* ---------------- macOS Application Window ---------------- */
+
+.stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 18px 18px;
+}
+
+.mac-window {
+  position: relative;
+  width: min(1360px, 100%);
+  height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  background: transparent;
+  box-shadow: var(--win-shadow);
+  transition: box-shadow 220ms ease;
+}
+
+.mac-window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 0.5px var(--win-inner-ring);
+  z-index: 150;
+}
+
+/* Traffic Lights (Anchored at x:18, y:20 in 52px Unified Titlebar) */
+.traffic-lights {
+  position: absolute;
+  top: 20px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 120;
+}
+.tl {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 0.5px solid rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  position: relative;
+  padding: 0;
+  transition: filter 120ms ease;
+}
+.tl-close { background: #ff5f57; }
+.tl-min { background: #febc2e; }
+.tl-zoom { background: #28c840; }
+.traffic-lights:hover .tl::after {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  color: rgba(0, 0, 0, 0.58);
+}
+.traffic-lights:hover .tl-close::after { content: "×"; }
+.traffic-lights:hover .tl-min::after { content: "−"; }
+.traffic-lights:hover .tl-zoom::after { content: "+"; }
+
+/* ---------------- Source List Sidebar (Vibrancy) ---------------- */
+
+.sidebar {
+  width: var(--sidebar-w);
+  flex: 0 0 var(--sidebar-w);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border-right: 0.5px solid var(--sep);
+  user-select: none;
+  transition: width 240ms var(--ease-drawer), flex-basis 240ms var(--ease-drawer), opacity 180ms ease;
+  overflow: hidden;
+  z-index: 40;
+}
+
+.mac-window.sidebar-collapsed .sidebar,
+.mac-window.is-reading .sidebar {
+  width: 0;
+  flex-basis: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+
+.sidebar-top {
+  height: var(--titlebar-h);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px 0 84px;
+}
+
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 10px 12px;
+}
+
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--fg-tertiary);
+  padding: 12px 10px 5px;
+}
+.nav-group-label:first-child { padding-top: 2px; }
+
+.nav-item {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  margin-bottom: 1px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease-out);
+}
+.nav-item:hover { background: var(--sidebar-hover); }
+.nav-item:active { transform: scale(0.985); }
+.nav-item.active {
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-fg);
+  font-weight: 600;
+}
+.nav-item svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.nav-item.active svg { opacity: 1; }
+.nav-item .nav-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.nav-item.active .nav-badge { color: var(--sidebar-active-fg); opacity: 0.85; }
+
+.sidebar-foot {
+  flex: 0 0 auto;
+  padding: 8px 10px 10px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sync-pill-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--border-subtle);
+  background: var(--card-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, transform 120ms var(--ease-out);
+}
+.sync-pill-btn:hover { background: var(--card-hover); }
+.sync-pill-btn:active { transform: scale(0.98); }
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  flex: 0 0 auto;
+}
+.sync-dot.syncing { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.sync-dot.off { background: var(--fg-tertiary); }
+
+.sync-pill-meta {
+  flex: 1;
+  min-width: 0;
+}
+.sync-pill-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  line-height: 1.25;
+}
+.sync-pill-sub {
+  font-size: 10.5px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------------- Main Workspace & Unified Titlebar ---------------- */
+
+.workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--win-bg);
+  position: relative;
+  transition: background 200ms ease;
+}
+
+.unified-toolbar {
+  height: var(--titlebar-h);
+  flex: 0 0 var(--titlebar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 18px;
+  background: var(--toolbar-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 0.5px solid transparent;
+  z-index: 30;
+  transition: padding-left 240ms var(--ease-drawer), border-color 180ms ease, background 180ms ease;
+  user-select: none;
+}
+
+.unified-toolbar.scrolled {
+  border-bottom-color: var(--sep);
+}
+
+.mac-window.sidebar-collapsed .unified-toolbar {
+  padding-left: var(--traffic-safe);
+}
+
+.tb-left, .tb-center, .tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tb-left { min-width: 0; }
+.tb-center { flex: 1; justify-content: center; min-width: 0; }
+.tb-right { flex: 0 0 auto; }
+
+.tb-view-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--fg-primary);
+  white-space: nowrap;
+}
+
+/* Native macOS Toolbar Icon Button */
+.mac-icon-btn {
+  width: 30px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  position: relative;
+  transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease-out);
+}
+.mac-icon-btn:hover { background: var(--card-hover); color: var(--fg-primary); }
+.mac-icon-btn:active { transform: scale(0.95); }
+.mac-icon-btn.active { background: var(--accent-soft); color: var(--accent); }
+.mac-icon-btn svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mac-icon-btn .btn-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Text + Icon Toolbar Button */
+.mac-tb-btn {
+  height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0.5px solid var(--border-control);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms var(--ease-out);
+}
+.mac-tb-btn:hover { background: var(--card-hover); }
+.mac-tb-btn:active { transform: scale(0.97); }
+.mac-tb-btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+}
+.mac-tb-btn.primary:hover { background: var(--accent-hover); }
+.mac-tb-btn.danger {
+  color: var(--red);
+  border-color: rgba(255, 59, 48, 0.3);
+}
+.mac-tb-btn.danger:hover { background: var(--red-soft); }
+.mac-tb-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Native macOS Segmented Control */
+.mac-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--seg-bg);
+  gap: 1px;
+}
+.mac-seg-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5.5px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms var(--ease-out), color 140ms ease, box-shadow 140ms ease, transform 100ms var(--ease-out);
+}
+.mac-seg-btn:hover { color: var(--fg-primary); }
+.mac-seg-btn:active { transform: scale(0.97); }
+.mac-seg-btn.active {
+  background: var(--seg-thumb);
+  color: var(--fg-primary);
+  font-weight: 600;
+  box-shadow: var(--seg-shadow);
+}
+
+/* Native macOS Search Field */
+.mac-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  width: 196px;
+  padding: 0 8px 0 9px;
+  border-radius: 7px;
+  background: var(--input-bg);
+  border: 0.5px solid transparent;
+  transition: width 180ms var(--ease-out), background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.mac-search:focus-within {
+  width: 232px;
+  background: var(--input-bg-focus);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.mac-search svg {
+  width: 13px;
+  height: 13px;
+  color: var(--fg-tertiary);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  flex: 0 0 auto;
+}
+.mac-search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--fg-primary);
+}
+.mac-search input::placeholder { color: var(--fg-tertiary); }
+.mac-search-clear {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--fg-tertiary);
+  color: var(--win-bg);
+  font-size: 10px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+/* ---------------- Scrollable Views ---------------- */
+
+.view-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px clamp(22px, 3vw, 38px) 48px;
+}
+.view-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+/* Subtle macOS-style scrollbars */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 134, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 134, 0.45); }
+
+/* ---------------- Home Hero + Daily Goal ---------------- */
+
+.page-large-title {
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.18;
+  margin: 4px 0 18px;
+  color: var(--fg-primary);
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.68fr) minmax(300px, 1fr);
+  gap: 16px;
+  margin-bottom: 30px;
+}
+@media (max-width: 960px) {
+  .hero-grid { grid-template-columns: 1fr; }
+}
+
+.hero-card {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  padding: 20px 24px;
+  border-radius: 12px;
+  background: var(--hero-bg);
+  box-shadow: var(--card-shadow);
+  cursor: pointer;
+  text-align: left;
+  border: 0;
+  transition: transform 160ms var(--ease-out), box-shadow 180ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .hero-card:hover { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--border-control); }
+}
+.hero-card:active { transform: scale(0.99); }
+
+.hero-cover {
+  width: 132px;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: var(--book-shadow);
+  position: relative;
+}
+
+.hero-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  margin-bottom: 5px;
+}
+.hero-title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.28;
+  color: var(--fg-primary);
+  margin-bottom: 4px;
+}
+.hero-author {
+  font-size: 13px;
+  color: var(--fg-secondary);
+  margin-bottom: 14px;
+}
+.hero-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--sep);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.hero-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 300ms var(--ease-out);
+}
+.hero-sub {
+  font-size: 12px;
+  color: var(--fg-secondary);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 14px;
+}
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hero-cta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* Goal Card */
+.goal-card {
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  border: 0;
+  text-align: left;
+  transition: transform 160ms var(--ease-out), box-shadow 180ms ease;
+}
+.goal-card:active { transform: scale(0.99); }
+.goal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.goal-head-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+.goal-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+}
+.goal-body {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.goal-ring {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex: 0 0 auto;
+}
+.goal-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.goal-ring circle { fill: none; stroke-width: 8; }
+.goal-ring .ring-bg { stroke: var(--sep); }
+.goal-ring .ring-fg {
+  stroke: var(--green);
+  stroke-linecap: round;
+  stroke-dasharray: 263.9;
+  stroke-dashoffset: 38;
+  transition: stroke-dashoffset 400ms var(--ease-out);
+}
+.goal-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.goal-num {
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.goal-unit { font-size: 10.5px; color: var(--fg-secondary); }
+.goal-info { flex: 1; min-width: 0; }
+.goal-sub { font-size: 12px; color: var(--fg-secondary); margin-bottom: 10px; }
+.goal-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.goal-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.goal-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: var(--seg-bg);
+  color: var(--fg-tertiary);
+}
+.goal-day.ok .goal-dot { background: var(--green); color: #fff; }
+.goal-day.today .goal-dot { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+.goal-day.ok.today .goal-dot { color: #fff; box-shadow: none; }
+.goal-lbl { font-size: 10px; color: var(--fg-tertiary); }
+.goal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 9px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+.goal-foot-link { color: var(--accent); font-weight: 500; }
+
+/* ---------------- Bookshelf Grid ---------------- */
+
+.section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.section-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.section-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.count-chip {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  background: var(--seg-bg);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.text-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+.text-link-btn:hover { background: var(--accent-soft); }
+
+.book-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 24px 20px;
+}
+
+.group-heading {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  padding-bottom: 4px;
+  border-bottom: 0.5px solid var(--sep);
+  margin-top: 6px;
+}
+.group-heading:first-child { margin-top: 0; }
+
+.book-card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+}
+
+.book-cover-wrap {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: var(--book-shadow);
+  transition: transform 200ms var(--ease-out), box-shadow 200ms ease, opacity 160ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .book-card:hover .book-cover-wrap {
+    transform: translateY(-3px);
+    box-shadow: var(--book-shadow-hover);
+  }
+}
+.book-card:active .book-cover-wrap { transform: scale(0.975); }
+.book-card.is-cloud .book-cover-wrap { opacity: 0.9; }
+.book-card.selected .book-cover-wrap {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Realistic Book Spine Highlight */
+.book-cover-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.05) 3.5%,
+    rgba(0, 0, 0, 0.16) 6.5%,
+    rgba(255, 255, 255, 0.06) 8.5%,
+    transparent 16%);
+  pointer-events: none;
+}
+
+/* Typographic SVG Book Cover Art */
+.cover-art {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 13px 12px 34px 15px;
+  color: #fff;
+  position: relative;
+}
+.cover-art-tag {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.72;
+}
+.cover-art-title {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: -0.01em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.cover-art-author {
+  font-size: 10px;
+  opacity: 0.8;
+  margin-top: 4px;
+}
+.cover-art-motif {
+  position: absolute;
+  right: -12px;
+  bottom: 18px;
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+/* Cover Overlay Controls & Sync Badges */
+.cover-top-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 4;
+}
+.cover-mini-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(20, 20, 24, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease, transform 120ms var(--ease-out);
+}
+.cover-mini-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.cover-mini-btn.fav-on {
+  opacity: 1;
+  color: #ffd60a;
+}
+.cover-mini-btn.fav-on svg { fill: #ffd60a; stroke: #ffd60a; }
+.book-card:hover .cover-mini-btn { opacity: 1; }
+.cover-mini-btn:hover { background: rgba(20, 20, 24, 0.78); }
+.cover-mini-btn:active { transform: scale(0.92); }
+
+/* Cloud Sync Corner Badge */
+.sync-corner-badge {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(20, 20, 26, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  font-variant-numeric: tabular-nums;
+}
+.sync-corner-badge svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sync-corner-badge.cloud { background: rgba(0, 122, 255, 0.88); }
+.sync-corner-badge.warn { background: rgba(217, 119, 6, 0.90); }
+.sync-corner-badge.local-pdf { left: 7px; right: auto; background: rgba(20, 20, 26, 0.62); }
+
+.cover-dl-bar {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 7px;
+  z-index: 5;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(20, 20, 26, 0.78);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+.cover-dl-track {
+  margin-top: 4px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+.cover-dl-track i {
+  display: block;
+  height: 100%;
+  background: #38bdf8;
+  transition: width 160ms linear;
+}
+
+.cover-check-circle {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  z-index: 5;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  background: rgba(0, 0, 0, 0.35);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.book-card.selected .cover-check-circle {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.book-meta {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.book-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--fg-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.64em;
+}
+.book-author {
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.book-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.book-prog-bar {
+  flex: 1;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--sep);
+  overflow: hidden;
+}
+.book-prog-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.book-prog-pct {
+  font-size: 10.5px;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Multi-select Floating Glass Bar */
+.multi-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: var(--popover-shadow);
+}
+.multi-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- Annotations Global View ---------------- */
+
+.ann-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.ann-book-card {
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.ann-book-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease;
+}
+.ann-book-head:hover { background: var(--card-subtle); }
+.ann-mini-cover {
+  width: 36px;
+  height: 52px;
+  border-radius: 4px;
+  overflow: hidden;
+  flex: 0 0 auto;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+.ann-book-info { flex: 1; min-width: 0; }
+.ann-book-title { font-size: 14px; font-weight: 600; color: var(--fg-primary); }
+.ann-book-sub { font-size: 12px; color: var(--fg-secondary); margin-top: 2px; }
+.ann-item-row {
+  padding: 14px 18px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  gap: 12px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.ann-item-row:hover { background: var(--card-subtle); }
+.ann-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 6px;
+  flex: 0 0 auto;
+}
+.ann-item-body { flex: 1; min-width: 0; }
+.ann-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  margin-bottom: 5px;
+}
+.ann-quote {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--fg-primary);
+}
+.ann-note-box {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 7px 7px 0;
+  background: var(--card-subtle);
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  line-height: 1.6;
+}
+.export-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--green-soft);
+  color: var(--fg-primary);
+  margin-bottom: 14px;
+  font-size: 12.5px;
+}
+
+/* ---------------- Reading Insights View ---------------- */
+
+.stats-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.stats-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+@media (max-width: 860px) {
+  .stats-grid-4 { grid-template-columns: repeat(2, 1fr); }
+}
+.stat-card {
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+.stat-label { font-size: 12px; color: var(--fg-secondary); }
+.stat-value {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 6px 0 3px;
+  font-variant-numeric: tabular-nums;
+}
+.stat-foot { font-size: 11.5px; color: var(--fg-tertiary); }
+
+.chart-card {
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.chart-bars {
+  height: 196px;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding-top: 22px;
+  border-bottom: 0.5px solid var(--sep);
+}
+.chart-col {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px;
+}
+.chart-val {
+  font-size: 11px;
+  color: var(--fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.chart-bar {
+  width: 100%;
+  max-width: 34px;
+  border-radius: 5px 5px 0 0;
+  background: var(--accent-soft);
+  transition: height 280ms var(--ease-out), background 160ms ease;
+}
+.chart-bar.peak { background: var(--accent); }
+.chart-xaxis {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+.chart-xaxis span {
+  flex: 1;
+  text-align: center;
+  font-size: 11px;
+  color: var(--fg-tertiary);
+}
+
+/* ---------------- macOS System Settings View ---------------- */
+
+.settings-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  background: var(--win-canvas);
+}
+
+.settings-nav {
+  padding: 12px 10px;
+  border-right: 0.5px solid var(--sep);
+  background: var(--win-canvas);
+  overflow-y: auto;
+}
+
+.sn-item {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease, transform 100ms var(--ease-out);
+}
+.sn-item:hover { background: var(--sidebar-hover); }
+.sn-item:active { transform: scale(0.985); }
+.sn-item.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* macOS System Settings Squircle Icon */
+.sq-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 5.5px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  flex: 0 0 auto;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.sq-ico svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sq-gray { background: linear-gradient(180deg, #8e8e93, #6c6c70); }
+.sq-orange { background: linear-gradient(180deg, #ff9f0a, #e87a00); }
+.sq-blue { background: linear-gradient(180deg, #32ade6, #007aff); }
+.sq-indigo { background: linear-gradient(180deg, #8b5cf6, #5856d6); }
+.sq-pink { background: linear-gradient(180deg, #ff375f, #d70040); }
+.sq-purple { background: linear-gradient(180deg, #af52de, #7e3af2); }
+.sq-green { background: linear-gradient(180deg, #34c759, #248a3d); }
+.sq-slate { background: linear-gradient(180deg, #64748b, #475569); }
+
+.settings-content {
+  overflow-y: auto;
+  padding: 20px clamp(20px, 4vw, 44px) 52px;
+}
+.settings-pane {
+  max-width: 660px;
+  margin: 0 auto;
+}
+.sp-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  margin: 0 0 6px;
+}
+.sp-subtitle {
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  margin: 0 0 18px;
+  line-height: 1.55;
+}
+.sp-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  margin: 18px 0 7px 10px;
+}
+
+/* Grouped Inset Form Card */
+.mac-group {
+  border-radius: 10px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.mac-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 12px 15px;
+  position: relative;
+}
+.mac-row + .mac-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 15px;
+  right: 15px;
+  height: 0.5px;
+  background: var(--sep);
+}
+.mac-row-text { flex: 1; min-width: 0; }
+.mac-row-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--fg-primary);
+}
+.mac-row-desc {
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  margin-top: 2px;
+  line-height: 1.48;
+}
+
+/* Native macOS Toggle Switch */
+.mac-switch {
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  padding: 2px;
+  background: rgba(120, 120, 128, 0.28);
+  cursor: pointer;
+  position: relative;
+  flex: 0 0 auto;
+  transition: background 180ms var(--ease-out);
+}
+.mac-switch::after {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.26);
+  transition: transform 180ms var(--ease-out);
+}
+.mac-switch[aria-pressed="true"] { background: var(--green); }
+.mac-switch[aria-pressed="true"]::after { transform: translateX(16px); }
+
+/* Native macOS Select & Input */
+.mac-select {
+  height: 28px;
+  min-width: 148px;
+  padding: 0 26px 0 9px;
+  border-radius: 6px;
+  border: 0.5px solid var(--border-control);
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+}
+.mac-input {
+  height: 30px;
+  width: 240px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 0.5px solid var(--border-control);
+  background: var(--input-bg);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.mac-input:focus {
+  background: var(--input-bg-focus);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Google Drive Sync Hero Card */
+.drive-account-card {
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  margin-bottom: 14px;
+}
+.drive-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.drive-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4285f4, #34a853);
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.drive-avatar.disconnected { background: var(--seg-bg); color: var(--fg-secondary); }
+.drive-id { flex: 1; min-width: 0; }
+.drive-name { font-size: 14px; font-weight: 600; }
+.drive-email { font-size: 12px; color: var(--fg-secondary); }
+.status-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--green-soft);
+  color: var(--green);
+  white-space: nowrap;
+}
+.status-chip.syncing { background: var(--accent-soft); color: var(--accent); }
+.status-chip.off { background: var(--seg-bg); color: var(--fg-secondary); }
+.status-chip.warn { background: var(--amber-soft); color: var(--amber); }
+
+.quota-block {
+  margin-top: 13px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--sep);
+}
+.quota-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.quota-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  overflow: hidden;
+}
+.quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #007aff, #32ade6);
+}
+.drive-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.mac-disclosure {
+  border-radius: 10px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  padding: 12px 15px;
+  margin-top: 14px;
+}
+.mac-disclosure summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.mac-disclosure summary::-webkit-details-marker { display: none; }
+.mac-disclosure summary::before {
+  content: "▸";
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  transition: transform 160ms var(--ease-out);
+}
+.mac-disclosure[open] summary::before { transform: rotate(90deg); }
+.byo-body {
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.byo-body .mac-input { width: 100%; }
+
+/* ---------------- Immersive Reader View ---------------- */
+
+.reader-shell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 50;
+  background: var(--paper-bg, #fbf9f4);
+  color: var(--paper-fg, #1d1d1f);
+  transition: background 220ms ease, color 220ms ease;
+}
+
+/* Reader Paper Themes */
+.reader-shell[data-paper="light"] {
+  --paper-bg: #fbf9f4;
+  --paper-fg: #1d1d1f;
+  --paper-sub: #746e66;
+  --paper-bar: rgba(251, 249, 244, 0.84);
+  --paper-sep: rgba(0, 0, 0, 0.08);
+  --paper-panel: rgba(248, 246, 241, 0.94);
+  --paper-hover: rgba(0, 0, 0, 0.05);
+}
+.reader-shell[data-paper="sepia"] {
+  --paper-bg: #f4ecd8;
+  --paper-fg: #433626;
+  --paper-sub: #7c6b54;
+  --paper-bar: rgba(244, 236, 216, 0.86);
+  --paper-sep: rgba(88, 66, 36, 0.13);
+  --paper-panel: rgba(242, 233, 212, 0.95);
+  --paper-hover: rgba(88, 66, 36, 0.07);
+}
+.reader-shell[data-paper="sage"] {
+  --paper-bg: #e8f0e6;
+  --paper-fg: #223024;
+  --paper-sub: #576c5a;
+  --paper-bar: rgba(232, 240, 230, 0.86);
+  --paper-sep: rgba(34, 58, 38, 0.11);
+  --paper-panel: rgba(226, 236, 224, 0.95);
+  --paper-hover: rgba(34, 58, 38, 0.06);
+}
+.reader-shell[data-paper="dark"] {
+  --paper-bg: #1c1c1e;
+  --paper-fg: #d8dadf;
+  --paper-sub: #8a8d94;
+  --paper-bar: rgba(28, 28, 30, 0.84);
+  --paper-sep: rgba(255, 255, 255, 0.10);
+  --paper-panel: rgba(36, 36, 40, 0.95);
+  --paper-hover: rgba(255, 255, 255, 0.07);
+}
+
+.reader-hover-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 18px;
+  z-index: 62;
+}
+
+.reader-bar {
+  height: var(--titlebar-h);
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 var(--traffic-safe);
+  background: var(--paper-bar);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 0.5px solid var(--paper-sep);
+  z-index: 60;
+  transition: transform 220ms var(--ease-drawer), opacity 180ms ease;
+  user-select: none;
+}
+
+.reader-shell.chrome-hidden .reader-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+.reader-shell.chrome-hidden.chrome-reveal .reader-bar {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.rb-group { display: flex; align-items: center; gap: 4px; }
+.rb-back {
+  height: 28px;
+  padding: 0 9px 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper-fg);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: background 120ms ease, transform 110ms var(--ease-out);
+}
+.rb-back:hover { background: var(--paper-hover); }
+.rb-back:active { transform: scale(0.96); }
+.rb-back svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+.rb-btn {
+  width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  font-weight: 600;
+  font-size: 13px;
+  transition: background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+}
+.rb-btn:hover { background: var(--paper-hover); color: var(--paper-fg); }
+.rb-btn:active { transform: scale(0.94); }
+.rb-btn.active { background: var(--accent-soft); color: var(--accent); }
+.rb-btn svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rb-btn .rb-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+}
+
+.rb-title-wrap {
+  text-align: center;
+  min-width: 0;
+}
+.rb-book-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--paper-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rb-chapter-sub {
+  font-size: 11px;
+  color: var(--paper-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Reader Body Layout: TOC Drawer + Paper Canvas + Inspector Drawer */
+.reader-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.toc-drawer {
+  width: 264px;
+  flex: 0 0 264px;
+  border-right: 0.5px solid var(--paper-sep);
+  background: var(--paper-panel);
+  display: flex;
+  flex-direction: column;
+  transition: width 240ms var(--ease-drawer), flex-basis 240ms var(--ease-drawer), opacity 180ms ease;
+  overflow: hidden;
+}
+.toc-drawer.closed {
+  width: 0;
+  flex-basis: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+.drawer-head {
+  padding: 12px 14px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 0.5px solid var(--paper-sep);
+}
+.drawer-head-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--paper-fg);
+}
+.toc-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  margin: 0;
+  list-style: none;
+}
+.toc-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--paper-fg);
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: background 120ms ease;
+}
+.toc-item.lvl-2 { padding-left: 24px; font-size: 12.5px; color: var(--paper-sub); }
+.toc-item:hover { background: var(--paper-hover); }
+.toc-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.toc-page { font-size: 11px; color: var(--paper-sub); font-variant-numeric: tabular-nums; }
+
+/* Paper Reading Canvas */
+.reader-canvas {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  overflow-y: auto;
+  padding: 52px clamp(28px, 5vw, 76px) 78px;
+  display: flex;
+  justify-content: center;
+}
+
+.book-page {
+  width: 100%;
+  max-width: 720px;
+  font-family: var(--reader-font, var(--font-serif));
+  font-size: var(--reader-size, 17px);
+  line-height: var(--reader-lh, 1.8);
+  letter-spacing: 0.01em;
+  transition: max-width 220ms var(--ease-out);
+}
+.book-page.spread {
+  max-width: 1040px;
+  column-count: 2;
+  column-gap: 58px;
+  column-rule: 0.5px solid var(--paper-sep);
+}
+.book-page h1 {
+  font-size: 1.52em;
+  line-height: 1.28;
+  font-weight: 700;
+  margin: 0 0 0.9em;
+  letter-spacing: -0.015em;
+  column-span: all;
+}
+.book-page p {
+  margin: 0 0 1.05em;
+  text-align: justify;
+  break-inside: avoid-column;
+}
+
+.book-page p.tts-active {
+  background: rgba(0, 122, 255, 0.13);
+  border-radius: 6px;
+  box-shadow: -6px 0 0 rgba(0, 122, 255, 0.13), 6px 0 0 rgba(0, 122, 255, 0.13);
+}
+
+.hl-span {
+  border-radius: 3px;
+  padding: 1px 0;
+  cursor: pointer;
+  transition: filter 120ms ease;
+}
+.hl-span:hover { filter: brightness(0.95); }
+.hl-c1 { background: rgba(252, 211, 77, 0.45); }
+.hl-c2 { background: rgba(110, 231, 183, 0.42); }
+.hl-c3 { background: rgba(96, 165, 250, 0.38); }
+.hl-c4 { background: rgba(244, 114, 182, 0.36); }
+.hl-c5 { background: rgba(192, 139, 255, 0.38); }
+
+.selectable-hint {
+  border-bottom: 1px dashed rgba(0, 122, 255, 0.42);
+  cursor: pointer;
+}
+.selectable-hint:hover {
+  background: var(--accent-soft);
+  border-radius: 3px;
+}
+
+.reader-hint-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--paper-sub);
+  background: var(--paper-panel);
+  border: 0.5px solid var(--paper-sep);
+  padding: 4px 12px;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0.88;
+}
+
+/* Reader Footer & Progress Hairline */
+.reader-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  font-size: 11.5px;
+  color: var(--paper-sub);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--paper-bg) 42%);
+}
+.reader-prog-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--paper-sep);
+}
+.reader-prog-line i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 240ms var(--ease-out);
+}
+
+/* Page Edge Arrows */
+.page-edge-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0.5px solid var(--paper-sep);
+  background: var(--paper-panel);
+  color: var(--paper-sub);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.4;
+  transition: opacity 140ms ease, transform 120ms var(--ease-out), background 140ms ease;
+}
+.page-edge-btn:hover { opacity: 1; color: var(--paper-fg); }
+.page-edge-btn:active { transform: translateY(-50%) scale(0.94); }
+.page-edge-btn.left { left: 12px; }
+.page-edge-btn.right { right: 12px; }
+.page-edge-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Right Unified Inspector Sidebar */
+.inspector-drawer {
+  width: 326px;
+  flex: 0 0 326px;
+  border-left: 0.5px solid var(--paper-sep);
+  background: var(--paper-panel);
+  display: flex;
+  flex-direction: column;
+  transition: width 240ms var(--ease-drawer), flex-basis 240ms var(--ease-drawer), opacity 180ms ease;
+  overflow: hidden;
+}
+.inspector-drawer.closed {
+  width: 0;
+  flex-basis: 0;
+  opacity: 0;
+  border-left-color: transparent;
+  pointer-events: none;
+}
+.inspector-tabs {
+  padding: 10px 12px;
+  border-bottom: 0.5px solid var(--paper-sep);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inspector-tabs .mac-segmented { flex: 1; }
+.inspector-tabs .mac-seg-btn { flex: 1; }
+.inspector-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.insp-card {
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--paper-bg);
+  border: 0.5px solid var(--paper-sep);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--paper-fg);
+}
+.insp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--paper-sub);
+}
+.insp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 5px;
+}
+.insp-note {
+  margin-top: 7px;
+  padding: 7px 10px;
+  border-left: 2.5px solid var(--accent);
+  background: var(--paper-hover);
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+  color: var(--paper-fg);
+}
+
+/* Cross-Device Conflict Card & Pending Relocation Card */
+.conflict-callout {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--amber-soft);
+  border: 0.5px solid rgba(245, 158, 11, 0.35);
+}
+.conflict-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--amber);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.conflict-ver {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--paper-bg);
+  font-size: 11.5px;
+  margin-bottom: 5px;
+}
+.conflict-ver b { display: block; font-size: 10.5px; color: var(--paper-sub); margin-bottom: 2px; }
+.conflict-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.mini-act-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5.5px;
+  border: 0.5px solid var(--border-control);
+  background: var(--card-bg);
+  color: var(--fg-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mini-act-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mini-act-btn:active { transform: scale(0.96); }
+
+/* AI Panel inside Inspector */
+.ai-term-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.ai-answer {
+  font-size: 13px;
+  line-height: 1.68;
+  color: var(--paper-fg);
+}
+.ai-answer p { margin: 0 0 10px; }
+.ai-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* ---------------- Floating Popovers (Origin-Aware) ---------------- */
+
+.typo-popover {
+  position: absolute;
+  top: 58px;
+  right: 88px;
+  width: 288px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  color: var(--fg-primary);
+  box-shadow: var(--popover-shadow);
+  z-index: 80;
+  transform-origin: top right;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+}
+.typo-popover.entering { opacity: 0; transform: scale(0.95) translateY(-4px); }
+
+.tp-section { margin-bottom: 13px; }
+.tp-section:last-child { margin-bottom: 0; }
+.tp-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: space-between;
+}
+.paper-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+.paper-swatch {
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--border-control);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), border-color 140ms ease;
+}
+.paper-swatch:active { transform: scale(0.95); }
+.paper-swatch.active {
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.paper-swatch span { font-size: 13px; font-weight: 600; line-height: 1.1; }
+.paper-swatch small { font-size: 9.5px; opacity: 0.72; }
+
+.size-stepper {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  border-radius: 7px;
+  background: var(--seg-bg);
+  padding: 2px;
+}
+.size-stepper button {
+  height: 28px;
+  border: 0;
+  border-radius: 5.5px;
+  background: transparent;
+  font-weight: 600;
+  cursor: pointer;
+}
+.size-stepper button:hover { background: var(--seg-thumb); }
+.size-stepper span {
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Text Selection Floating Highlight Bar */
+.hl-floating-bar {
+  position: absolute;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--hl-bar-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  color: var(--hl-bar-fg);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  transform: translate(-50%, -100%);
+  transform-origin: bottom center;
+  transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+.hl-color-dot {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 120ms var(--ease-out);
+}
+.hl-color-dot:hover { transform: scale(1.16); border-color: rgba(255, 255, 255, 0.85); }
+.hl-color-dot:active { transform: scale(0.95); }
+.hl-divider {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.18);
+  margin: 0 2px;
+}
+.hl-act {
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #f5f5f7;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.hl-act:hover { background: rgba(255, 255, 255, 0.14); }
+.hl-act svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+
+/* Offline Dictionary Popover (Apple Look Up style) */
+.dict-popover {
+  position: absolute;
+  top: 120px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 356px;
+  padding: 15px 16px;
+  border-radius: 12px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  color: var(--fg-primary);
+  box-shadow: var(--popover-shadow);
+  z-index: 88;
+}
+.dict-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.dict-word { font-size: 18px; font-weight: 700; letter-spacing: -0.015em; }
+.dict-pinyin { font-size: 13px; color: var(--fg-secondary); margin: 4px 0 8px; }
+.dict-def { font-size: 13.5px; line-height: 1.65; margin-bottom: 10px; }
+.dict-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--sep);
+}
+
+/* macOS System Speech Mini Player */
+.listen-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  width: min(460px, calc(100% - 40px));
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  color: var(--fg-primary);
+  box-shadow: var(--popover-shadow);
+  z-index: 78;
+}
+.ld-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ld-voice {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.ld-quote {
+  font-size: 12px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 8px;
+}
+.ld-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ld-play {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.ld-play:active { transform: scale(0.94); }
+.ld-range { flex: 1; accent-color: var(--accent); }
+
+/* Context Menu & Dropdown Menu (NSMenu Style) */
+.mac-menu {
+  position: absolute;
+  min-width: 196px;
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--menu-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  box-shadow: var(--popover-shadow);
+  z-index: 110;
+  transform-origin: top left;
+}
+.mac-menu-item {
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5.5px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.mac-menu-item:hover { background: var(--accent); color: #fff; }
+.mac-menu-item.danger { color: var(--red); }
+.mac-menu-item.danger:hover { background: var(--red); color: #fff; }
+.mac-menu-sep {
+  height: 0.5px;
+  background: var(--sep);
+  margin: 4px 8px;
+}
+
+/* ---------------- macOS Sheet Modal & Migration Overlay ---------------- */
+
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 130;
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.mac-sheet {
+  width: min(410px, 100%);
+  padding: 20px 22px 18px;
+  border-radius: 14px;
+  background: var(--popover-bg);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  box-shadow: var(--popover-shadow);
+  color: var(--fg-primary);
+}
+.sheet-title { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
+.sheet-desc { font-size: 12.5px; color: var(--fg-secondary); line-height: 1.55; margin: 0 0 14px; }
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.sheet-spacer { flex: 1; }
+
+/* Migration Overlay (v1 -> v2) */
+.migration-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 140;
+  background: var(--scrim);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.migration-card {
+  width: min(410px, 100%);
+  padding: 26px 26px 22px;
+  border-radius: 16px;
+  background: var(--popover-bg);
+  box-shadow: var(--popover-shadow);
+  text-align: center;
+}
+.mig-app-icon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 14px;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #007aff, #5856d6);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(0, 122, 255, 0.30);
+}
+.mig-app-icon svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.mig-title { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
+.mig-phase { font-size: 12.5px; color: var(--fg-secondary); margin: 0 0 14px; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+.mig-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.mig-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out);
+}
+.mig-hint { font-size: 11.5px; color: var(--fg-tertiary); line-height: 1.55; margin: 0 0 14px; }
+
+/* Toast Pill */
+.mac-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 145;
+  padding: 8px 15px;
+  border-radius: 999px;
+  background: var(--hl-bar-bg);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Reduced Motion & Reduced Transparency */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar, .unified-toolbar, .typo-popover, .mac-menu, .mac-sheet {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--win-bg) !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<div class="mac-desktop">
+  <!-- Simulated macOS Menu Bar + Interactive Prototype Controls -->
+  <header class="mac-menubar">
+    <div class="mb-left">
+      <span class="mb-apple" aria-hidden="true">
+        <svg width="13" height="15" viewBox="0 0 14 17" fill="currentColor"><path d="M11.6 9.1c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.5-.4 6.2 1 8.2.7 1 1.5 2.1 2.5 2 1 0 1.4-.6 2.6-.6s1.6.6 2.6.6c1.1 0 1.8-1 2.5-2 .8-1.1 1.1-2.2 1.1-2.3-.1 0-2.2-.8-2.2-3.2zM9.6 3.1c.6-.7.9-1.6.8-2.6-.8 0-1.8.5-2.4 1.2-.5.6-1 1.6-.8 2.5.9.1 1.8-.4 2.4-1.1z"/></svg>
+      </span>
+      <span class="mb-appname">TauriView</span>
+      <span class="mb-item">文件</span>
+      <span class="mb-item">编辑</span>
+      <span class="mb-item">显示</span>
+      <span class="mb-item">阅读</span>
+      <span class="mb-item">窗口</span>
+      <span class="mb-item">帮助</span>
+    </div>
+    <div class="mb-right">
+      <div class="demo-controls">
+        <button id="demoThemeBtn" class="demo-pill" type="button" title="切换 macOS 浅色 / 深色外观">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg>
+          <span id="demoThemeLabel">深色外观</span>
+        </button>
+        <button id="demoSidebarBtn" class="demo-pill" type="button" title="折叠 / 展开侧边栏 (⌘⌥S)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+          <span>侧边栏</span>
+        </button>
+        <button id="demoMigrationBtn" class="demo-pill" type="button" title="预览 v1→v2 启动迁移等待遮罩">
+          <svg viewBox="0 0 24 24"><path d="M12 3v4m0 10v4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8M3 12h4m10 0h4"/></svg>
+          <span>预览迁移遮罩</span>
+        </button>
+      </div>
+      <span class="mb-clock" id="mbClock">周六 09:56</span>
+    </div>
+  </header>
+
+  <!-- Centered macOS Application Window -->
+  <div class="stage-wrap">
+    <div id="macWindow" class="mac-window">
+      <!-- Native macOS Traffic Lights -->
+      <div class="traffic-lights" aria-label="窗口控制">
+        <button class="tl tl-close" type="button" title="关闭"></button>
+        <button class="tl tl-min" type="button" title="最小化"></button>
+        <button class="tl tl-zoom" type="button" title="缩放"></button>
+      </div>
+
+      <!-- Source List Vibrancy Sidebar -->
+      <aside class="sidebar" id="sidebar" aria-label="主导航">
+        <div class="sidebar-top">
+          <button id="sidebarCollapseBtn" class="mac-icon-btn" type="button" title="隐藏侧边栏 (⌘⌥S)">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <div class="nav-group-label">书库</div>
+          <button class="nav-item active" data-nav="home" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3.5 11.2 12 4.2l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-5.5h-5v5.5H5A1.5 1.5 0 0 1 3.5 19z"/></svg>
+            <span class="nav-text">首页</span>
+          </button>
+          <button class="nav-item" data-nav="books" type="button">
+            <svg viewBox="0 0 24 24"><path d="M5 4.5h3v15H5zm5.5 0h3v15h-3zm5.5.8 3-.5 1.8 14.3-3 .5z"/></svg>
+            <span class="nav-text">全部图书</span>
+            <span class="nav-badge" id="navBooksCount">8</span>
+          </button>
+          <button class="nav-item" data-nav="notes" type="button">
+            <svg viewBox="0 0 24 24"><path d="M6 4h12a1.5 1.5 0 0 1 1.5 1.5v15L12 16.2 4.5 20.5v-15A1.5 1.5 0 0 1 6 4z"/></svg>
+            <span class="nav-text">批注与书签</span>
+            <span class="nav-badge" id="navNotesCount">5</span>
+          </button>
+          <button class="nav-item" data-nav="stats" type="button">
+            <svg viewBox="0 0 24 24"><path d="M5 19v-6.5M12 19V5.5M19 19v-9.5"/></svg>
+            <span class="nav-text">阅读统计</span>
+          </button>
+
+          <div class="nav-group-label">智能集合</div>
+          <button class="nav-item" data-smart="reading" type="button">
+            <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+            <span class="nav-text">正在阅读</span>
+            <span class="nav-badge" id="smartReadingCount">4</span>
+          </button>
+          <button class="nav-item" data-smart="fav" type="button">
+            <svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.6-5 2.6 1-5.6-4.1-4 5.6-.8z"/></svg>
+            <span class="nav-text">收藏</span>
+            <span class="nav-badge" id="smartFavCount">3</span>
+          </button>
+          <button class="nav-item" data-smart="cloud" type="button">
+            <svg viewBox="0 0 24 24"><path d="M7.5 18h9.2a4.3 4.3 0 0 0 .8-8.5A5.8 5.8 0 0 0 6.3 8.2 4.5 4.5 0 0 0 7.5 18z"/></svg>
+            <span class="nav-text">云端书库</span>
+            <span class="nav-badge" id="smartCloudCount">2</span>
+          </button>
+          <button class="nav-item" data-smart="done" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/></svg>
+            <span class="nav-text">已读完</span>
+            <span class="nav-badge" id="smartDoneCount">1</span>
+          </button>
+        </div>
+
+        <div class="sidebar-foot">
+          <button id="sidebarSyncBtn" class="sync-pill-btn" type="button" title="前往 Google Drive 云同步设置">
+            <span id="sidebarSyncDot" class="sync-dot"></span>
+            <div class="sync-pill-meta">
+              <div class="sync-pill-title" id="sidebarSyncTitle">Google Drive 已同步</div>
+              <div class="sync-pill-sub" id="sidebarSyncSub">2 分钟前 · 142 MB / 15 GB</div>
+            </div>
+          </button>
+          <button class="nav-item" data-nav="settings" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="nav-text">设置</span>
+            <span class="nav-badge">⌘,</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="workspace" id="workspace">
+        <!-- Unified Toolbar -->
+        <header class="unified-toolbar" id="unifiedToolbar">
+          <div class="tb-left">
+            <button id="sidebarExpandBtn" class="mac-icon-btn" type="button" title="显示侧边栏 (⌘⌥S)" hidden>
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+            </button>
+            <span class="tb-view-title" id="tbViewTitle">首页</span>
+          </div>
+
+          <!-- Books Segmented Filter -->
+          <div class="tb-center" id="booksSegWrap" hidden>
+            <div class="mac-segmented" id="booksSegmented">
+              <button class="mac-seg-btn active" data-filter="all" type="button">全部</button>
+              <button class="mac-seg-btn" data-filter="reading" type="button">正在阅读</button>
+              <button class="mac-seg-btn" data-filter="fav" type="button">收藏</button>
+              <button class="mac-seg-btn" data-filter="downloaded" type="button">已下载</button>
+              <button class="mac-seg-btn" data-filter="cloud" type="button">云端</button>
+            </div>
+          </div>
+
+          <div class="tb-right">
+            <!-- Books Search & Actions -->
+            <div class="mac-search" id="tbSearchWrap" hidden>
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+              <input id="tbSearchInput" type="text" placeholder="搜索书名、作者、分组…" autocomplete="off" />
+              <button id="tbSearchClear" class="mac-search-clear" type="button" hidden>×</button>
+            </div>
+            <button id="tbSortBtn" class="mac-icon-btn" type="button" title="排序与分组" hidden>
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+            </button>
+            <button id="tbMultiBtn" class="mac-icon-btn" type="button" title="多选管理" hidden>
+              <svg viewBox="0 0 24 24"><rect x="4" y="5" width="4" height="4" rx="1"/><path d="M11 7h9"/><rect x="4" y="13" width="4" height="4" rx="1"/><path d="M11 15h9"/></svg>
+            </button>
+            <button id="tbExportObsidianBtn" class="mac-tb-btn" type="button" hidden>
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v3.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
+              <span>导出到 Obsidian</span>
+            </button>
+            <button id="tbImportBtn" class="mac-tb-btn primary" type="button">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <span>导入图书</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- VIEW 1: Home / Books Shelf -->
+        <section class="view-scroll" id="shelfView">
+          <div class="view-inner">
+            <div id="homeHeroArea">
+              <h1 class="page-large-title">继续阅读</h1>
+              <div class="hero-grid">
+                <button class="hero-card" id="heroCardBtn" type="button">
+                  <div class="hero-cover" id="heroCoverSlot"></div>
+                  <div>
+                    <div class="hero-eyebrow">正在阅读 · 本机与云端已同步</div>
+                    <div class="hero-title" id="heroBookTitle">置身事内：中国政府与经济发展</div>
+                    <div class="hero-author" id="heroBookAuthor">兰小欢 · 第 2 章 财税与政府行为</div>
+                    <div class="hero-progress-track"><div class="hero-progress-fill" id="heroProgFill" style="width: 42%;"></div></div>
+                    <div class="hero-sub" id="heroBookSub">已读 42.0% · 距本章结束约 11 分钟 · 今天 09:12</div>
+                    <div class="hero-actions">
+                      <span class="hero-cta-pill">继续阅读</span>
+                    </div>
+                  </div>
+                </button>
+
+                <button class="goal-card" id="goalCardBtn" type="button">
+                  <div class="goal-head">
+                    <span class="goal-head-title">今日阅读目标</span>
+                    <span class="goal-badge">已达标 · 连续 6 天</span>
+                  </div>
+                  <div class="goal-body">
+                    <div class="goal-ring">
+                      <svg viewBox="0 0 100 100">
+                        <circle class="ring-bg" cx="50" cy="50" r="42" />
+                        <circle class="ring-fg" cx="50" cy="50" r="42" />
+                      </svg>
+                      <div class="goal-center">
+                        <span class="goal-num">38</span>
+                        <span class="goal-unit">/ 30 分钟</span>
+                      </div>
+                    </div>
+                    <div class="goal-info">
+                      <div class="goal-sub">本周已打卡 6/7 天，跨设备时长已合并</div>
+                      <div class="goal-week">
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">一</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">二</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">三</span></div>
+                        <div class="goal-day"><span class="goal-dot">四</span><span class="goal-lbl">四</span></div>
+                        <div class="goal-day ok"><span class="goal-dot">✓</span><span class="goal-lbl">五</span></div>
+                        <div class="goal-day ok today"><span class="goal-dot">✓</span><span class="goal-lbl">六</span></div>
+                        <div class="goal-day"><span class="goal-dot">日</span><span class="goal-lbl">日</span></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="goal-foot">
+                    <span>本月累计 14.6 小时</span>
+                    <span class="goal-foot-link">查看统计 →</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div class="section-header">
+              <div class="section-title-group">
+                <h2 class="section-title" id="shelfSectionTitle">我的书架</h2>
+                <span class="count-chip" id="shelfCountChip">8 本</span>
+              </div>
+              <button class="text-link-btn" id="viewAllBooksBtn" type="button">查看全部 →</button>
+            </div>
+
+            <div class="book-grid" id="bookGrid"></div>
+          </div>
+        </section>
+
+        <!-- Multi-Select Action Bar -->
+        <div class="multi-bar" id="multiBar" hidden>
+          <span class="multi-count" id="multiCountLabel">已选 0 本</span>
+          <button class="mac-tb-btn" id="multiAllBtn" type="button">全选</button>
+          <button class="mac-tb-btn" id="multiFavBtn" type="button">收藏</button>
+          <button class="mac-tb-btn danger" id="multiRemoveBtn" type="button">移除本机副本</button>
+          <button class="mac-tb-btn primary" id="multiDoneBtn" type="button">完成</button>
+        </div>
+
+        <!-- VIEW 2: Global Annotations & Bookmarks -->
+        <section class="view-scroll" id="notesView" hidden>
+          <div class="view-inner">
+            <div class="export-banner" id="obsidianExportBanner" hidden>
+              <span>✓ 已导出 5 条批注与读书卡片至 Obsidian 仓库（<code>Books/</code> 与 <code>读书卡片/</code>），跳过 1 条已有笔记。</span>
+              <button class="mac-tb-btn" id="closeExportBanner" type="button" style="margin-left:auto;">知道了</button>
+            </div>
+            <div class="ann-filter-row">
+              <div class="mac-segmented" id="annTypeSeg">
+                <button class="mac-seg-btn active" data-kind="all" type="button">全部批注</button>
+                <button class="mac-seg-btn" data-kind="note" type="button">仅含笔记</button>
+                <button class="mac-seg-btn" data-kind="hl" type="button">仅高亮</button>
+                <button class="mac-seg-btn" data-kind="conflict" type="button">冲突与待定位</button>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg-secondary);cursor:pointer;">
+                <input type="checkbox" id="annFavToggle" /> 只看收藏
+              </label>
+            </div>
+            <div id="globalAnnList"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: Reading Insights -->
+        <section class="view-scroll" id="statsView" hidden>
+          <div class="view-inner">
+            <div class="ann-filter-row" style="justify-content:space-between;">
+              <div class="mac-segmented" id="statsYearSeg">
+                <button class="mac-seg-btn active" data-year="2026" type="button">2026 年</button>
+                <button class="mac-seg-btn" data-year="2025" type="button">2025 年</button>
+              </div>
+              <span style="font-size:12px;color:var(--fg-secondary);">已自动合并 MacBook Pro 与 Windows 台式机的按日时长分片</span>
+            </div>
+
+            <div class="stats-grid-4">
+              <div class="stat-card">
+                <div class="stat-label">累计阅读时长</div>
+                <div class="stat-value" id="statHours">118.4 h</div>
+                <div class="stat-foot">日均 34 分钟</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">活跃阅读天数</div>
+                <div class="stat-value" id="statDays">208 天</div>
+                <div class="stat-foot">占本年 68%</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">读完图书</div>
+                <div class="stat-value" id="statFinished">14 本</div>
+                <div class="stat-foot">在读 4 本</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">批注与书摘</div>
+                <div class="stat-value">162 条</div>
+                <div class="stat-foot">已导出 Obsidian 94 条</div>
+              </div>
+            </div>
+
+            <div class="stats-grid-2">
+              <div class="stat-card">
+                <div class="stat-label">当前连续阅读</div>
+                <div class="stat-value">6 天</div>
+                <div class="stat-foot">10 月 19 日 — 10 月 24 日</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">最长连续记录</div>
+                <div class="stat-value">29 天</div>
+                <div class="stat-foot">2026 年 3 月 4 日 — 4 月 1 日</div>
+              </div>
+            </div>
+
+            <div class="chart-card">
+              <div class="chart-head">
+                <strong style="font-size:14px;">月度阅读趋势</strong>
+                <div class="mac-segmented" id="statsMetricSeg">
+                  <button class="mac-seg-btn active" data-metric="hours" type="button">阅读时长 (小时)</button>
+                  <button class="mac-seg-btn" data-metric="days" type="button">阅读天数</button>
+                  <button class="mac-seg-btn" data-metric="books" type="button">涉及书籍</button>
+                </div>
+              </div>
+              <div class="chart-bars" id="statsChartBars"></div>
+              <div class="chart-xaxis" id="statsChartX"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: macOS System Settings Style -->
+        <section class="settings-shell" id="settingsView" hidden>
+          <nav class="settings-nav" id="settingsNav">
+            <button class="sn-item active" data-pane="general" type="button">
+              <span class="sq-ico sq-gray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10 2.1-2.1"/></svg></span>
+              <span>常规与外观</span>
+            </button>
+            <button class="sn-item" data-pane="reading" type="button">
+              <span class="sq-ico sq-orange"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg></span>
+              <span>阅读排版</span>
+            </button>
+            <button class="sn-item" data-pane="ai" type="button">
+              <span class="sq-ico sq-indigo"><svg viewBox="0 0 24 24"><path d="m12 3 1.7 5.1L19 9.8l-5.3 1.7L12 17l-1.7-5.5L5 9.8l5.3-1.7z"/></svg></span>
+              <span>AI 助手</span>
+            </button>
+            <button class="sn-item" data-pane="dictionary" type="button">
+              <span class="sq-ico sq-green"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2z"/><path d="M9 8h6M9 12h4"/></svg></span>
+              <span>离线词典</span>
+            </button>
+            <button class="sn-item" data-pane="listening" type="button">
+              <span class="sq-ico sq-pink"><svg viewBox="0 0 24 24"><path d="M4 12v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="12" width="4" height="7" rx="2"/><rect x="17" y="12" width="4" height="7" rx="2"/></svg></span>
+              <span>听书朗读</span>
+            </button>
+            <button class="sn-item" data-pane="sync" type="button">
+              <span class="sq-ico sq-blue"><svg viewBox="0 0 24 24"><path d="M7.5 18h9.2a4.3 4.3 0 0 0 .8-8.5A5.8 5.8 0 0 0 6.3 8.2 4.5 4.5 0 0 0 7.5 18z"/></svg></span>
+              <span>Google Drive 云同步</span>
+            </button>
+            <button class="sn-item" data-pane="obsidian" type="button">
+              <span class="sq-ico sq-purple"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg></span>
+              <span>Obsidian 导出</span>
+            </button>
+            <button class="sn-item" data-pane="about" type="button">
+              <span class="sq-ico sq-slate"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></span>
+              <span>关于 TauriView</span>
+            </button>
+          </nav>
+
+          <div class="settings-content" id="settingsContent">
+            <!-- Pane: General -->
+            <div class="settings-pane" data-pane="general">
+              <h2 class="sp-title">常规与外观</h2>
+              <p class="sp-subtitle">适配 macOS 外观模式、窗口启动行为与本机同步设备标识。</p>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">应用外观</div>
+                    <div class="mac-row-desc">默认跟随 macOS 系统深浅色切换，也可在此手动锁定</div>
+                  </div>
+                  <div class="mac-segmented" id="settingsAppearanceSeg">
+                    <button class="mac-seg-btn active" data-app-theme="light" type="button">浅色</button>
+                    <button class="mac-seg-btn" data-app-theme="dark" type="button">深色</button>
+                  </div>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">启动时默认打开</div>
+                    <div class="mac-row-desc">打开应用后停留在首页或全部图书</div>
+                  </div>
+                  <select class="mac-select"><option>首页（最近阅读）</option><option>全部图书</option></select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">每日阅读目标</div>
+                    <div class="mac-row-desc">在首页显示今日进度环与连续打卡记录</div>
+                  </div>
+                  <select class="mac-select"><option>30 分钟</option><option>15 分钟</option><option>45 分钟</option><option>60 分钟</option><option>关闭</option></select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">移除图书前确认</div>
+                    <div class="mac-row-desc">删除本机副本前弹出 macOS Sheet 确认提示</div>
+                  </div>
+                  <button class="mac-switch" aria-pressed="true" type="button"></button>
+                </div>
+              </div>
+
+              <div class="sp-group-title">设备标识</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">当前设备 ID</div>
+                    <div class="mac-row-desc"><code>dev_9f42c1a8</code> · 用于区分不同设备的分片写入；若整机拷贝数据到新电脑可在此重置</div>
+                  </div>
+                  <button class="mac-tb-btn" type="button" onclick="showToast('已确认本机设备标识：dev_9f42c1a8')">重置标识</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane: Reading Typography -->
+            <div class="settings-pane" data-pane="reading" hidden>
+              <h2 class="sp-title">阅读排版</h2>
+              <p class="sp-subtitle">调整默认正文排版，所有修改实时同步至阅读器画布。</p>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">默认纸张主题</div>
+                    <div class="mac-row-desc">支持暖白纸面、羊皮纸、护眼绿与深夜石墨</div>
+                  </div>
+                  <select class="mac-select" id="setPaperSelect">
+                    <option value="light">暖白纸面</option>
+                    <option value="sepia">羊皮纸</option>
+                    <option value="sage">护眼绿</option>
+                    <option value="dark">深夜石墨</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">默认字体</div>
+                    <div class="mac-row-desc">通过 CoreText 读取 macOS 已安装字体，内置中英文光学配对</div>
+                  </div>
+                  <select class="mac-select" id="setFontSelect">
+                    <option value="serif">New York / 宋体（默认）</option>
+                    <option value="sans">SF Pro / 苹方 PingFang SC</option>
+                    <option value="kai">楷体 Kaiti SC</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">双页布局</div>
+                    <div class="mac-row-desc">窗口足够宽时自动双栏排布</div>
+                  </div>
+                  <div class="mac-segmented" id="setSpreadSeg">
+                    <button class="mac-seg-btn active" data-spread="true" type="button">自动双栏</button>
+                    <button class="mac-seg-btn" data-spread="false" type="button">始终单栏</button>
+                  </div>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">统一留白边距</div>
+                    <div class="mac-row-desc">正文四周留出舒适呼吸空间，覆盖原书过窄边距</div>
+                  </div>
+                  <button class="mac-switch" aria-pressed="true" type="button"></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane: Google Drive Sync -->
+            <div class="settings-pane" data-pane="sync" hidden>
+              <h2 class="sp-title">Google Drive 云同步</h2>
+              <p class="sp-subtitle">在 macOS 与 Windows 间双向同步 EPUB 本体、阅读进度、书签、划线批注与按设备阅读时长。仅请求最小 <code>drive.file</code> 权限，存放于 <code>My Drive/TauriView/</code>。</p>
+
+              <div class="drive-account-card">
+                <div class="drive-top">
+                  <div class="drive-avatar" id="driveAvatar">P</div>
+                  <div class="drive-id">
+                    <div class="drive-name" id="driveName">Phoenine</div>
+                    <div class="drive-email" id="driveEmail">phoenine@gmail.com · 上次同步：2 分钟前 · 待上传队列：0 项</div>
+                  </div>
+                  <span class="status-chip" id="driveStateChip">已同步</span>
+                </div>
+                <div class="quota-block" id="driveQuotaBlock">
+                  <div class="quota-head">
+                    <span>Google Drive 存储空间</span>
+                    <span>已用 142 MB / 15.0 GB（0.9%）</span>
+                  </div>
+                  <div class="quota-track"><div class="quota-fill" style="width: 12%;"></div></div>
+                </div>
+                <div class="drive-btns">
+                  <button class="mac-tb-btn primary" id="driveConnectBtn" type="button" hidden>连接 Google Drive</button>
+                  <button class="mac-tb-btn primary" id="driveSyncNowBtn" type="button">立即同步</button>
+                  <button class="mac-tb-btn" id="drivePauseBtn" type="button">暂停同步</button>
+                  <button class="mac-tb-btn danger" id="driveSignOutBtn" type="button">断开并撤销授权</button>
+                </div>
+              </div>
+
+              <div class="sp-group-title">同步策略</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">启用云同步</div>
+                    <div class="mac-row-desc">关闭后保留所有本地书籍与批注，仅停止后台拉取与上传</div>
+                  </div>
+                  <button class="mac-switch" id="driveEnableSwitch" aria-pressed="true" type="button"></button>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">新书自动后台下载阈值</div>
+                    <div class="mac-row-desc">不超过该体积的云端 EPUB 自动下载；超出部分在书架中点击按需下载</div>
+                  </div>
+                  <select class="mac-select">
+                    <option value="0">仅按需下载</option>
+                    <option value="25">25 MB</option>
+                    <option value="50" selected>50 MB（默认）</option>
+                    <option value="100">100 MB</option>
+                    <option value="200">200 MB</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sp-group-title">同步提示与冲突</div>
+              <div class="mac-group" id="driveNoticesGroup">
+                <div class="mac-row" id="driveNoticeItem">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">《置身事内》存在 1 条跨设备批注冲突</div>
+                    <div class="mac-row-desc">MacBook Pro 与 Windows 台式机分别编辑了同一条笔记，可在阅读器右侧检查器合并。</div>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="mac-tb-btn" type="button" onclick="openBookById('book-1', 'inspector')">去处理</button>
+                    <button class="mac-tb-btn" type="button" onclick="dismissDriveNotice()">知道了</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sp-group-title">已知同步设备</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">MacBook Pro (M3 Max) · <span style="color:var(--accent);">本机</span></div>
+                    <div class="mac-row-desc"><code>dev_9f42c1a8</code> · 上次同步：刚刚</div>
+                  </div>
+                  <span class="status-chip">在线</span>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">Windows 台式机</div>
+                    <div class="mac-row-desc"><code>dev_3a81e7b2</code> · 上次同步：昨天 22:18 · 全局删除宽限期 30 天</div>
+                  </div>
+                  <button class="mac-tb-btn" id="retireDevBtn" type="button">标记已停用</button>
+                </div>
+              </div>
+
+              <div class="sp-group-title">同步前备份与回滚</div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label"><code>pre-sync-20261024-0912</code></div>
+                    <div class="mac-row-desc">首次同步前自动创建的完整快照 · 含全部 v2 分片与书库索引</div>
+                  </div>
+                  <button class="mac-tb-btn" type="button" onclick="showToast('演示模式：已校验备份快照完整可用')">回滚并暂停</button>
+                </div>
+              </div>
+
+              <!-- Advanced BYO OAuth Client Disclosure -->
+              <details class="mac-disclosure" id="byoDetails">
+                <summary>高级：自定义 Google OAuth Client（BYO）</summary>
+                <div class="byo-body">
+                  <div class="mac-row-desc">可填入自己在 Google Cloud Console 创建的「桌面应用」OAuth Client ID；Client Secret 可选，授权后通过 macOS 钥匙串（Keychain）加密保存，绝不落明文配置。</div>
+                  <input class="mac-input" id="byoClientId" placeholder="Google OAuth Client ID（*.apps.googleusercontent.com）" />
+                  <input class="mac-input" id="byoClientSecret" type="password" placeholder="Client Secret（可选，存入 macOS Keychain）" />
+                  <div>
+                    <button class="mac-tb-btn" type="button" onclick="showToast('已保存自定义 OAuth Client，点击连接即可使用')">使用自定义 Client 连接</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- Pane: AI -->
+            <div class="settings-pane" data-pane="ai" hidden>
+              <h2 class="sp-title">AI 助手</h2>
+              <p class="sp-subtitle">阅读时选中概念或段落，一键获取语境化概念精讲、举例与深入解析。</p>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">AI 服务商</div><div class="mac-row-desc">支持 OpenAI 兼容协议与本地 Ollama</div></div>
+                  <select class="mac-select"><option>OpenAI 兼容接口</option><option>DeepSeek</option><option>Ollama（本机离线）</option></select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">接口地址</div><div class="mac-row-desc">不含 /chat/completions</div></div>
+                  <input class="mac-input" value="https://api.openai.com/v1" />
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">API Key</div><div class="mac-row-desc">仅发送至当前配置的接口</div></div>
+                  <input class="mac-input" type="password" value="sk-demo-key-tauriview" />
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">对话模型</div><div class="mac-row-desc">点击连接测试验证可用性</div></div>
+                  <div style="display:flex;gap:6px;">
+                    <input class="mac-input" style="width:154px;" value="gpt-4o-mini" />
+                    <button class="mac-tb-btn" type="button" onclick="showToast('连接测试成功 · 延迟 310ms')">测试连接</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane: Listening (3-Engine macOS Local Speech) -->
+            <div class="settings-pane" data-pane="listening" hidden>
+              <h2 class="sp-title">听书朗读</h2>
+              <p class="sp-subtitle">从当前段落或选中文字开始听，按书保存位置。正文只发往本机所选的语音引擎。</p>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text">
+                    <div class="mac-row-label">语音引擎</div>
+                    <div class="mac-row-desc" id="protoMacEngineHint">使用本机 MLX 服务与已调好的轻声女声。</div>
+                  </div>
+                  <select class="mac-select" id="protoMacEngine">
+                    <option value="cosy" selected>CosyVoice 3 · MLX</option>
+                    <option value="system">macOS 系统语音</option>
+                    <option value="custom">自定义本机 TTS</option>
+                  </select>
+                </div>
+                <div class="mac-row" id="protoSystemVoiceRow" hidden>
+                  <div class="mac-row-text"><div class="mac-row-label">系统音色</div><div class="mac-row-desc">可在 macOS 系统设置中添加本机声音。</div></div>
+                  <select class="mac-select" id="ttsVoiceSelect">
+                    <option>Tingting（中文普通话 · 增强版）</option>
+                    <option>Meijia（中文台湾 · 增强版）</option>
+                    <option>Sinji（粤语 · 增强版）</option>
+                    <option>Samantha（English · Enhanced）</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="mac-group" id="protoSpeechServiceGroup">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">接口地址</div><div class="mac-row-desc">支持本机的 /audio/speech 接口，返回 WAV 音频。</div></div>
+                  <input class="mac-input" id="protoSpeechBase" value="http://127.0.0.1:7861/v1" readonly style="text-align:right;background:transparent;border-color:transparent;" />
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">语音模型</div><div class="mac-row-desc" id="protoSpeechModelHint">使用工程内的 CosyVoice3 模型。</div></div>
+                  <input class="mac-input" id="protoSpeechModel" value="cosyvoice3-soft" readonly style="text-align:right;background:transparent;border-color:transparent;" />
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">音色</div><div class="mac-row-desc" id="protoSpeechVoiceHint">沿用本地工程的参考录音与语速。</div></div>
+                  <input class="mac-input" id="protoSpeechVoice" value="轻声女声 · soft" readonly style="text-align:right;background:transparent;border-color:transparent;" />
+                </div>
+                <div class="mac-row" id="protoProjectRow">
+                  <div class="mac-row-text"><div class="mac-row-label">本地工程</div><div class="mac-row-desc" id="protoProjectHint">已授权按需启动 · ~/mlx-audio-plus</div></div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="mac-tb-btn" id="protoForgetBtn" type="button">取消授权</button>
+                    <button class="mac-tb-btn" id="protoProjectBtn" type="button">更换工程</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">朗读速度</div><div class="mac-row-desc">1× 保留音色原有的语速，与阅读器播放条双向同步。</div></div>
+                  <select class="mac-select" id="protoSpeechRate">
+                    <option value="0.8×">0.8×</option>
+                    <option value="1.0×" selected>1.0×</option>
+                    <option value="1.25×">1.25×</option>
+                    <option value="1.5×">1.5×</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">试听</div><div class="mac-row-desc" id="protoSpeechStatus">已连接 · 轻声女声，可点击试听验证音色。</div></div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="mac-tb-btn" id="protoSpeechCheckBtn" type="button">检测连接</button>
+                    <button class="mac-tb-btn primary" id="protoSpeechPreviewBtn" type="button">试听</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mac-group" id="protoQueueGroup">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">音频预加载</div><div class="mac-row-desc">播放时依次准备后续段落，减少等待。</div></div>
+                  <select class="mac-select" id="protoPreload">
+                    <option value="0">关闭</option>
+                    <option value="1">提前 1 段</option>
+                    <option value="2">提前 2 段</option>
+                    <option value="3" selected>提前 3 段</option>
+                  </select>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">音频缓存</div><div class="mac-row-desc" id="protoCacheSize">已用 18.4 MB，最多 256 MB，自动清理较早的音频。</div></div>
+                  <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                    <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="protoPersist" checked /> 保存在本机</label>
+                    <button class="mac-tb-btn" id="protoClearCacheBtn" type="button">清理缓存</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane: Obsidian -->
+            <div class="settings-pane" data-pane="obsidian" hidden>
+              <h2 class="sp-title">Obsidian 导出</h2>
+              <p class="sp-subtitle">将书摘与读书想法无损导出为 Obsidian Markdown 卡片，自动跳过已修改笔记。</p>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">Obsidian 仓库目录</div><div class="mac-row-desc">设置后可在批注页右上角一键导出</div></div>
+                  <div style="display:flex;gap:6px;">
+                    <input class="mac-input" style="width:210px;" value="/Users/phoenine/Obsidian/Reading" />
+                    <button class="mac-tb-btn primary" type="button" onclick="showToast('已验证 Obsidian 仓库路径有效')">保存</button>
+                  </div>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">书籍页模板</div><div class="mac-row-desc"><code>Template/Book.md</code> → 输出至 <code>Books/</code></div></div>
+                  <span class="status-chip">已检测到模板</span>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">读书卡片模板</div><div class="mac-row-desc"><code>Template/Flashcard.md</code> → 输出至 <code>读书卡片/</code></div></div>
+                  <span class="status-chip">已检测到模板</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane: Dictionary -->
+            <div class="settings-pane" data-pane="dictionary" hidden>
+              <h2 class="sp-title">离线词典</h2>
+              <p class="sp-subtitle">查词完全在本机离线完成，支持内置汉语/成语词典与 StarDict 词典包导入。</p>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">内置汉语词典（简体）</div><div class="mac-row-desc">42,800 词条 · 含拼音标注</div></div>
+                  <button class="mac-switch" aria-pressed="true" type="button"></button>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">内置成语词典（mapull）</div><div class="mac-row-desc">30,895 成语 · 含出处与例句</div></div>
+                  <button class="mac-switch" aria-pressed="true" type="button"></button>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">导入 StarDict 词典包</div><div class="mac-row-desc">支持 .ifo / .idx / .dict / .syn 文件</div></div>
+                  <button class="mac-tb-btn" type="button" onclick="showToast('已打开 macOS 原生文件选择器（演示）')">导入词典…</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane: About -->
+            <div class="settings-pane" data-pane="about" hidden>
+              <div style="text-align:center;padding:24px 0 18px;">
+                <div class="mig-app-icon" style="margin-bottom:12px;">
+                  <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+                </div>
+                <h2 class="sp-title" style="margin-bottom:4px;">TauriView for macOS</h2>
+                <div style="font-size:12.5px;color:var(--fg-secondary);">版本 0.1.0 · 本地优先双平台阅读器（Tauri 2 + Native macOS Chrome）</div>
+              </div>
+              <div class="mac-group">
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">本地优先原则</div><div class="mac-row-desc">无广告、无书架上限，所有电子书与阅读记录默认保存在本机，Google Drive 云同步严格遵循 drive.file 最小权限。</div></div>
+                </div>
+                <div class="mac-row">
+                  <div class="mac-row-text"><div class="mac-row-label">架构分层</div><div class="mac-row-desc">核心阅读与合并基座共享维护，macOS 专属原生标题栏、毛玻璃材质与系统菜单独立封装于 macos 平台层。</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: Immersive EPUB/PDF Reader -->
+        <section class="reader-shell" id="readerView" data-paper="light" hidden>
+          <div class="reader-hover-zone" id="readerHoverZone"></div>
+          <header class="reader-bar" id="readerBar">
+            <div class="rb-group">
+              <button class="rb-back" id="readerBackBtn" type="button" title="返回书架 (Esc)">
+                <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+                <span>书架</span>
+              </button>
+              <button class="rb-btn" id="readerTocBtn" type="button" title="目录 (⌘⇧T)">
+                <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h12M4 18h14"/></svg>
+              </button>
+              <button class="rb-btn" id="readerAutoHideBtn" type="button" title="沉浸自动隐藏顶栏">
+                <svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>
+              </button>
+            </div>
+
+            <div class="rb-title-wrap">
+              <div class="rb-book-title" id="readerBookTitle">置身事内：中国政府与经济发展</div>
+              <div class="rb-chapter-sub" id="readerChapterTitle">第二章 财税与政府行为 · 土地财政的逻辑</div>
+            </div>
+
+            <div class="rb-group">
+              <button class="rb-btn" id="readerTypoBtn" type="button" title="排版与纸张主题 (⌘T)">Aa</button>
+              <button class="rb-btn" id="readerListenBtn" type="button" title="macOS 系统朗读听书 (⌘⇧L)">
+                <svg viewBox="0 0 24 24"><path d="M4 12v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="12" width="4" height="7" rx="2"/><rect x="17" y="12" width="4" height="7" rx="2"/></svg>
+              </button>
+              <button class="rb-btn" id="readerInspBtn" type="button" title="批注、书签与 AI 检查器 (⌘⇧A)">
+                <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>
+                <span class="rb-badge" id="readerInspBadge">3</span>
+              </button>
+              <button class="rb-btn" id="readerAiQuickBtn" type="button" title="AI 概念精讲">
+                <svg viewBox="0 0 24 24"><path d="m12 3 1.6 4.8L18.5 9.5l-4.9 1.6L12 16l-1.6-4.9-4.9-1.6 4.9-1.7z"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- Reader Main Body -->
+          <div class="reader-body">
+            <!-- Left TOC Drawer -->
+            <aside class="toc-drawer closed" id="tocDrawer" aria-label="目录">
+              <div class="drawer-head">
+                <span class="drawer-head-title">目录</span>
+                <button class="rb-btn" id="tocCloseBtn" type="button" title="关闭目录">×</button>
+              </div>
+              <ul class="toc-list" id="tocList"></ul>
+            </aside>
+
+            <!-- Paper Canvas -->
+            <div class="reader-canvas" id="readerCanvas">
+              <div class="reader-hint-pill">提示：点击文中高亮或虚线句段，可触发悬浮高亮工具条、查词与 AI 精讲</div>
+              <article class="book-page spread" id="bookPage"></article>
+
+              <button class="page-edge-btn left" id="prevChapterBtn" type="button" title="上一章">
+                <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+              </button>
+              <button class="page-edge-btn right" id="nextChapterBtn" type="button" title="下一章">
+                <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>
+              </button>
+
+              <footer class="reader-foot">
+                <span id="rfLeft">第 48 / 114 页</span>
+                <span id="rfCenter">第二章 财税与政府行为</span>
+                <span id="rfRight">42.0%</span>
+              </footer>
+              <div class="reader-prog-line"><i id="rfProgress" style="width: 42%;"></i></div>
+            </div>
+
+            <!-- Right Unified Inspector Drawer -->
+            <aside class="inspector-drawer closed" id="inspectorDrawer" aria-label="批注与 AI 检查器">
+              <div class="inspector-tabs">
+                <div class="mac-segmented" id="inspSeg">
+                  <button class="mac-seg-btn active" data-tab="notes" type="button">批注 (3)</button>
+                  <button class="mac-seg-btn" data-tab="bookmarks" type="button">书签 (2)</button>
+                  <button class="mac-seg-btn" data-tab="ai" type="button">AI 精讲</button>
+                </div>
+                <button class="rb-btn" id="inspCloseBtn" type="button" title="关闭检查器">×</button>
+              </div>
+              <div class="inspector-scroll" id="inspectorBody"></div>
+            </aside>
+          </div>
+
+          <!-- Apple Books Style Typography Popover -->
+          <div class="typo-popover" id="typoPopover" hidden>
+            <div class="tp-section">
+              <div class="tp-label"><span>纸张主题</span><span id="tpThemeLabel">暖白纸面</span></div>
+              <div class="paper-swatches" id="paperSwatches">
+                <button class="paper-swatch active" data-paper="light" style="background:#fbf9f4;color:#1d1d1f;" type="button"><span>Aa</span><small>暖白</small></button>
+                <button class="paper-swatch" data-paper="sepia" style="background:#f4ecd8;color:#433626;" type="button"><span>Aa</span><small>羊皮纸</small></button>
+                <button class="paper-swatch" data-paper="sage" style="background:#e8f0e6;color:#223024;" type="button"><span>Aa</span><small>护眼绿</small></button>
+                <button class="paper-swatch" data-paper="dark" style="background:#1c1c1e;color:#d8dadf;" type="button"><span>Aa</span><small>深色</small></button>
+              </div>
+            </div>
+            <div class="tp-section">
+              <div class="tp-label"><span>字号大小</span></div>
+              <div class="size-stepper">
+                <button id="fsMinusBtn" type="button">A−</button>
+                <span id="fsValueLabel">17 px</span>
+                <button id="fsPlusBtn" type="button">A+</button>
+              </div>
+            </div>
+            <div class="tp-section">
+              <div class="tp-label"><span>字体家族</span></div>
+              <select class="mac-select" id="popFontSelect" style="width:100%;">
+                <option value="serif">New York / 宋体（衬线默认）</option>
+                <option value="sans">SF Pro / 苹方 PingFang SC</option>
+                <option value="kai">楷体 Kaiti SC</option>
+              </select>
+            </div>
+            <div class="tp-section">
+              <div class="tp-label"><span>行距与分栏</span></div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="mac-segmented" id="popLhSeg" style="width:100%;">
+                  <button class="mac-seg-btn" data-lh="1.55" style="flex:1;" type="button">紧凑</button>
+                  <button class="mac-seg-btn active" data-lh="1.8" style="flex:1;" type="button">标准</button>
+                  <button class="mac-seg-btn" data-lh="2.1" style="flex:1;" type="button">宽松</button>
+                </div>
+                <div class="mac-segmented" id="popSpreadSeg" style="width:100%;">
+                  <button class="mac-seg-btn" data-spread="false" style="flex:1;" type="button">单栏纸面</button>
+                  <button class="mac-seg-btn active" data-spread="true" style="flex:1;" type="button">双栏对页</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Text Selection Floating Highlight Bar -->
+          <div class="hl-floating-bar" id="hlFloatingBar" hidden>
+            <button class="hl-color-dot" data-color="1" style="background:#fcd34d;" title="黄色高亮" type="button"></button>
+            <button class="hl-color-dot" data-color="2" style="background:#6ee7b7;" title="绿色高亮" type="button"></button>
+            <button class="hl-color-dot" data-color="3" style="background:#60a5fa;" title="蓝色高亮" type="button"></button>
+            <button class="hl-color-dot" data-color="4" style="background:#f472b6;" title="粉色高亮" type="button"></button>
+            <button class="hl-color-dot" data-color="5" style="background:#c08bff;" title="紫色高亮" type="button"></button>
+            <span class="hl-divider"></span>
+            <button class="hl-act" id="hlActNote" type="button"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>批注</button>
+            <button class="hl-act" id="hlActDict" type="button"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>查词</button>
+            <button class="hl-act" id="hlActAi" type="button"><svg viewBox="0 0 24 24"><path d="m12 3 1.6 4.8L18.5 9.5l-4.9 1.6L12 16l-1.6-4.9-4.9-1.6 4.9-1.7z"/></svg>AI</button>
+            <button class="hl-act" id="hlActListen" type="button"><svg viewBox="0 0 24 24"><path d="M4 12v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="12" width="4" height="7" rx="2"/><rect x="17" y="12" width="4" height="7" rx="2"/></svg>听</button>
+          </div>
+
+          <!-- Offline Dictionary Popover -->
+          <div class="dict-popover" id="dictPopover" hidden>
+            <div class="dict-head">
+              <span class="dict-word" id="dictWord">循序渐进</span>
+              <button class="mac-icon-btn" id="dictCloseBtn" type="button">×</button>
+            </div>
+            <select class="mac-select" id="dictSourceSel" style="width:100%;margin-bottom:6px;">
+              <option value="idiom">成语词典 (mapull) · 离线内置</option>
+              <option value="zh">现代汉语词典 · 离线内置</option>
+            </select>
+            <div class="dict-pinyin" id="dictPinyin">xún xù jiàn jìn</div>
+            <div class="dict-def" id="dictDef">指学习、工作或制度演进按照一定的步骤与秩序逐渐深入、提高，不急于求成。</div>
+            <details style="font-size:12px;color:var(--fg-secondary);margin-bottom:10px;">
+              <summary style="cursor:pointer;">出处与例句</summary>
+              <div style="margin-top:6px;line-height:1.6;">宋·朱熹《论语集注》：「读书之法，在循序而渐进，熟读而精思。」</div>
+            </details>
+            <div class="dict-foot">
+              <button class="mac-tb-btn" id="dictToAiBtn" type="button">AI 深入解释</button>
+              <button class="mac-tb-btn primary" id="dictSaveNoteBtn" type="button">补充到批注</button>
+            </div>
+          </div>
+
+          <!-- macOS 3-Engine Local Speech Mini Player -->
+          <div class="listen-dock" id="listenDock" hidden>
+            <div class="ld-top">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <strong style="font-size:12.5px;" id="ldTitle">本机听书</strong>
+                <span class="ld-voice" id="ldVoiceTag">CosyVoice 3 · 轻声女声</span>
+              </div>
+              <button class="mac-icon-btn" id="listenCloseBtn" type="button" title="关闭听书">×</button>
+            </div>
+            <div class="ld-quote" id="ldQuote">正在朗读第 2 / 4 段：实事求是地说，土地财政的兴起并非孤立现象…</div>
+            <div class="ld-controls">
+              <button class="mac-icon-btn" id="ldPrevBtn" type="button" title="上一段">
+                <svg viewBox="0 0 24 24"><path d="M6 6v12M18 6l-9 6 9 6z"/></svg>
+              </button>
+              <button class="ld-play" id="ldPlayBtn" type="button" title="播放 / 暂停">
+                <svg id="ldPlayIcon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+              </button>
+              <button class="mac-icon-btn" id="ldNextBtn" type="button" title="下一段">
+                <svg viewBox="0 0 24 24"><path d="M18 6v12M6 6l9 6-9 6z"/></svg>
+              </button>
+              <input class="ld-range" id="ldRange" type="range" min="0" max="100" value="35" />
+              <select class="mac-select" style="min-width:66px;height:25px;" id="ldSpeed">
+                <option>0.8×</option>
+                <option selected>1.0×</option>
+                <option>1.25×</option>
+                <option>1.5×</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Native Context / Sort Menu -->
+      <div class="mac-menu" id="macMenu" hidden></div>
+
+      <!-- Native macOS Sheet Modal (Rename / Delete / Note Edit) -->
+      <div class="sheet-scrim" id="sheetScrim" hidden>
+        <div class="mac-sheet" id="macSheet" role="dialog" aria-modal="true">
+          <h3 class="sheet-title" id="sheetTitle">标题</h3>
+          <p class="sheet-desc" id="sheetDesc"></p>
+          <div id="sheetBody"></div>
+          <div class="sheet-actions" id="sheetActions"></div>
+        </div>
+      </div>
+
+      <!-- v1 -> v2 Startup Migration Overlay -->
+      <div class="migration-overlay" id="migrationOverlay" role="alertdialog" aria-modal="true" hidden>
+        <div class="migration-card">
+          <div class="mig-app-icon">
+            <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+          </div>
+          <h2 class="mig-title" id="migTitle">正在升级书库至 v2 同步结构…</h2>
+          <p class="mig-phase" id="migPhase">正在检查并备份旧书库至 backups/…</p>
+          <div class="mig-bar"><i id="migBarFill" style="width: 18%;"></i></div>
+          <p class="mig-hint">原 v1 书库数据已完整备份，升级完成后即可自动支持多设备合并与 Google Drive 云同步。请勿关闭应用。</p>
+          <button class="mac-tb-btn" id="closeMigrationDemoBtn" type="button">关闭预览</button>
+        </div>
+      </div>
+
+      <!-- Toast -->
+      <div class="mac-toast" id="macToast" hidden></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  /* ========================================================================
+     Prototype State & Sample Data (Reflecting Real TauriView v2 + Drive Sync)
+     ======================================================================== */
+  const books = [
+    {
+      id: "book-1", title: "置身事内：中国政府与经济发展", author: "兰小欢",
+      folder: "经济学", kind: "epub", pct: 42, fav: true, sync: "synced",
+      editions: 2, gradient: "linear-gradient(155deg, #274c77 0%, #1b365d 55%, #12263f 100%)", tag: "EPUB · 2 版本"
+    },
+    {
+      id: "book-2", title: "设计心理学（增订版）", author: "唐·诺曼",
+      folder: "设计", kind: "epub", pct: 68, fav: true, sync: "synced",
+      editions: 1, gradient: "linear-gradient(155deg, #d97706 0%, #b45309 60%, #78350f 100%)", tag: "DESIGN"
+    },
+    {
+      id: "book-3", title: "The Adventures of Sherlock Holmes", author: "Arthur Conan Doyle",
+      folder: "文学", kind: "epub", pct: 18, fav: false, sync: "cloud_only", sizeMb: 64.2,
+      editions: 1, gradient: "linear-gradient(155deg, #3b2f2f 0%, #241b1b 60%, #161010 100%)", tag: "CLASSICS"
+    },
+    {
+      id: "book-4", title: "被讨厌的勇气", author: "岸见一郎 / 古贺史健",
+      folder: "心理学", kind: "epub", pct: 100, fav: true, sync: "synced",
+      editions: 1, gradient: "linear-gradient(155deg, #0f766e 0%, #115e59 60%, #134e4a 100%)", tag: "ADLER"
+    },
+    {
+      id: "book-5", title: "深度工作：如何有效使用每一点脑力", author: "卡尔·纽波特",
+      folder: "效率", kind: "epub", pct: 26, fav: false, sync: "cloud_only", sizeMb: 82.5,
+      editions: 1, gradient: "linear-gradient(155deg, #4338ca 0%, #312e81 60%, #1e1b4b 100%)", tag: "FOCUS"
+    },
+    {
+      id: "book-6", title: "学会提问（原书第10版）", author: "尼尔·布朗",
+      folder: "思维", kind: "epub", pct: 0, fav: false, sync: "pending_fingerprint",
+      editions: 1, gradient: "linear-gradient(155deg, #be185d 0%, #831843 60%, #500724 100%)", tag: "CRITICAL"
+    },
+    {
+      id: "book-7", title: "macOS Human Interface Guidelines", author: "Apple Inc.",
+      folder: "设计", kind: "pdf", pct: 54, fav: false, sync: "local_only",
+      editions: 1, gradient: "linear-gradient(155deg, #334155 0%, #1e293b 60%, #0f172a 100%)", tag: "PDF"
+    },
+    {
+      id: "book-8", title: "写给大家看的设计书（第4版）", author: "Robin Williams",
+      folder: "设计", kind: "epub", pct: 0, fav: false, sync: "synced",
+      editions: 1, gradient: "linear-gradient(155deg, #047857 0%, #065f46 60%, #064e3b 100%)", tag: "LAYOUT"
+    }
+  ];
+
+  const chapters = [
+    {
+      id: "ch-1", title: "第一章 地方政府的权力与事务", level: 1, page: "第 12 页", pct: 15,
+      paragraphs: [
+        "任何国家治理体系的运转，都绕不开中央与地方之间的事权划分。理解中国经济发展的微观机制，首先需要观察一线政府在日常行政与财政约束下的真实激励结构。",
+        "事权划分往往遵循「信息复杂性」「外部性」与「激励相容」三条基本原则。越是贴近基层的信息，越适合交由地方自主决策，因此制度演进需要<span class='selectable-hint' data-term='循序渐进'>循序渐进</span>的磨合与校准。",
+        "在漫长的转型期中，许多看似偶然的政策创新，背后其实都对应着极其现实的财政平衡压力与考核目标。读者若只看宏观统计，往往难以体会基层执行时的权衡取舍。"
+      ]
+    },
+    {
+      id: "ch-2", title: "第二章 财税与政府行为", level: 1, page: "第 48 页", pct: 42,
+      paragraphs: [
+        "1994 年分税制改革重塑了中央与地方的财政分配格局，在增强中央宏观调控能力的同时，也促使地方政府寻找新的预算外财源与招商引资工具。",
+        "<span class='hl-span hl-c1' data-hl-id='hl-1'>实事求是地说，土地财政的兴起并非孤立现象，而是工业化与城市化加速阶段资本原始积累的制度产物。</span>地方通过低价出让工业用地吸引制造业集聚，再通过商住用地溢价回收基础设施投资。",
+        "理解这一闭环后，就不难看出为何地方政府对<span class='selectable-hint' data-term='基础设施外部性'>基础设施外部性</span>与产业链配套投入了极高热情。城市土地价值本质上是对未来经济增长与人口流入的贴现。",
+        "<span class='hl-span hl-c3' data-hl-id='hl-2'>好的制度分析应当把人放回具体的约束条件之中，而不是站在抽象的理想模型里做简单的价值评判。</span>当你看清激励结构，许多复杂现象都会变得豁然开朗。"
+      ]
+    },
+    {
+      id: "ch-2-1", title: "2.1 土地财政与城投融资平台", level: 2, page: "第 61 页", pct: 53,
+      paragraphs: [
+        "在预算约束严格、地方不能直接发债的年代，各类城市建设投资公司承担了将未来土地收益资本化的桥梁作用。",
+        "这种融资机制在早期迅速补齐了道路、桥梁、管网与园区等硬件短板，但同时也积累了跨周期的债务风险，需要在高质量发展阶段通过化债与财政纪律加以<span class='selectable-hint' data-term='结构性出清'>结构性出清</span>。"
+      ]
+    },
+    {
+      id: "ch-3", title: "第三章 政府投融资与债务", level: 1, page: "第 82 页", pct: 74,
+      paragraphs: [
+        "债务本身并不是洪水猛兽，关键在于借债形成的资产是否能够产生足够覆盖利息的长期现金流或社会回报。",
+        "跨区域比较显示，经济发达地区往往能借助持续的人口净流入消化前期基建投入，而人口流出地区则必须更审慎地评估新增项目的长期运维成本。"
+      ]
+    }
+  ];
+
+  const annotations = [
+    {
+      id: "hl-1", bookId: "book-1", chapter: "第二章 财税与政府行为", pct: "42%", color: "1", fav: true,
+      time: "今天 09:10",
+      quote: "实事求是地说，土地财政的兴起并非孤立现象，而是工业化与城市化加速阶段资本原始积累的制度产物。",
+      note: "这里把工业用地补贴与商住用地溢价看作同一个资产负债表闭环，解释力非常强。",
+      conflict: {
+        kind: "note-diverged",
+        localDevice: "MacBook Pro (本机)",
+        localNote: "这里把工业用地补贴与商住用地溢价看作同一个资产负债表闭环，解释力非常强。",
+        remoteDevice: "Windows 台式机",
+        remoteNote: "核心洞见：招商引资与土地出让是一体两面，需结合第三章城投债对比阅读。"
+      }
+    },
+    {
+      id: "hl-2", bookId: "book-1", chapter: "第二章 财税与政府行为", pct: "44%", color: "3", fav: false,
+      time: "昨天 21:45",
+      quote: "好的制度分析应当把人放回具体的约束条件之中，而不是站在抽象的理想模型里做简单的价值评判。",
+      note: "研究产品设计与组织协作也一样，先理解约束条件再谈优化方案。"
+    },
+    {
+      id: "hl-3", bookId: "book-1", chapter: "第一章 地方政府的权力与事务", pct: "16%", color: "2", fav: false,
+      time: "10 月 22 日",
+      quote: "越是贴近基层的信息，越适合交由地方自主决策，减少信息层层传递中的失真。",
+      note: "",
+      pendingRelocation: { reason: "目标版本章节重排，原 CFI 未匹配", resolved: false }
+    },
+    {
+      id: "hl-4", bookId: "book-2", chapter: "第一章 日常用品中的心理学", pct: "22%", color: "1", fav: true,
+      time: "10 月 20 日",
+      quote: "良好的设计有两个最重要的特性：可视性与易通性，让用户一眼就知道可以做什么、怎么操作。",
+      note: "对应 macOS HIG 的 Familiarity 与 Wayfinding 原则。"
+    },
+    {
+      id: "hl-5", bookId: "book-4", chapter: "第三夜 让干涉别人的课题见鬼去", pct: "64%", color: "4", fav: true,
+      time: "10 月 18 日",
+      quote: "一切人际关系矛盾都起因于对别人的课题妄加干涉，或者自己的课题被别人妄加干涉。",
+      note: "课题分离是极简的心智模型。"
+    }
+  ];
+
+  const bookmarks = [
+    { id: "bm-1", chapter: "第二章 财税与政府行为", pct: "42.0%", time: "今天 09:12" },
+    { id: "bm-2", chapter: "第一章 地方政府的权力与事务", pct: "15.0%", time: "昨天 20:05" }
+  ];
+
+  const aiEntries = {
+    "循序渐进": {
+      term: "循序渐进",
+      body: "在本章语境中，「循序渐进」不仅指时间上的缓慢推进，更强调制度改革中的**试点—反馈—推广**闭环。由于地方信息高度异质，渐进式改革能在局部控制试错成本，再把经过验证的经验上升为普遍规则。",
+      example: "**举个例子**：就像 1980 年代先在深圳、珠海等经济特区试点市场化与外资政策，观察出口与财政效应后再逐步向沿海和内陆开放，而不是一夜之间全国统一切换。",
+      deeper: "**深入解析**：从机制设计角度看，渐进改革在信息不对称环境下保留了「期权价值」——允许决策者在获取新信息后动态修正路径，避免不可逆的休克式冲击。"
+    },
+    "基础设施外部性": {
+      term: "基础设施外部性",
+      body: "指高速公路、高铁、港口、电网等基础设施建成后，其带来的物流降本、产业集聚与地价升值等收益，远远超出项目本身直接收取的通行费或水电费，外溢到了整个区域经济中。",
+      example: "**举个例子**：一条新开通的地铁线单靠票价往往长期亏损，但沿线写字楼租金、商业消费与税收显著增长，这些外溢收益就是典型的正外部性。",
+      deeper: "**深入解析**：正因为正外部性难以由私人企业完全内部化，地方政府才通过土地增值与未来税收的预期来为基础设施融资，实现「外部性内部化」。"
+    },
+    "默认": {
+      term: "土地财政与地方激励",
+      body: "本书的核心分析框架是将地方政府视为处于多重约束下的理性行动者：在分税制、官员考核与城市化需求共同作用下，地方通过工业用地招商带动税收，并通过商住用地收益反哺城市基建。",
+      example: "**举个例子**：某二线城市以成本价为新能源车企提供工业用地，短期卖地亏损，但吸引来上下游配套厂与数万工程师后，带动了周边住宅需求与增值税增长。",
+      deeper: "**深入解析**：理解这一机制的关键在于区分「流量税收（增值税/所得税）」与「存量资产增值（土地资本化）」，二者共同构成了过去二十年城市扩张的动力引擎。"
+    }
+  };
+
+  /* ---------------- Runtime UI State ---------------- */
+  let currentView = "home"; // home | books | notes | stats | settings
+  let bookFilter = "all";
+  let bookQuery = "";
+  let bookSort = "recent";
+  let bookGroup = "none";
+  let multiMode = false;
+  const selectedBookIds = new Set();
+
+  let annFilterKind = "all";
+  let annFavOnly = false;
+  let statsMetric = "hours";
+
+  let activeBookId = "book-1";
+  let activeChapterIdx = 1;
+  let readerState = {
+    paper: "light",
+    size: 17,
+    font: "serif",
+    lh: 1.8,
+    spread: true,
+    tocOpen: false,
+    inspOpen: false,
+    inspTab: "notes",
+    autoHide: false,
+    listenOpen: false,
+    listenPlaying: true,
+    listenParaIdx: 1,
+    aiKey: "默认",
+    aiExtra: ""
+  };
+
+  let driveConnected = true;
+  let drivePaused = false;
+  let selectedTermForBar = "土地财政的兴起并非孤立现象";
+
+  const $ = (id) => document.getElementById(id);
+  const macWindow = $("macWindow");
+  const shelfView = $("shelfView");
+  const notesView = $("notesView");
+  const statsView = $("statsView");
+  const settingsView = $("settingsView");
+  const readerView = $("readerView");
+  const unifiedToolbar = $("unifiedToolbar");
+  const macMenu = $("macMenu");
+
+  /* ---------------- Toast Helper ---------------- */
+  let toastTimer = null;
+  window.showToast = function showToast(text) {
+    const el = $("macToast");
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+  };
+
+  /* ---------------- Theme / Appearance ---------------- */
+  function setAppearance(mode) {
+    document.documentElement.dataset.appearance = mode;
+    $("demoThemeLabel").textContent = mode === "dark" ? "浅色外观" : "深色外观";
+    $("demoThemeBtn").classList.toggle("active", mode === "dark");
+    document.querySelectorAll("#settingsAppearanceSeg .mac-seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.appTheme === mode);
+    });
+  }
+
+  $("demoThemeBtn").addEventListener("click", () => {
+    const cur = document.documentElement.dataset.appearance;
+    setAppearance(cur === "dark" ? "light" : "dark");
+  });
+
+  document.querySelectorAll("#settingsAppearanceSeg .mac-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setAppearance(btn.dataset.appTheme));
+  });
+
+  /* ---------------- Sidebar Collapse ---------------- */
+  function toggleSidebar() {
+    if (macWindow.classList.contains("is-reading")) {
+      showToast("阅读模式下侧边栏自动收起，点击左上角「‹ 书架」返回");
+      return;
+    }
+    const collapsed = macWindow.classList.toggle("sidebar-collapsed");
+    $("sidebarExpandBtn").hidden = !collapsed;
+    $("demoSidebarBtn").classList.toggle("active", !collapsed);
+  }
+  $("sidebarCollapseBtn").addEventListener("click", toggleSidebar);
+  $("sidebarExpandBtn").addEventListener("click", toggleSidebar);
+  $("demoSidebarBtn").addEventListener("click", toggleSidebar);
+  $("demoSidebarBtn").classList.add("active");
+
+  /* ---------------- Scroll Edge Effect ---------------- */
+  for (const el of [shelfView, notesView, statsView]) {
+    el.addEventListener("scroll", () => {
+      if (!el.hidden) unifiedToolbar.classList.toggle("scrolled", el.scrollTop > 4);
+    }, { passive: true });
+  }
+
+  /* ---------------- Cover Art Renderer ---------------- */
+  function coverHtml(book, compact = false) {
+    return `
+      <div class="cover-art" style="background:${book.gradient};${compact ? "padding:6px 5px;" : ""}">
+        <div class="cover-art-motif"></div>
+        <div class="cover-art-tag" style="${compact ? "font-size:6px;" : ""}">${book.tag}</div>
+        <div>
+          <div class="cover-art-title" style="${compact ? "font-size:8px;line-height:1.2;" : ""}">${book.title}</div>
+          ${compact ? "" : `<div class="cover-art-author">${book.author}</div>`}
+        </div>
+      </div>`;
+  }
+
+  /* ---------------- View Router ---------------- */
+  function switchView(view, opts = {}) {
+    closeAllMenus();
+    macWindow.classList.remove("is-reading");
+    readerView.hidden = true;
+    currentView = view;
+
+    shelfView.hidden = !(view === "home" || view === "books");
+    notesView.hidden = view !== "notes";
+    statsView.hidden = view !== "stats";
+    settingsView.hidden = view !== "settings";
+    unifiedToolbar.classList.remove("scrolled");
+
+    // Sidebar active highlight
+    document.querySelectorAll(".sidebar .nav-item").forEach((n) => {
+      const matchNav = n.dataset.nav === view && !opts.smart;
+      const matchSmart = opts.smart && n.dataset.smart === opts.smart;
+      n.classList.toggle("active", Boolean(matchNav || matchSmart));
+    });
+
+    // Toolbar controls per view
+    const isBooks = view === "books";
+    const isHome = view === "home";
+    $("tbViewTitle").textContent =
+      isHome ? "首页" :
+      isBooks ? "全部图书" :
+      view === "notes" ? "批注与书签" :
+      view === "stats" ? "阅读统计" : "设置";
+
+    $("booksSegWrap").hidden = !isBooks;
+    $("tbSearchWrap").hidden = !isBooks;
+    $("tbSortBtn").hidden = !isBooks;
+    $("tbMultiBtn").hidden = !isBooks;
+    $("tbExportObsidianBtn").hidden = view !== "notes";
+    $("tbImportBtn").hidden = !(isHome || isBooks);
+
+    if (!isBooks && multiMode) {
+      multiMode = false;
+      selectedBookIds.clear();
+      $("multiBar").hidden = true;
+      $("tbMultiBtn").classList.remove("active");
+    }
+
+    if (isHome || isBooks) renderShelf();
+    if (view === "notes") renderGlobalAnnotations();
+    if (view === "stats") renderStatsChart();
+    if (view === "settings" && opts.pane) selectSettingsPane(opts.pane);
+  }
+
+  document.querySelectorAll(".sidebar .nav-item[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.nav));
+  });
+
+  document.querySelectorAll(".sidebar .nav-item[data-smart]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = btn.dataset.smart;
+      bookFilter = s === "done" ? "all" : s;
+      switchView("books", { smart: s });
+      if (s === "done") {
+        // Show done books directly
+        renderShelf("done");
+        document.querySelectorAll("#booksSegmented .mac-seg-btn").forEach((b) => b.classList.remove("active"));
+      } else {
+        document.querySelectorAll("#booksSegmented .mac-seg-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.filter === bookFilter);
+        });
+      }
+    });
+  });
+
+  $("sidebarSyncBtn").addEventListener("click", () => switchView("settings", { pane: "sync" }));
+  $("goalCardBtn").addEventListener("click", () => switchView("stats"));
+  $("viewAllBooksBtn").addEventListener("click", () => switchView("books"));
+  $("heroCardBtn").addEventListener("click", () => openBookById("book-1"));
+
+  /* ---------------- Shelf Rendering & Cloud On-Demand Download ---------------- */
+  function updateSidebarCounts() {
+    $("navBooksCount").textContent = String(books.length);
+    $("navNotesCount").textContent = String(annotations.length);
+    $("smartReadingCount").textContent = String(books.filter((b) => b.pct > 0 && b.pct < 100).length);
+    $("smartFavCount").textContent = String(books.filter((b) => b.fav).length);
+    $("smartCloudCount").textContent = String(books.filter((b) => b.sync === "cloud_only" || b.sync === "downloading").length);
+    $("smartDoneCount").textContent = String(books.filter((b) => b.pct >= 100).length);
+  }
+
+  function renderShelf(overrideFilter = null) {
+    updateSidebarCounts();
+    const isHome = currentView === "home";
+    $("homeHeroArea").hidden = !isHome;
+    $("viewAllBooksBtn").hidden = !isHome;
+    $("heroCoverSlot").innerHTML = coverHtml(books[0]);
+
+    const activeFilter = overrideFilter || (isHome ? "all" : bookFilter);
+    let list = [...books];
+
+    if (!isHome) {
+      if (activeFilter === "reading") list = list.filter((b) => b.pct > 0 && b.pct < 100);
+      else if (activeFilter === "fav") list = list.filter((b) => b.fav);
+      else if (activeFilter === "downloaded") list = list.filter((b) => b.sync === "synced" || b.sync === "local_only");
+      else if (activeFilter === "cloud") list = list.filter((b) => b.sync === "cloud_only" || b.sync === "downloading");
+      else if (activeFilter === "done") list = list.filter((b) => b.pct >= 100);
+
+      const q = bookQuery.trim().toLowerCase();
+      if (q) list = list.filter((b) => `${b.title} ${b.author} ${b.folder}`.toLowerCase().includes(q));
+    }
+
+    if (bookSort === "title") list.sort((a, b) => a.title.localeCompare(b.title, "zh"));
+    else if (bookSort === "progress") list.sort((a, b) => b.pct - a.pct);
+
+    const filterTitles = { all: isHome ? "我的书架" : "全部图书", reading: "正在阅读", fav: "收藏图书", downloaded: "本机已下载", cloud: "云端按需下载", done: "已读完" };
+    $("shelfSectionTitle").textContent = filterTitles[activeFilter] || "全部图书";
+    $("shelfCountChip").textContent = `${list.length} 本`;
+
+    const grid = $("bookGrid");
+    grid.innerHTML = "";
+    if (!list.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:56px 0;color:var(--fg-secondary);">没有符合条件的图书，试试切换筛选或清除搜索词。</div>`;
+      return;
+    }
+
+    const renderCard = (b) => {
+      const card = document.createElement("div");
+      card.className = `book-card${b.sync === "cloud_only" ? " is-cloud" : ""}${selectedBookIds.has(b.id) ? " selected" : ""}`;
+      card.tabIndex = 0;
+
+      let badgeHtml = "";
+      if (b.sync === "cloud_only") {
+        badgeHtml = `<span class="sync-corner-badge cloud" title="云端仅元数据 · 点击按需下载 (${b.sizeMb} MB)">
+          <svg viewBox="0 0 24 24"><path d="M7.5 18h9.2a4.3 4.3 0 0 0 .8-8.5A5.8 5.8 0 0 0 6.3 8.2 4.5 4.5 0 0 0 7.5 18z"/><path d="M12 11v5m-2-2 2 2 2-2"/></svg>
+          ${b.sizeMb}M
+        </span>`;
+      } else if (b.sync === "downloading") {
+        badgeHtml = `<div class="cover-dl-bar">下载中 ${b.dlPct || 0}%<div class="cover-dl-track"><i style="width:${b.dlPct || 0}%;"></i></div></div>`;
+      } else if (b.sync === "pending_fingerprint") {
+        badgeHtml = `<span class="sync-corner-badge warn" title="待重试指纹 · 点击补齐同步身份">待补指纹</span>`;
+      } else if (b.kind === "pdf") {
+        badgeHtml = `<span class="sync-corner-badge local-pdf">PDF · 本机</span>`;
+      }
+
+      card.innerHTML = `
+        <div class="book-cover-wrap">
+          ${coverHtml(b)}
+          <div class="cover-top-actions">
+            <button class="cover-mini-btn${b.fav ? " fav-on" : ""}" data-act="fav" type="button" title="${b.fav ? "取消收藏" : "收藏"}">
+              <svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.6-5 2.6 1-5.6-4.1-4 5.6-.8z"/></svg>
+            </button>
+            <button class="cover-mini-btn" data-act="menu" type="button" title="更多操作">
+              <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18" cy="12" r="1.5" fill="currentColor"/></svg>
+            </button>
+          </div>
+          ${badgeHtml}
+          ${multiMode ? `<span class="cover-check-circle">${selectedBookIds.has(b.id) ? "✓" : ""}</span>` : ""}
+        </div>
+        <div class="book-meta">
+          <div class="book-title">${b.title}</div>
+          <div class="book-author">${b.author} · ${b.folder}</div>
+          <div class="book-prog-row" style="${b.pct > 0 ? "" : "visibility:hidden;"}">
+            <div class="book-prog-bar"><i style="width:${b.pct}%;"></i></div>
+            <span class="book-prog-pct">${b.pct >= 100 ? "已读完" : b.pct + "%"}</span>
+          </div>
+        </div>
+      `;
+
+      card.querySelector('[data-act="fav"]').addEventListener("click", (e) => {
+        e.stopPropagation();
+        b.fav = !b.fav;
+        renderShelf(overrideFilter);
+        showToast(b.fav ? `已收藏《${b.title}》` : `已取消收藏《${b.title}》`);
+      });
+
+      card.querySelector('[data-act="menu"]').addEventListener("click", (e) => {
+        e.stopPropagation();
+        openBookContextMenu(b, e.currentTarget);
+      });
+
+      card.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openBookContextMenu(b, card, e);
+      });
+
+      card.addEventListener("click", () => {
+        if (multiMode) {
+          if (selectedBookIds.has(b.id)) selectedBookIds.delete(b.id);
+          else selectedBookIds.add(b.id);
+          $("multiCountLabel").textContent = `已选 ${selectedBookIds.size} 本`;
+          renderShelf(overrideFilter);
+          return;
+        }
+        if (b.sync === "cloud_only") {
+          startCloudDownload(b);
+          return;
+        }
+        if (b.sync === "downloading") {
+          showToast(`《${b.title}》正在从 Google Drive 下载…`);
+          return;
+        }
+        if (b.sync === "pending_fingerprint") {
+          b.sync = "synced";
+          renderShelf(overrideFilter);
+          showToast(`已补齐《${b.title}》章节指纹，并加入云同步队列`);
+          return;
+        }
+        openBookById(b.id);
+      });
+
+      return card;
+    };
+
+    if (!isHome && bookGroup !== "none") {
+      const groups = new Map();
+      for (const b of list) {
+        const key = bookGroup === "folder" ? b.folder : (b.pct >= 100 ? "已读完" : b.pct > 0 ? "正在阅读" : "未开始");
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(b);
+      }
+      for (const [k, items] of groups.entries()) {
+        const h = document.createElement("div");
+        h.className = "group-heading";
+        h.textContent = `${k} · ${items.length}`;
+        grid.appendChild(h);
+        items.forEach((b) => grid.appendChild(renderCard(b)));
+      }
+    } else {
+      list.forEach((b) => grid.appendChild(renderCard(b)));
+    }
+  }
+
+  function startCloudDownload(book) {
+    book.sync = "downloading";
+    book.dlPct = 10;
+    renderShelf();
+    showToast(`开始从 Google Drive 按需下载《${book.title}》…`);
+    const iv = setInterval(() => {
+      book.dlPct = Math.min(100, (book.dlPct || 0) + 22);
+      if (book.dlPct >= 100) {
+        clearInterval(iv);
+        book.sync = "synced";
+        delete book.dlPct;
+        renderShelf();
+        showToast(`《${book.title}》已下载并校验 SHA-256，点击即可阅读`);
+      } else {
+        renderShelf();
+      }
+    }, 280);
+  }
+
+  /* ---------------- Books Toolbar Interactions ---------------- */
+  document.querySelectorAll("#booksSegmented .mac-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      bookFilter = btn.dataset.filter;
+      document.querySelectorAll("#booksSegmented .mac-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderShelf();
+    });
+  });
+
+  $("tbSearchInput").addEventListener("input", (e) => {
+    bookQuery = e.target.value;
+    $("tbSearchClear").hidden = !bookQuery;
+    renderShelf();
+  });
+  $("tbSearchClear").addEventListener("click", () => {
+    bookQuery = "";
+    $("tbSearchInput").value = "";
+    $("tbSearchClear").hidden = true;
+    renderShelf();
+  });
+
+  $("tbMultiBtn").addEventListener("click", () => {
+    multiMode = !multiMode;
+    selectedBookIds.clear();
+    $("multiBar").hidden = !multiMode;
+    $("tbMultiBtn").classList.toggle("active", multiMode);
+    $("multiCountLabel").textContent = "已选 0 本";
+    renderShelf();
+  });
+  $("multiDoneBtn").addEventListener("click", () => $("tbMultiBtn").click());
+  $("multiAllBtn").addEventListener("click", () => {
+    books.forEach((b) => selectedBookIds.add(b.id));
+    $("multiCountLabel").textContent = `已选 ${selectedBookIds.size} 本`;
+    renderShelf();
+  });
+  $("multiFavBtn").addEventListener("click", () => {
+    books.forEach((b) => { if (selectedBookIds.has(b.id)) b.fav = true; });
+    showToast(`已收藏选中的 ${selectedBookIds.size} 本图书`);
+    renderShelf();
+  });
+  $("multiRemoveBtn").addEventListener("click", () => {
+    if (!selectedBookIds.size) return;
+    showToast(`演示模式：已移除 ${selectedBookIds.size} 本书的本机副本（保留云端与批注）`);
+    $("tbMultiBtn").click();
+  });
+
+  $("tbImportBtn").addEventListener("click", () => {
+    const newId = "book-" + (books.length + 1);
+    books.unshift({
+      id: newId, title: "思考，快与慢", author: "丹尼尔·卡尼曼",
+      folder: "心理学", kind: "epub", pct: 0, fav: false, sync: "synced",
+      editions: 1, gradient: "linear-gradient(155deg, #2563eb 0%, #1d4ed8 60%, #1e3a8a 100%)", tag: "NEW EPUB"
+    });
+    renderShelf();
+    showToast("已导入《思考，快与慢》并加入 Google Drive 同步队列");
+  });
+
+  /* ---------------- Context Menu & Sort Popover ---------------- */
+  function closeAllMenus() {
+    macMenu.hidden = true;
+    $("typoPopover").hidden = true;
+    $("hlFloatingBar").hidden = true;
+    $("dictPopover").hidden = true;
+  }
+
+  function showMacMenu(items, anchorEl, mouseEvent = null) {
+    macMenu.innerHTML = "";
+    items.forEach((item) => {
+      if (item.sep) {
+        const sep = document.createElement("div");
+        sep.className = "mac-menu-sep";
+        macMenu.appendChild(sep);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.className = `mac-menu-item${item.danger ? " danger" : ""}`;
+      btn.type = "button";
+      btn.innerHTML = `<span>${item.label}</span><span>${item.checked ? "✓" : (item.hint || "")}</span>`;
+      btn.addEventListener("click", () => {
+        macMenu.hidden = true;
+        item.run();
+      });
+      macMenu.appendChild(btn);
+    });
+
+    const winRect = macWindow.getBoundingClientRect();
+    let left, top;
+    if (mouseEvent) {
+      left = mouseEvent.clientX - winRect.left;
+      top = mouseEvent.clientY - winRect.top;
+    } else {
+      const r = anchorEl.getBoundingClientRect();
+      left = r.left - winRect.left;
+      top = r.bottom - winRect.top + 6;
+    }
+    macMenu.hidden = false;
+    const mw = macMenu.offsetWidth || 200;
+    const mh = macMenu.offsetHeight || 200;
+    macMenu.style.left = Math.max(10, Math.min(left, winRect.width - mw - 12)) + "px";
+    macMenu.style.top = Math.max(10, Math.min(top, winRect.height - mh - 12)) + "px";
+  }
+
+  $("tbSortBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    showMacMenu([
+      { label: "按最近阅读排序", checked: bookSort === "recent", run: () => { bookSort = "recent"; renderShelf(); } },
+      { label: "按书名排序", checked: bookSort === "title", run: () => { bookSort = "title"; renderShelf(); } },
+      { label: "按阅读进度排序", checked: bookSort === "progress", run: () => { bookSort = "progress"; renderShelf(); } },
+      { sep: true },
+      { label: "不分组", checked: bookGroup === "none", run: () => { bookGroup = "none"; renderShelf(); } },
+      { label: "按阅读状态分组", checked: bookGroup === "status", run: () => { bookGroup = "status"; renderShelf(); } },
+      { label: "按书架分组显示", checked: bookGroup === "folder", run: () => { bookGroup = "folder"; renderShelf(); } }
+    ], e.currentTarget);
+  });
+
+  function openBookContextMenu(book, anchorEl, mouseEvent = null) {
+    showMacMenu([
+      {
+        label: book.sync === "cloud_only" ? `下载到本机 (${book.sizeMb} MB)` : "打开阅读",
+        run: () => book.sync === "cloud_only" ? startCloudDownload(book) : openBookById(book.id)
+      },
+      { label: book.fav ? "取消收藏" : "加入收藏", run: () => { book.fav = !book.fav; renderShelf(); } },
+      { label: "编辑书名…", run: () => openRenameSheet(book) },
+      { sep: true },
+      { label: `管理多版本（当前 ${book.editions} 版）…`, run: () => showToast(`《${book.title}》共关联 ${book.editions} 个 EPUB Edition`) },
+      { label: "添加为本书另一版本…", run: () => { book.editions += 1; book.tag = `EPUB · ${book.editions} 版本`; renderShelf(); showToast("已关联新版本，批注将自动跨版本重定位"); } },
+      { sep: true },
+      { label: "移除本机副本", run: () => { book.sync = "cloud_only"; book.sizeMb = 48.0; renderShelf(); showToast(`已释放《${book.title}》本机空间，保留云端与批注`); } },
+      { label: "从所有设备删除（保留批注）", danger: true, run: () => openDeleteEverywhereSheet(book) }
+    ], anchorEl, mouseEvent);
+  }
+
+  /* ---------------- macOS Sheet Dialogs ---------------- */
+  function openSheet({ title, desc, bodyHtml, actions }) {
+    $("sheetTitle").textContent = title;
+    $("sheetDesc").textContent = desc;
+    $("sheetBody").innerHTML = bodyHtml || "";
+    const actEl = $("sheetActions");
+    actEl.innerHTML = "";
+    actions.forEach((a) => {
+      if (a.spacer) {
+        const sp = document.createElement("span");
+        sp.className = "sheet-spacer";
+        actEl.appendChild(sp);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `mac-tb-btn${a.primary ? " primary" : ""}${a.danger ? " danger" : ""}`;
+      btn.textContent = a.label;
+      btn.addEventListener("click", a.run);
+      actEl.appendChild(btn);
+    });
+    $("sheetScrim").hidden = false;
+  }
+
+  function closeSheet() { $("sheetScrim").hidden = true; }
+
+  function openRenameSheet(book) {
+    openSheet({
+      title: "编辑书名",
+      desc: "自定义书名将通过 v2 同步分片自动同步至你的其他设备。",
+      bodyHtml: `<input id="sheetRenameInput" class="mac-input" style="width:100%;" value="${book.title}" />`,
+      actions: [
+        { label: "恢复原标题", run: () => { showToast("已恢复原标题"); closeSheet(); } },
+        { spacer: true },
+        { label: "取消", run: closeSheet },
+        {
+          label: "保存", primary: true, run: () => {
+            const val = $("sheetRenameInput").value.trim();
+            if (val) { book.title = val; renderShelf(); showToast("书名已保存"); }
+            closeSheet();
+          }
+        }
+      ]
+    });
+    setTimeout(() => $("sheetRenameInput")?.focus(), 20);
+  }
+
+  function openDeleteEverywhereSheet(book) {
+    openSheet({
+      title: `从所有设备删除《${book.title}》？`,
+      desc: "所有设备都会隐藏这本书；云端 EPUB 将保留 30 天宽限期，你的全部划线、批注与阅读时长记录会永久保留。",
+      actions: [
+        { spacer: true },
+        { label: "取消", run: closeSheet },
+        {
+          label: "从所有设备删除", danger: true, run: () => {
+            const idx = books.findIndex((x) => x.id === book.id);
+            if (idx >= 0) books.splice(idx, 1);
+            renderShelf();
+            closeSheet();
+            showToast(`已写入组件级全局删除标记（批注已保留）`);
+          }
+        }
+      ]
+    });
+  }
+
+  $("sheetScrim").addEventListener("click", (e) => { if (e.target === $("sheetScrim")) closeSheet(); });
+
+  /* ---------------- Global Annotations View ---------------- */
+  function renderGlobalAnnotations() {
+    let list = [...annotations];
+    if (annFavOnly) list = list.filter((a) => a.fav);
+    if (annFilterKind === "note") list = list.filter((a) => Boolean(a.note));
+    else if (annFilterKind === "hl") list = list.filter((a) => !a.note);
+    else if (annFilterKind === "conflict") list = list.filter((a) => a.conflict || (a.pendingRelocation && !a.pendingRelocation.resolved));
+
+    const container = $("globalAnnList");
+    container.innerHTML = "";
+    if (!list.length) {
+      container.innerHTML = `<div style="text-align:center;padding:56px 0;color:var(--fg-secondary);">当前筛选下暂无批注。</div>`;
+      return;
+    }
+
+    const byBook = new Map();
+    list.forEach((a) => {
+      if (!byBook.has(a.bookId)) byBook.set(a.bookId, []);
+      byBook.get(a.bookId).push(a);
+    });
+
+    const dotColor = { "1": "#fcd34d", "2": "#6ee7b7", "3": "#60a5fa", "4": "#f472b6", "5": "#c08bff" };
+
+    for (const [bId, items] of byBook.entries()) {
+      const book = books.find((b) => b.id === bId) || books[0];
+      const card = document.createElement("div");
+      card.className = "ann-book-card";
+      card.innerHTML = `
+        <button class="ann-book-head" type="button">
+          <div class="ann-mini-cover">${coverHtml(book, true)}</div>
+          <div class="ann-book-info">
+            <div class="ann-book-title">${book.title}</div>
+            <div class="ann-book-sub">${book.author} · ${items.length} 条批注</div>
+          </div>
+          <span style="font-size:12px;color:var(--accent);">打开阅读 →</span>
+        </button>
+      `;
+      card.querySelector(".ann-book-head").addEventListener("click", () => openBookById(book.id, "inspector"));
+
+      items.forEach((a) => {
+        const row = document.createElement("div");
+        row.className = "ann-item-row";
+        const tags = [];
+        if (a.conflict) tags.push(`<span class="status-chip warn">笔记冲突</span>`);
+        if (a.pendingRelocation && !a.pendingRelocation.resolved) tags.push(`<span class="status-chip warn">待重定位</span>`);
+        row.innerHTML = `
+          <span class="ann-swatch" style="background:${dotColor[a.color] || "#fcd34d"};"></span>
+          <div class="ann-item-body">
+            <div class="ann-item-meta">
+              <span>${a.chapter} · ${a.pct}</span>
+              <span style="display:flex;align-items:center;gap:6px;">${tags.join("")}<span>${a.time}</span></span>
+            </div>
+            <div class="ann-quote">${a.quote}</div>
+            ${a.note ? `<div class="ann-note-box">${a.note}</div>` : ""}
+          </div>
+        `;
+        row.addEventListener("click", () => openBookById(book.id, "inspector"));
+        card.appendChild(row);
+      });
+      container.appendChild(card);
+    }
+  }
+
+  document.querySelectorAll("#annTypeSeg .mac-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      annFilterKind = btn.dataset.kind;
+      document.querySelectorAll("#annTypeSeg .mac-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderGlobalAnnotations();
+    });
+  });
+  $("annFavToggle").addEventListener("change", (e) => {
+    annFavOnly = e.target.checked;
+    renderGlobalAnnotations();
+  });
+  $("tbExportObsidianBtn").addEventListener("click", () => {
+    $("obsidianExportBanner").hidden = false;
+  });
+  $("closeExportBanner").addEventListener("click", () => {
+    $("obsidianExportBanner").hidden = true;
+  });
+
+  /* ---------------- Reading Insights Chart ---------------- */
+  const chartData = {
+    hours: [8.2, 6.5, 14.8, 12.1, 9.4, 11.0, 10.6, 13.5, 17.7, 14.6, 0, 0],
+    days: [18, 15, 29, 24, 19, 21, 20, 23, 25, 14, 0, 0],
+    books: [2, 1, 3, 2, 2, 1, 2, 3, 4, 2, 0, 0]
+  };
+
+  function renderStatsChart() {
+    const vals = chartData[statsMetric];
+    const max = Math.max(1, ...vals);
+    const barsEl = $("statsChartBars");
+    const xEl = $("statsChartX");
+    barsEl.innerHTML = "";
+    xEl.innerHTML = "";
+    vals.forEach((v, idx) => {
+      const col = document.createElement("div");
+      col.className = "chart-col";
+      const hPct = v > 0 ? Math.max(8, Math.round((v / max) * 86)) : 2;
+      col.innerHTML = `
+        <span class="chart-val">${v > 0 ? v : ""}</span>
+        <div class="chart-bar${v === max ? " peak" : ""}" style="height:${hPct}%;"></div>
+      `;
+      barsEl.appendChild(col);
+      const lbl = document.createElement("span");
+      lbl.textContent = `${idx + 1}月`;
+      xEl.appendChild(lbl);
+    });
+  }
+
+  document.querySelectorAll("#statsMetricSeg .mac-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      statsMetric = btn.dataset.metric;
+      document.querySelectorAll("#statsMetricSeg .mac-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderStatsChart();
+    });
+  });
+
+  /* ---------------- Settings Pane Switching & Drive Sync ---------------- */
+  function selectSettingsPane(pane) {
+    document.querySelectorAll("#settingsNav .sn-item").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pane === pane);
+    });
+    document.querySelectorAll("#settingsContent .settings-pane").forEach((p) => {
+      p.hidden = p.dataset.pane !== pane;
+    });
+  }
+
+  document.querySelectorAll("#settingsNav .sn-item").forEach((btn) => {
+    btn.addEventListener("click", () => selectSettingsPane(btn.dataset.pane));
+  });
+
+  // Interactive macOS Switches
+  document.querySelectorAll(".mac-switch").forEach((sw) => {
+    sw.addEventListener("click", () => {
+      const next = sw.getAttribute("aria-pressed") !== "true";
+      sw.setAttribute("aria-pressed", String(next));
+      if (sw.id === "driveEnableSwitch") {
+        updateDriveSyncUi();
+        showToast(next ? "已启用 Google Drive 自动云同步" : "已关闭云同步（本地数据全部保留）");
+      }
+    });
+  });
+
+  function updateDriveSyncUi() {
+    const enabled = $("driveEnableSwitch").getAttribute("aria-pressed") === "true";
+    $("driveConnectBtn").hidden = driveConnected;
+    $("driveSyncNowBtn").hidden = !driveConnected;
+    $("drivePauseBtn").hidden = !driveConnected;
+    $("driveSignOutBtn").hidden = !driveConnected;
+    $("driveQuotaBlock").hidden = !driveConnected;
+
+    const chip = $("driveStateChip");
+    const sbDot = $("sidebarSyncDot");
+    if (!driveConnected) {
+      $("driveAvatar").textContent = "?";
+      $("driveAvatar").classList.add("disconnected");
+      $("driveName").textContent = "未连接 Google Drive";
+      $("driveEmail").textContent = "连接后自动在 macOS 与 Windows 间同步书库、批注与时长";
+      chip.textContent = "未连接";
+      chip.className = "status-chip off";
+      sbDot.className = "sync-dot off";
+      $("sidebarSyncTitle").textContent = "云同步未连接";
+      $("sidebarSyncSub").textContent = "点击配置 Google Drive";
+    } else {
+      $("driveAvatar").textContent = "P";
+      $("driveAvatar").classList.remove("disconnected");
+      $("driveName").textContent = "Phoenine";
+      $("driveEmail").textContent = `phoenine@gmail.com · 上次同步：刚刚 · 待上传队列：0 项`;
+      if (!enabled || drivePaused) {
+        chip.textContent = drivePaused ? "已手动暂停" : "已关闭同步";
+        chip.className = "status-chip off";
+        sbDot.className = "sync-dot off";
+        $("sidebarSyncTitle").textContent = chip.textContent;
+        $("sidebarSyncSub").textContent = "仅本地离线阅读";
+      } else {
+        chip.textContent = "已同步";
+        chip.className = "status-chip";
+        sbDot.className = "sync-dot";
+        $("sidebarSyncTitle").textContent = "Google Drive 已同步";
+        $("sidebarSyncSub").textContent = "刚刚 · 142 MB / 15 GB";
+      }
+      $("drivePauseBtn").textContent = drivePaused ? "继续同步" : "暂停同步";
+    }
+  }
+
+  $("driveSyncNowBtn").addEventListener("click", () => {
+    const chip = $("driveStateChip");
+    chip.textContent = "正在同步…";
+    chip.className = "status-chip syncing";
+    $("sidebarSyncDot").className = "sync-dot syncing";
+    setTimeout(() => {
+      updateDriveSyncUi();
+      showToast("Google Drive 增量同步完成 · 0 项冲突待上传");
+    }, 900);
+  });
+  $("drivePauseBtn").addEventListener("click", () => {
+    drivePaused = !drivePaused;
+    updateDriveSyncUi();
+    showToast(drivePaused ? "已手动暂停云同步" : "已恢复云同步");
+  });
+  $("driveSignOutBtn").addEventListener("click", () => {
+    openSheet({
+      title: "断开 Google Drive 并撤销本机授权？",
+      desc: "将清除 macOS 钥匙串中的 OAuth 刷新令牌。本机已下载的所有电子书、批注与阅读记录均完整保留。",
+      actions: [
+        { spacer: true },
+        { label: "取消", run: closeSheet },
+        { label: "断开连接", danger: true, run: () => { driveConnected = false; drivePaused = false; updateDriveSyncUi(); closeSheet(); showToast("已退出 Google Drive 账号"); } }
+      ]
+    });
+  });
+  $("driveConnectBtn").addEventListener("click", () => {
+    showToast("正在通过系统浏览器完成 Google OAuth PKCE 授权…");
+    setTimeout(() => {
+      driveConnected = true;
+      drivePaused = false;
+      updateDriveSyncUi();
+      showToast("Google Drive 连接成功，已完成首次分片校验");
+    }, 750);
+  });
+  $("retireDevBtn").addEventListener("click", () => {
+    const retired = $("retireDevBtn").textContent === "恢复纳入";
+    $("retireDevBtn").textContent = retired ? "标记已停用" : "恢复纳入";
+    showToast(retired ? "已恢复纳入该设备" : "已将 Windows 台式机标记为已停用");
+  });
+  window.dismissDriveNotice = function dismissDriveNotice() {
+    $("driveNoticesGroup").innerHTML = `<div class="mac-row"><div class="mac-row-desc">暂无待处理的同步提示或冲突。</div></div>`;
+  };
+
+  /* ---------------- Immersive Reader Engine ---------------- */
+  window.openBookById = function openBookById(bookId, openPanel = null) {
+    closeAllMenus();
+    activeBookId = bookId;
+    const book = books.find((b) => b.id === bookId) || books[0];
+    $("readerBookTitle").textContent = book.title;
+    macWindow.classList.add("is-reading");
+    readerView.hidden = false;
+
+    if (openPanel === "inspector") {
+      readerState.inspOpen = true;
+      readerState.inspTab = "notes";
+    }
+    renderReader();
+  };
+
+  function renderReader() {
+    const ch = chapters[activeChapterIdx] || chapters[1];
+    readerView.dataset.paper = readerState.paper;
+    $("readerChapterTitle").textContent = ch.title;
+    $("rfLeft").textContent = ch.page + " / 114 页";
+    $("rfCenter").textContent = ch.title;
+    $("rfRight").textContent = ch.pct.toFixed(1) + "%";
+    $("rfProgress").style.width = ch.pct + "%";
+
+    // Typography CSS Vars
+    const page = $("bookPage");
+    const fontMap = { serif: "var(--font-serif)", sans: "var(--font-ui)", kai: "var(--font-kai)" };
+    page.style.setProperty("--reader-font", fontMap[readerState.font]);
+    page.style.setProperty("--reader-size", readerState.size + "px");
+    page.style.setProperty("--reader-lh", String(readerState.lh));
+    page.classList.toggle("spread", readerState.spread);
+
+    page.innerHTML = `<h1>${ch.title}</h1>` + ch.paragraphs.map((p, i) =>
+      `<p class="${readerState.listenOpen && readerState.listenParaIdx === i ? "tts-active" : ""}" data-pidx="${i}">${p}</p>`
+    ).join("");
+
+    // Bind clickable highlights & selectable hints
+    page.querySelectorAll(".hl-span, .selectable-hint").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        selectedTermForBar = el.dataset.term || el.textContent.trim();
+        showHlBarNear(el);
+      });
+    });
+
+    // Drawers
+    $("tocDrawer").classList.toggle("closed", !readerState.tocOpen);
+    $("readerTocBtn").classList.toggle("active", readerState.tocOpen);
+    $("inspectorDrawer").classList.toggle("closed", !readerState.inspOpen);
+    $("readerInspBtn").classList.toggle("active", readerState.inspOpen);
+    $("readerAutoHideBtn").classList.toggle("active", readerState.autoHide);
+    readerView.classList.toggle("chrome-hidden", readerState.autoHide);
+    $("listenDock").hidden = !readerState.listenOpen;
+    $("readerListenBtn").classList.toggle("active", readerState.listenOpen);
+    if (readerState.listenOpen) {
+      const plain = ch.paragraphs[readerState.listenParaIdx]?.replace(/<[^>]+>/g, "") || "";
+      const eng = $("protoMacEngine")?.value || "cosy";
+      $("ldTitle").textContent = eng === "system" ? "系统朗读" : "本机听书";
+      $("ldVoiceTag").textContent = eng === "system"
+        ? $("ttsVoiceSelect").value.split("（")[0] + " · 增强版"
+        : eng === "cosy" ? "CosyVoice 3 · 轻声女声" : "自定义本机 TTS";
+      $("ldQuote").textContent = `正在朗读第 ${readerState.listenParaIdx + 1} / ${ch.paragraphs.length} 段：${plain}`;
+    }
+
+    renderToc();
+    renderInspector();
+    syncTypoControls();
+  }
+
+  function renderToc() {
+    const ul = $("tocList");
+    ul.innerHTML = "";
+    chapters.forEach((c, idx) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<button class="toc-item${c.level === 2 ? " lvl-2" : ""}${idx === activeChapterIdx ? " active" : ""}" type="button">
+        <span>${c.title}</span><span class="toc-page">${c.page}</span>
+      </button>`;
+      li.querySelector("button").addEventListener("click", () => {
+        activeChapterIdx = idx;
+        readerState.listenParaIdx = 0;
+        renderReader();
+      });
+      ul.appendChild(li);
+    });
+  }
+
+  function renderInspector() {
+    document.querySelectorAll("#inspSeg .mac-seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === readerState.inspTab);
+    });
+    const bookAnns = annotations.filter((a) => a.bookId === "book-1");
+    $("readerInspBadge").textContent = String(bookAnns.length);
+    const body = $("inspectorBody");
+    body.innerHTML = "";
+
+    const dotColor = { "1": "#fcd34d", "2": "#6ee7b7", "3": "#60a5fa", "4": "#f472b6", "5": "#c08bff" };
+
+    if (readerState.inspTab === "notes") {
+      bookAnns.forEach((a) => {
+        const card = document.createElement("div");
+        card.className = "insp-card";
+        let extraHtml = "";
+        if (a.conflict) {
+          extraHtml = `
+            <div class="conflict-callout">
+              <div class="conflict-title">⚠ 跨设备笔记冲突（双端并发编辑）</div>
+              <div class="conflict-ver"><b>${a.conflict.localDevice}</b>${a.conflict.localNote}</div>
+              <div class="conflict-ver"><b>${a.conflict.remoteDevice}</b>${a.conflict.remoteNote}</div>
+              <div class="conflict-actions">
+                <button class="mini-act-btn primary" data-resolve="merge" type="button">合并两版</button>
+                <button class="mini-act-btn" data-resolve="local" type="button">保留本机版</button>
+              </div>
+            </div>`;
+        }
+        if (a.pendingRelocation && !a.pendingRelocation.resolved) {
+          extraHtml += `
+            <div class="conflict-callout">
+              <div class="conflict-title">⌖ 待重定位批注</div>
+              <div style="font-size:11.5px;color:var(--fg-secondary);">${a.pendingRelocation.reason}</div>
+              <div class="conflict-actions">
+                <button class="mini-act-btn primary" data-relocate="retry" type="button">重试自动定位</button>
+                <button class="mini-act-btn" data-relocate="manual" type="button">定位到当前页</button>
+              </div>
+            </div>`;
+        }
+
+        card.innerHTML = `
+          <div class="insp-card-head">
+            <span><i class="insp-dot" style="background:${dotColor[a.color] || "#fcd34d"};"></i>${a.chapter}</span>
+            <span>${a.pct}</span>
+          </div>
+          <div>${a.quote}</div>
+          ${a.note && !a.conflict ? `<div class="insp-note">${a.note}</div>` : ""}
+          ${extraHtml}
+        `;
+
+        card.querySelectorAll("[data-resolve]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (btn.dataset.resolve === "merge") {
+              a.note = a.conflict.localNote + "\n" + a.conflict.remoteNote;
+            }
+            delete a.conflict;
+            renderInspector();
+            showToast("跨设备批注冲突已合并并写入新版本分片");
+          });
+        });
+
+        card.querySelectorAll("[data-relocate]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            a.pendingRelocation.resolved = true;
+            renderInspector();
+            showToast("已完成批注重定位，正文高亮已恢复");
+          });
+        });
+
+        body.appendChild(card);
+      });
+    } else if (readerState.inspTab === "bookmarks") {
+      const addWrap = document.createElement("div");
+      addWrap.innerHTML = `<button class="mac-tb-btn primary" style="width:100%;justify-content:center;" id="addBookmarkBtn" type="button">+ 在当前阅读位置添加书签</button>`;
+      addWrap.querySelector("button").addEventListener("click", () => {
+        const ch = chapters[activeChapterIdx];
+        bookmarks.unshift({ id: "bm-" + Date.now(), chapter: ch.title, pct: ch.pct.toFixed(1) + "%", time: "刚刚" });
+        renderInspector();
+        showToast("已添加书签并同步");
+      });
+      body.appendChild(addWrap);
+
+      bookmarks.forEach((bm) => {
+        const card = document.createElement("div");
+        card.className = "insp-card";
+        card.style.cursor = "pointer";
+        card.innerHTML = `
+          <div class="insp-card-head"><span>书签 · ${bm.time}</span><strong>${bm.pct}</strong></div>
+          <div style="font-weight:600;">${bm.chapter}</div>
+        `;
+        body.appendChild(card);
+      });
+    } else {
+      const entry = aiEntries[readerState.aiKey] || aiEntries["默认"];
+      const card = document.createElement("div");
+      card.className = "insp-card";
+      card.innerHTML = `
+        <div class="ai-term-chip">✦ AI 概念精讲 · ${entry.term}</div>
+        <div class="ai-answer">
+          <p>${entry.body.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")}</p>
+          ${readerState.aiExtra ? `<p style="padding-top:8px;border-top:0.5px solid var(--paper-sep);">${readerState.aiExtra.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")}</p>` : ""}
+        </div>
+        <div class="ai-pill-row">
+          <button class="mini-act-btn" id="aiExBtn" type="button">举个例子</button>
+          <button class="mini-act-btn" id="aiDeepBtn" type="button">深入解释</button>
+          <button class="mini-act-btn primary" id="aiSaveBtn" type="button">补充到批注</button>
+        </div>
+      `;
+      card.querySelector("#aiExBtn").addEventListener("click", () => { readerState.aiExtra = entry.example; renderInspector(); });
+      card.querySelector("#aiDeepBtn").addEventListener("click", () => { readerState.aiExtra = entry.deeper; renderInspector(); });
+      card.querySelector("#aiSaveBtn").addEventListener("click", () => {
+        annotations.unshift({
+          id: "hl-" + Date.now(), bookId: "book-1", chapter: chapters[activeChapterIdx].title,
+          pct: chapters[activeChapterIdx].pct + "%", color: "3", fav: false, time: "刚刚",
+          quote: entry.term, note: "AI 精讲：" + entry.body.replace(/\*\*/g, "")
+        });
+        readerState.inspTab = "notes";
+        renderInspector();
+        showToast("已将 AI 精讲补充到当前书批注");
+      });
+      body.appendChild(card);
+    }
+  }
+
+  /* Reader Controls */
+  $("readerBackBtn").addEventListener("click", () => {
+    readerState.listenOpen = false;
+    switchView(currentView === "home" || currentView === "books" ? currentView : "home");
+  });
+  $("readerTocBtn").addEventListener("click", () => { readerState.tocOpen = !readerState.tocOpen; renderReader(); });
+  $("tocCloseBtn").addEventListener("click", () => { readerState.tocOpen = false; renderReader(); });
+  $("readerInspBtn").addEventListener("click", () => { readerState.inspOpen = !readerState.inspOpen; renderReader(); });
+  $("inspCloseBtn").addEventListener("click", () => { readerState.inspOpen = false; renderReader(); });
+  $("readerAiQuickBtn").addEventListener("click", () => {
+    readerState.inspOpen = true;
+    readerState.inspTab = "ai";
+    renderReader();
+  });
+  $("readerAutoHideBtn").addEventListener("click", () => {
+    readerState.autoHide = !readerState.autoHide;
+    renderReader();
+    showToast(readerState.autoHide ? "已开启沉浸顶栏自动隐藏（鼠标移至顶部唤出）" : "已固定显示阅读顶栏");
+  });
+  $("readerHoverZone").addEventListener("mouseenter", () => readerView.classList.add("chrome-reveal"));
+  $("readerBar").addEventListener("mouseleave", () => {
+    if (readerState.autoHide && $("typoPopover").hidden) readerView.classList.remove("chrome-reveal");
+  });
+
+  document.querySelectorAll("#inspSeg .mac-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      readerState.inspTab = btn.dataset.tab;
+      renderInspector();
+    });
+  });
+
+  $("prevChapterBtn").addEventListener("click", () => {
+    if (activeChapterIdx > 0) { activeChapterIdx--; renderReader(); }
+  });
+  $("nextChapterBtn").addEventListener("click", () => {
+    if (activeChapterIdx < chapters.length - 1) { activeChapterIdx++; renderReader(); }
+  });
+
+  /* Typography Popover */
+  function syncTypoControls() {
+    const names = { light: "暖白纸面", sepia: "羊皮纸", sage: "护眼绿", dark: "深夜石墨" };
+    $("tpThemeLabel").textContent = names[readerState.paper];
+    $("fsValueLabel").textContent = readerState.size + " px";
+    $("popFontSelect").value = readerState.font;
+    $("setPaperSelect").value = readerState.paper;
+    $("setFontSelect").value = readerState.font;
+    document.querySelectorAll("#paperSwatches .paper-swatch").forEach((s) => {
+      s.classList.toggle("active", s.dataset.paper === readerState.paper);
+    });
+    document.querySelectorAll("#popLhSeg .mac-seg-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.lh) === readerState.lh);
+    });
+    document.querySelectorAll("#popSpreadSeg .mac-seg-btn, #setSpreadSeg .mac-seg-btn").forEach((b) => {
+      b.classList.toggle("active", (b.dataset.spread === "true") === readerState.spread);
+    });
+  }
+
+  $("readerTypoBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = $("typoPopover");
+    const opening = pop.hidden;
+    closeAllMenus();
+    pop.hidden = !opening;
+    $("readerTypoBtn").classList.toggle("active", !pop.hidden);
+  });
+
+  document.querySelectorAll("#paperSwatches .paper-swatch").forEach((sw) => {
+    sw.addEventListener("click", () => { readerState.paper = sw.dataset.paper; renderReader(); });
+  });
+  $("fsMinusBtn").addEventListener("click", () => { readerState.size = Math.max(14, readerState.size - 1); renderReader(); });
+  $("fsPlusBtn").addEventListener("click", () => { readerState.size = Math.min(24, readerState.size + 1); renderReader(); });
+  $("popFontSelect").addEventListener("change", (e) => { readerState.font = e.target.value; renderReader(); });
+  $("setPaperSelect").addEventListener("change", (e) => { readerState.paper = e.target.value; renderReader(); });
+  $("setFontSelect").addEventListener("change", (e) => { readerState.font = e.target.value; renderReader(); });
+  document.querySelectorAll("#popLhSeg .mac-seg-btn").forEach((b) => {
+    b.addEventListener("click", () => { readerState.lh = Number(b.dataset.lh); renderReader(); });
+  });
+  document.querySelectorAll("#popSpreadSeg .mac-seg-btn, #setSpreadSeg .mac-seg-btn").forEach((b) => {
+    b.addEventListener("click", () => { readerState.spread = b.dataset.spread === "true"; renderReader(); });
+  });
+
+  /* Floating Highlight Bar & Native Selection */
+  function showHlBarNear(targetEl) {
+    const bar = $("hlFloatingBar");
+    const winRect = macWindow.getBoundingClientRect();
+    const r = targetEl.getBoundingClientRect();
+    bar.hidden = false;
+    const bw = bar.offsetWidth || 320;
+    const left = Math.max(bw / 2 + 12, Math.min(r.left - winRect.left + r.width / 2, winRect.width - bw / 2 - 12));
+    const top = Math.max(96, r.top - winRect.top - 10);
+    bar.style.left = left + "px";
+    bar.style.top = top + "px";
+  }
+
+  $("readerCanvas").addEventListener("mouseup", () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = sel.toString().trim();
+    if (text.length < 2) return;
+    selectedTermForBar = text.slice(0, 60);
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (rect.width > 0) showHlBarNear({ getBoundingClientRect: () => rect });
+  });
+
+  document.querySelectorAll("#hlFloatingBar .hl-color-dot").forEach((dot) => {
+    dot.addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("hlFloatingBar").hidden = true;
+      showToast(`已应用高亮颜色并写入本机分片`);
+    });
+  });
+
+  $("hlActNote").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("hlFloatingBar").hidden = true;
+    openSheet({
+      title: "添加批注笔记",
+      desc: `摘录：「${selectedTermForBar.slice(0, 48)}${selectedTermForBar.length > 48 ? "…" : ""}」`,
+      bodyHtml: `<textarea id="sheetNoteInput" class="mac-input" style="width:100%;height:96px;padding:8px 10px;resize:vertical;" placeholder="支持 Markdown · ⌘Enter 保存"></textarea>`,
+      actions: [
+        { spacer: true },
+        { label: "取消", run: closeSheet },
+        {
+          label: "保存批注", primary: true, run: () => {
+            const note = $("sheetNoteInput").value.trim();
+            annotations.unshift({
+              id: "hl-" + Date.now(), bookId: "book-1", chapter: chapters[activeChapterIdx].title,
+              pct: chapters[activeChapterIdx].pct + "%", color: "1", fav: false, time: "刚刚",
+              quote: selectedTermForBar, note
+            });
+            readerState.inspOpen = true;
+            readerState.inspTab = "notes";
+            renderInspector();
+            closeSheet();
+            showToast("批注已保存并加入同步队列");
+          }
+        }
+      ]
+    });
+    setTimeout(() => $("sheetNoteInput")?.focus(), 20);
+  });
+
+  $("hlActDict").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("hlFloatingBar").hidden = true;
+    const term = selectedTermForBar.length <= 8 ? selectedTermForBar : "循序渐进";
+    $("dictWord").textContent = term;
+    $("dictPopover").hidden = false;
+  });
+  $("dictCloseBtn").addEventListener("click", () => { $("dictPopover").hidden = true; });
+  $("dictToAiBtn").addEventListener("click", () => {
+    $("dictPopover").hidden = true;
+    readerState.aiKey = aiEntries[$("dictWord").textContent] ? $("dictWord").textContent : "循序渐进";
+    readerState.aiExtra = "";
+    readerState.inspOpen = true;
+    readerState.inspTab = "ai";
+    renderReader();
+  });
+  $("dictSaveNoteBtn").addEventListener("click", () => {
+    $("dictPopover").hidden = true;
+    showToast(`已将「${$("dictWord").textContent}」词典释义补充到批注`);
+  });
+
+  $("hlActAi").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("hlFloatingBar").hidden = true;
+    readerState.aiKey = aiEntries[selectedTermForBar] ? selectedTermForBar : "默认";
+    readerState.aiExtra = "";
+    readerState.inspOpen = true;
+    readerState.inspTab = "ai";
+    renderReader();
+  });
+
+  $("hlActListen").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("hlFloatingBar").hidden = true;
+    readerState.listenOpen = true;
+    readerState.listenPlaying = true;
+    renderReader();
+  });
+
+  /* macOS System Speech Mini Player */
+  $("readerListenBtn").addEventListener("click", () => {
+    readerState.listenOpen = !readerState.listenOpen;
+    renderReader();
+  });
+  $("listenCloseBtn").addEventListener("click", () => {
+    readerState.listenOpen = false;
+    renderReader();
+  });
+  $("ldPlayBtn").addEventListener("click", () => {
+    readerState.listenPlaying = !readerState.listenPlaying;
+    $("ldPlayIcon").innerHTML = readerState.listenPlaying
+      ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
+      : `<polygon points="7,5 19,12 7,19"/>`;
+  });
+  $("ldPrevBtn").addEventListener("click", () => {
+    const len = chapters[activeChapterIdx].paragraphs.length;
+    readerState.listenParaIdx = (readerState.listenParaIdx - 1 + len) % len;
+    renderReader();
+  });
+  $("ldNextBtn").addEventListener("click", () => {
+    const len = chapters[activeChapterIdx].paragraphs.length;
+    readerState.listenParaIdx = (readerState.listenParaIdx + 1) % len;
+    renderReader();
+  });
+
+  /* ---------------- Migration Overlay Demo ---------------- */
+  let migTimer = null;
+  function toggleMigrationPreview(forceState = null) {
+    const overlay = $("migrationOverlay");
+    const show = forceState !== null ? forceState : overlay.hidden;
+    overlay.hidden = !show;
+    $("demoMigrationBtn").classList.toggle("active", show);
+    clearInterval(migTimer);
+    if (!show) return;
+
+    const steps = [
+      { pct: 18, phase: "正在检查 v1 书库并创建完整备份至 backups/…" },
+      { pct: 46, phase: "正在迁移电子书文件与计算章节指纹（4 / 8）…" },
+      { pct: 78, phase: "正在写入 v2 设备分片与书签锚点（7 / 8）…" },
+      { pct: 100, phase: "升级完成！已切换至 v2 跨设备同步书库。" }
+    ];
+    let i = 0;
+    const apply = () => {
+      $("migBarFill").style.width = steps[i].pct + "%";
+      $("migPhase").textContent = steps[i].phase;
+    };
+    apply();
+    migTimer = setInterval(() => {
+      i = (i + 1) % steps.length;
+      apply();
+    }, 1500);
+  }
+
+  $("demoMigrationBtn").addEventListener("click", () => toggleMigrationPreview());
+  $("closeMigrationDemoBtn").addEventListener("click", () => toggleMigrationPreview(false));
+
+  /* ---------------- Global Click Dismiss & Shortcuts ---------------- */
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!macMenu.hidden && !macMenu.contains(t) && !t.closest("#tbSortBtn")) macMenu.hidden = true;
+    if (!$("typoPopover").hidden && !$("typoPopover").contains(t) && !t.closest("#readerTypoBtn")) {
+      $("typoPopover").hidden = true;
+      $("readerTypoBtn").classList.remove("active");
+    }
+    if (!$("hlFloatingBar").hidden && !$("hlFloatingBar").contains(t) && !t.closest(".hl-span, .selectable-hint")) {
+      $("hlFloatingBar").hidden = true;
+    }
+    if (!$("dictPopover").hidden && !$("dictPopover").contains(t) && !t.closest("#hlActDict")) {
+      $("dictPopover").hidden = true;
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!$("migrationOverlay").hidden) { toggleMigrationPreview(false); return; }
+      if (!$("sheetScrim").hidden) { closeSheet(); return; }
+      if (!$("typoPopover").hidden || !$("hlFloatingBar").hidden || !$("dictPopover").hidden || !macMenu.hidden) {
+        closeAllMenus();
+        return;
+      }
+      if (!readerView.hidden) { $("readerBackBtn").click(); }
+    }
+    if (e.metaKey && e.altKey && e.code === "KeyS") {
+      e.preventDefault();
+      toggleSidebar();
+    }
+    if (e.metaKey && e.key === ",") {
+      e.preventDefault();
+      switchView("settings");
+    }
+  });
+
+  /* ---------------- 3-Engine Mac Listening Settings Demo ---------------- */
+  function syncProtoListeningEngine() {
+    const eng = $("protoMacEngine").value;
+    const isSys = eng === "system";
+    const isCosy = eng === "cosy";
+    $("protoSystemVoiceRow").hidden = !isSys;
+    $("protoSpeechServiceGroup").hidden = isSys;
+    $("protoQueueGroup").hidden = isSys;
+    $("protoProjectRow").hidden = !isCosy;
+    $("protoSpeechCheckBtn").hidden = isSys;
+    $("protoMacEngineHint").textContent = isSys
+      ? "使用已安装的系统声音，无需运行模型。"
+      : isCosy ? "使用本机 MLX 服务与已调好的轻声女声。" : "连接兼容 OpenAI 语音合成格式的本机服务。";
+    $("protoSpeechModelHint").textContent = isCosy ? "使用工程内的 CosyVoice3 模型。" : "可手动输入，或检测连接后从列表选择。";
+    $("protoSpeechVoiceHint").textContent = isCosy ? "沿用本地工程的参考录音与语速。" : "填写服务支持的音色 ID。";
+    for (const [id, cosyVal, customVal] of [
+      ["protoSpeechBase", "http://127.0.0.1:7861/v1", "http://127.0.0.1:8880/v1"],
+      ["protoSpeechModel", "cosyvoice3-soft", "kokoro-v1"],
+      ["protoSpeechVoice", "轻声女声 · soft", "zf_xiaobei"]
+    ]) {
+      const inp = $(id);
+      inp.readOnly = isCosy;
+      inp.value = isCosy ? cosyVal : customVal;
+      inp.style.textAlign = isCosy ? "right" : "left";
+      inp.style.background = isCosy ? "transparent" : "";
+      inp.style.borderColor = isCosy ? "transparent" : "";
+    }
+    $("protoSpeechStatus").textContent = isSys ? "用一段短句试听当前系统声音。" : isCosy ? "已连接 · 轻声女声" : "可检测连接或直接试听。";
+  }
+  $("protoMacEngine").addEventListener("change", syncProtoListeningEngine);
+  $("protoSpeechRate").addEventListener("change", () => { $("ldSpeed").value = $("protoSpeechRate").value; });
+  $("ldSpeed").addEventListener("change", () => { $("protoSpeechRate").value = $("ldSpeed").value; });
+  $("protoSpeechCheckBtn").addEventListener("click", () => {
+    $("protoSpeechStatus").textContent = "正在检测本机服务…";
+    setTimeout(() => {
+      $("protoSpeechStatus").textContent = $("protoMacEngine").value === "cosy"
+        ? "已连接 · 轻声女声（cosyvoice3-soft）"
+        : "已连接，找到 3 个本机模型。请试听确认音色。";
+    }, 450);
+  });
+  let protoPreviewing = false;
+  $("protoSpeechPreviewBtn").addEventListener("click", () => {
+    protoPreviewing = !protoPreviewing;
+    $("protoSpeechPreviewBtn").textContent = protoPreviewing ? "停止试听" : "试听";
+    $("protoSpeechStatus").textContent = protoPreviewing ? "正在试听：傍晚，雨刚停，巷口的石板还泛着水光…" : "已停止试听。";
+  });
+  $("protoForgetBtn").addEventListener("click", () => {
+    $("protoForgetBtn").hidden = true;
+    $("protoProjectBtn").textContent = "选择工程并启动";
+    $("protoProjectHint").textContent = "选择可信的 mlx-audio-plus 目录，授权运行语音脚本。";
+    showToast("已取消按需启动授权");
+  });
+  $("protoProjectBtn").addEventListener("click", () => {
+    $("protoForgetBtn").hidden = false;
+    $("protoProjectBtn").textContent = "更换工程";
+    $("protoProjectHint").textContent = "已授权按需启动 · ~/mlx-audio-plus";
+    showToast("已授权并启动 CosyVoice 3 · MLX 服务");
+  });
+  $("protoClearCacheBtn").addEventListener("click", () => {
+    $("protoCacheSize").textContent = "已用 0.0 MB，最多 256 MB，自动清理较早的音频。";
+    showToast("已清理 local-speech-v1 音频缓存");
+  });
+
+  /* ---------------- Boot ---------------- */
+  renderShelf();
+  renderStatsChart();
+  updateDriveSyncUi();
+  syncProtoListeningEngine();
+
+  // Optional hash deep-link for quick previewing specific screens
+  const h = (location.hash || "").replace("#", "");
+  if (h === "books-dark") { setAppearance("dark"); switchView("books"); }
+  else if (h === "reader") {
+    openBookById("book-1", "inspector");
+    readerState.tocOpen = true;
+    readerState.listenOpen = true;
+    renderReader();
+    $("typoPopover").hidden = false;
+    $("readerTypoBtn").classList.add("active");
+  }
+  else if (h === "settings-sync") {
+    switchView("settings", { pane: "sync" });
+    $("byoDetails").open = true;
+  }
+  else if (h === "migration") { toggleMigrationPreview(true); }
+})();
+</script>
+</body>
+</html>

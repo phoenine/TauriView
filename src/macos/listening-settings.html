@@ -1,23 +1,25 @@
 <p class="sp-note">从当前段落或选中文字开始听，按书保存位置。正文只发往本机所选的语音引擎。</p>
-<div class="sp-row">
-  <div class="sp-text">
-    <label class="sp-label" for="macEngine">语音引擎</label>
-    <div class="sp-desc" id="macEngineHint"></div>
+<div class="sp-group">
+  <div class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macEngine">语音引擎</label>
+      <div class="sp-desc" id="macEngineHint"></div>
+    </div>
+    <select id="macEngine" class="sp-select">
+      <option value="cosy">CosyVoice 3 · MLX</option>
+      <option value="system">macOS 系统语音</option>
+      <option value="custom">自定义本机 TTS</option>
+    </select>
   </div>
-  <select id="macEngine" class="sp-select">
-    <option value="cosy">CosyVoice 3 · MLX</option>
-    <option value="system">macOS 系统语音</option>
-    <option value="custom">自定义本机 TTS</option>
-  </select>
-</div>
-<div id="macSystemVoice" class="sp-row">
-  <div class="sp-text">
-    <label class="sp-label" for="setTtsVoice">音色</label>
-    <div class="sp-desc">可在 macOS 系统设置中添加本机声音。</div>
+  <div id="macSystemVoice" class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="setTtsVoice">音色</label>
+      <div class="sp-desc">可在 macOS 系统设置中添加本机声音。</div>
+    </div>
+    <select id="setTtsVoice" class="sp-select"></select>
   </div>
-  <select id="setTtsVoice" class="sp-select"></select>
 </div>
-<div id="macSpeechService" hidden>
+<div id="macSpeechService" class="sp-group" hidden>
   <div class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macSpeechBase">接口地址</label>
@@ -51,24 +53,26 @@
     </div>
   </div>
 </div>
-<div class="sp-row">
-  <div class="sp-text">
-    <label class="sp-label" for="macSpeechRate">朗读速度</label>
-    <div class="sp-desc">1× 保留音色原有的语速。</div>
+<div class="sp-group">
+  <div class="sp-row">
+    <div class="sp-text">
+      <label class="sp-label" for="macSpeechRate">朗读速度</label>
+      <div class="sp-desc">1× 保留音色原有的语速。</div>
+    </div>
+    <select id="macSpeechRate" class="sp-select"></select>
   </div>
-  <select id="macSpeechRate" class="sp-select"></select>
+  <div class="sp-row">
+    <div class="sp-text">
+      <div class="sp-label">试听</div>
+      <div class="sp-desc" role="status" id="macSpeechStatus"></div>
+    </div>
+    <div class="mac-speech-actions">
+      <button class="sp-btn" type="button" id="macSpeechCheck">检测连接</button>
+      <button class="sp-btn" type="button" id="macSpeechPreview">试听</button>
+    </div>
+  </div>
 </div>
-<div class="sp-row">
-  <div class="sp-text">
-    <div class="sp-label">试听</div>
-    <div class="sp-desc" role="status" id="macSpeechStatus"></div>
-  </div>
-  <div class="mac-speech-actions">
-    <button class="sp-btn" type="button" id="macSpeechCheck">检测连接</button>
-    <button class="sp-btn" type="button" id="macSpeechPreview">试听</button>
-  </div>
-</div>
-<div id="macQueueSettings" hidden>
+<div id="macQueueSettings" class="sp-group" hidden>
   <div class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macPreload">音频预加载</label>
