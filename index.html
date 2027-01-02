@@ -873,8 +873,10 @@
       <button class="hl-dot" data-color="4" style="--c:#ff8ab4" title="粉色高亮"></button>
       <button class="hl-dot" data-color="5" style="--c:#c08bff" title="紫色高亮"></button>
       <span class="hl-sep"></span>
-      <button id="hlNote" class="hl-icon-btn" title="添加批注">
-        <svg viewBox="0 0 24 24"><path d="M4 17.2 15.3 5.9a2 2 0 0 1 2.8 0l.9.9a2 2 0 0 1 0 2.8L7.7 20.9 4 21z"/></svg>
+      <button id="hlNote" class="hl-icon-btn" type="button" title="添加批注">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17.2 15.3 5.9a2 2 0 0 1 2.8 0l.9.9a2 2 0 0 1 0 2.8L7.7 20.9 4 21z"/></svg>
+        <span id="hlNoteLabel">添加批注</span>
+        <span id="hlNoteDot" class="hl-note-dot" hidden></span>
       </button>
       <button id="hlDictionary" class="hl-icon-btn" type="button" title="词典" aria-label="词典">
         <svg viewBox="0 0 24 24"><path d="M4 4h7v16H4zm9 0h7v16h-7zM6 7v2h3V7zm9 0v2h3V7z"/></svg>
@@ -908,11 +910,6 @@
       </div>
     </aside>
 
-    <aside id="notePreview" class="note-preview" aria-label="批注预览" hidden>
-      <div class="note-preview-head"><strong>批注</strong><span class="note-preview-hint">点击编辑</span></div>
-      <div id="notePreviewText" class="note-preview-text"></div>
-    </aside>
-
     <!-- 编辑书名 -->
     <div id="renameWrap" class="rename-wrap" hidden>
       <div id="renameBox" class="rename-box">
@@ -924,19 +921,6 @@
         <button id="renameCancel" class="btn">取消</button>
         <button id="renameSave" class="btn accent">保存</button>
       </div>
-      </div>
-    </div>
-
-    <!-- 笔记编辑框 -->
-    <div id="noteBox" class="note-box" hidden>
-      <div class="note-quote" id="noteQuote"></div>
-      <textarea id="noteInput" placeholder="写点什么…" aria-label="笔记内容" aria-describedby="noteMarkdownHint"></textarea>
-      <div id="noteMarkdownHint" class="note-markdown-hint">支持 Markdown：**加粗**、*斜体*、- 列表、1. 编号 · Ctrl+Enter 保存</div>
-      <div class="note-actions">
-        <button id="noteDelete" class="btn danger">删除</button>
-        <span class="spacer"></span>
-        <button id="noteCancel" class="btn">取消</button>
-        <button id="noteSave" class="btn accent">保存</button>
       </div>
     </div>
 

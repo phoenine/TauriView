@@ -98,6 +98,7 @@ import {
   annOnSelect,
   annOnClick,
   annOnHover,
+  annEditInline,
   annHideBar,
   annOpen,
   annClosePanel,
@@ -1678,6 +1679,7 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
         allowCrossChapter,
         onSelect: (selection) => { if (active()) { noteReadingActivity(); annOnSelect(selection); } },
         onHighlightClick: (highlightId) => { if (active()) { noteReadingActivity(); annOnClick(highlightId); } },
+        onHighlightDoubleClick: (id) => { if (active()) { noteReadingActivity(); annEditInline(id); } },
         onHighlightHover: (hit) => { if (active()) annOnHover(hit); },
         onDeselect: () => { if (active()) annHideBar(); },
         onSurfaceClick: () => { if (active()) { noteReadingActivity(); closeReaderPopups(); } },
@@ -2763,7 +2765,7 @@ async function boot(): Promise<void> {
   $<HTMLElement>("#annBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     if (annPanelVisible() && annCurrentFilter() !== "bm") {
-      $<HTMLElement>("#annPanel").hidden = true;
+      annClosePanel();
     } else {
       annOpen("all");
     }
@@ -2771,7 +2773,7 @@ async function boot(): Promise<void> {
   $<HTMLElement>("#bmBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     if (annPanelVisible() && annCurrentFilter() === "bm") {
-      $<HTMLElement>("#annPanel").hidden = true;
+      annClosePanel();
     } else {
       annOpen("bm");
     }

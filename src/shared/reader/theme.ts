@@ -77,6 +77,46 @@ export const HIGHLIGHT_COLORS: Record<string, string> = {
   "5": "#c08bff", // 紫
 };
 
+/** 有批注高亮的同色下划线与边栏左杠（浅色纸面 / 深色纸面） */
+export const HIGHLIGHT_UNDERLINE_COLORS: Record<"light" | "dark", Record<string, string>> = {
+  light: {
+    "1": "#C6922B",
+    "2": "#4A8B57",
+    "3": "#4A7EB8",
+    "4": "#B85A7A",
+    "5": "#7D5FA8",
+  },
+  dark: {
+    "1": "#D8A846",
+    "2": "#63AA71",
+    "3": "#6398D4",
+    "4": "#D47797",
+    "5": "#9F82C8",
+  },
+};
+
+/** 同步冲突高亮的琥珀虚线底线 */
+export const HIGHLIGHT_CONFLICT_COLORS: Record<"light" | "dark", string> = {
+  light: "#D97706",
+  dark: "#FF9F0A",
+};
+
+export function highlightUnderlineColor(color: string | undefined, theme: ReaderTheme): string {
+  const palette = HIGHLIGHT_UNDERLINE_COLORS[theme === "dark" ? "dark" : "light"];
+  return palette[color ?? "1"] ?? palette["1"];
+}
+
+export function highlightConflictColor(theme: ReaderTheme): string {
+  return HIGHLIGHT_CONFLICT_COLORS[theme === "dark" ? "dark" : "light"];
+}
+
+/** 有批注（含 AI / 词典补充与同步冲突版本）才显示同色底线 */
+export function highlightHasNote(h: Highlight): boolean {
+  if (h.note?.trim()) return true;
+  if (h.sync?.conflict) return true;
+  return Boolean(h.sync?.noteVersions?.some((version) => version.note?.trim()));
+}
+
 export interface EpubPagination {
   signature: string;
   perSpine: number[];
@@ -106,7 +146,7 @@ export interface EpubLocateInfo {
 export interface HighlightClickHit {
   id: string;
   rect?: { left: number; top: number; width: number; height: number };
-  /** true = 点击批注小图标，直接进入笔记编辑框 */
+  /** true = 直接进入右侧「标注与笔记」侧栏内联编辑 */
   openNote?: boolean;
   loadPassage?: ReadingAnchor["loadPassage"];
   loadContext?: ReadingAnchor["loadContext"];
@@ -139,8 +179,10 @@ export interface EpubOptions {
   singleColumn?: boolean;
   /** 用户选中文本，弹出工具栏；rect 为应用坐标系 */
   onSelect?(sel: Pick<ReadingAnchor, "cfi" | "text" | "passage" | "loadPassage" | "loadContext"> & { rect: { left: number; top: number; width: number; height: number }; anchor?: Anchor }): void;
-  /** 点击某条已有高亮（默认弹出操作条，点批注图标时直接开编辑框） */
+  /** 点击某条已有高亮（弹出操作条） */
   onHighlightClick?(hit: HighlightClickHit): void;
+  /** 双击某条已有高亮（快捷进入右侧「标注与笔记」内联编辑） */
+  onHighlightDoubleClick?(id: string): void;
   /** 悬停高亮；坐标统一为应用视口坐标，null 表示移出。 */
   onHighlightHover?(hit: { id: string; rect: { left: number; top: number; width: number; height: number } } | null): void;
   /** 选区被清掉 / 在正文里点了别处：收起浮动色板 */
@@ -175,6 +217,8 @@ export interface EpubHandle {
   /** 添加/更新一条高亮的渲染 */
   addHighlight(h: Highlight): void;
   removeHighlight(h: Highlight): void;
+  /** 悬停同步：仅加深正文中对应高亮的填充与底线（不弹任何浮层） */
+  setHighlightHover?(id: string | null): void;
   /** 跳到某个 CFI（高亮定位） */
   display(cfi: string): void;
   /** 脚注跳转后能否回到正文 */

@@ -30,6 +30,7 @@ import { initDictionary, openDictionary, closeDictionary, type DictionarySnapsho
 export interface AnnHandle {
   addHighlight(h: Highlight): void;
   removeHighlight(h: Highlight): void;
+  setHighlightHover?(id: string | null): void;
   display(cfi: string): void;
   currentLabel(): string;
   cfi(): string;
@@ -56,58 +57,34 @@ type Filter = "all" | "hl" | "note" | "bm";
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
 const hlBar = $<HTMLElement>("#hlBar");
-const noteBox = $<HTMLElement>("#noteBox");
-const noteQuote = $<HTMLElement>("#noteQuote");
-const noteInput = $<HTMLTextAreaElement>("#noteInput");
-const notePreview = $<HTMLElement>("#notePreview");
-const notePreviewText = $<HTMLElement>("#notePreviewText");
-let previewId: string | null = null;
-let previewShowTimer: number | undefined;
-let previewHideTimer: number | undefined;
+let hoverId: string | null = null;
 
-function hidePreview(): void {
-  window.clearTimeout(previewShowTimer);
-  window.clearTimeout(previewHideTimer);
-  previewShowTimer = previewHideTimer = undefined;
-  previewId = null;
-  notePreview.hidden = true;
+function isNoteHighlight(h: Highlight): boolean {
+  return Boolean(h.note?.trim()) || h.sync?.conflict?.kind === "note-diverged"
+    || Boolean(h.sync?.noteVersions?.some((version) => version.note?.trim()));
 }
 
-function leavePreview(): void {
-  window.clearTimeout(previewShowTimer);
-  previewShowTimer = undefined;
-  if (notePreview.matches(":hover") || notePreview.contains(document.activeElement)) return;
-  if (previewHideTimer === undefined) previewHideTimer = window.setTimeout(hidePreview, 200);
-}
-
-/** 悬停只预览已有备注；留出短延时，避免经过高亮时打断阅读。 */
-export function annOnHover(hit: { id: string; rect: { left: number; top: number; width: number; height: number } } | null): void {
-  const h = hit ? highlights.find((item) => item.id === hit.id) : undefined;
-  const note = h?.note;
-  if (!hit || !h || !note?.trim() || !noteBox.hidden || !hlBar.hidden) {
-    leavePreview();
-    return;
+function editorInitialNote(h: Highlight): string {
+  if (h.sync?.conflict) {
+    return (h.sync.noteVersions ?? []).map((version) => version.note ?? "")
+      .filter((note) => note.trim().length > 0).join("\n\n");
   }
-  const rect = hit.rect;
-  window.clearTimeout(previewHideTimer);
-  previewHideTimer = undefined;
-  if (previewId === h.id && (previewShowTimer !== undefined || !notePreview.hidden)) return;
-  hidePreview();
-  previewId = h.id;
-  previewShowTimer = window.setTimeout(() => {
-    previewShowTimer = undefined;
-    if (previewId !== h.id || !noteBox.hidden || !hlBar.hidden) return;
-    renderNoteMarkdown(notePreviewText, note);
-    notePreview.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
-    notePreview.hidden = false;
-    const width = notePreview.offsetWidth;
-    const height = notePreview.offsetHeight;
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-    const below = rect.top + rect.height + 8;
-    const top = below + height <= window.innerHeight - 12 ? below : rect.top - height - 8;
-    notePreview.style.left = `${left}px`;
-    notePreview.style.top = `${Math.max(12, Math.min(top, window.innerHeight - height - 12))}px`;
-  }, 300);
+  return h.note ?? "";
+}
+
+function applyHover(id: string | null): void {
+  if (hoverId === id) return;
+  hoverId = id;
+  ctx?.handle()?.setHighlightHover?.(id);
+  if (panel.hidden) return;
+  for (const row of Array.from(list.querySelectorAll<HTMLElement>(".mark-row"))) {
+    row.classList.toggle("is-hover-linked", Boolean(id && row.dataset.id === id));
+  }
+}
+
+/** 悬停高亮只做正文加深与侧栏卡片联动，绝不在正文上弹出遮挡浮层。 */
+export function annOnHover(hit: { id: string; rect: { left: number; top: number; width: number; height: number } } | null): void {
+  applyHover(hit?.id ?? null);
 }
 const panel = $<HTMLElement>("#annPanel");
 const list = $<HTMLElement>("#annList");
@@ -173,7 +150,6 @@ export async function annLoadFor(id: string): Promise<Highlight[]> {
 
 export function annClear(): void {
   ++loadVersion;
-  hidePreview();
   closeReadingAi();
   closeDictionary();
   bookId = null;
@@ -182,8 +158,8 @@ export function annClear(): void {
   pending = null;
   activeHighlightId = null;
   editing = null;
+  hoverId = null;
   hideBar();
-  hideNote();
   panel.hidden = true;
   filterMenu.hidden = true;
   renderCount();
@@ -199,6 +175,7 @@ export function annOpen(next?: Filter): void {
   if (next) filter = next;
   scope = filter === "bm" ? "bm" : "marks";
   if (scope === "marks") favOnly = false;
+  editing = null;
   filterLabel.textContent = FILTER_TEXT[filter];
   syncFilterMenu();
   ctx?.onPanelOpen?.();
@@ -210,18 +187,22 @@ export function annOpen(next?: Filter): void {
 export function annClosePanel(): void {
   panel.hidden = true;
   filterMenu.hidden = true;
+  editing = null;
+}
+
+/** 从正文双击高亮或 hlBar「编辑批注」进入右侧边栏原地编辑（不遮挡正文） */
+export function annEditInline(id: string): void {
+  const h = highlights.find((item) => item.id === id);
+  if (h) startInlineEdit(h);
 }
 
 /** 自动关闭阅读内所有标注/查词/AI 浮层与弹窗（点击正文或切页时调用） */
 export function annDismissPopups(): void {
   hideBar();
-  hidePreview();
-  if (!noteBox.hidden) {
-    hideNote();
-    editing = null;
-  }
+  editing = null;
   panel.hidden = true;
   filterMenu.hidden = true;
+  ctx?.handle()?.setHighlightHover?.(null);
   closeReadingAi();
   closeDictionary();
 }
@@ -237,7 +218,12 @@ function showBarAt(rect: { left: number; top: number; width: number; height: num
 
   const existing = isExisting ? highlights.find((x) => x.id === activeHighlightId) : undefined;
   const noteBtn = document.getElementById("hlNote");
-  if (noteBtn) noteBtn.title = existing?.note ? "编辑批注" : "添加批注";
+  const hasNote = Boolean(existing && isNoteHighlight(existing));
+  if (noteBtn) noteBtn.title = hasNote ? "编辑批注" : "添加批注";
+  const noteLabel = document.getElementById("hlNoteLabel");
+  if (noteLabel) noteLabel.textContent = hasNote ? "编辑批注" : "添加批注";
+  const noteDot = document.getElementById("hlNoteDot");
+  if (noteDot) noteDot.hidden = !hasNote;
 
   hlBar.querySelectorAll<HTMLButtonElement>(".hl-dot").forEach((dot) => {
     dot.classList.toggle("active", Boolean(currentColor && dot.dataset.color === currentColor));
@@ -253,7 +239,6 @@ function showBarAt(rect: { left: number; top: number; width: number; height: num
 
 export function annOnSelect(sel: PendingSelection & { rect: { left: number; top: number; width: number; height: number } }): void {
   if (!sel.cfi || !sel.text) return;
-  hidePreview();
   pending = { cfi: sel.cfi, text: sel.text, passage: sel.passage, loadPassage: sel.loadPassage, loadContext: sel.loadContext, anchor: sel.anchor };
   activeHighlightId = null;
   editing = null;
@@ -265,14 +250,15 @@ export function annOnClick(hit: string | HighlightClickHit): void {
   const h = highlights.find((x) => x.id === payload.id);
   if (!h) return;
   if (payload.openNote || !payload.rect) {
-    openNote(h);
+    startInlineEdit(h);
     return;
   }
-  hidePreview();
   closeReadingAi();
   closeDictionary();
-  if (!noteBox.hidden) hideNote();
-  editing = null;
+  if (editing !== null) {
+    editing = null;
+    if (!panel.hidden) render();
+  }
   activeHighlightId = h.id;
   pending = {
     cfi: h.cfi,
@@ -286,7 +272,6 @@ export function annOnClick(hit: string | HighlightClickHit): void {
 
 export function annHideBar(): void {
   hideBar();
-  hidePreview();
 }
 
 /* ---------------- 内部 ---------------- */
@@ -294,10 +279,6 @@ export function annHideBar(): void {
 function hideBar(): void {
   hlBar.hidden = true;
   activeHighlightId = null;
-}
-
-function hideNote(): void {
-  noteBox.hidden = true;
 }
 
 function renderCount(): void {
@@ -403,23 +384,41 @@ async function toggleBookmarkHere(): Promise<void> {
   }
 }
 
-function openNote(h: Highlight): void {
-  hidePreview();
+function startInlineEdit(h: Highlight): void {
   closeReadingAi();
   closeDictionary();
-  editing = h.id;
+  activeHighlightId = null;
   pending = null;
-  noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
-  noteQuote.textContent = h.text;
-  noteQuote.scrollTop = 0;
-  noteInput.value = h.sync?.conflict
-    ? (h.sync.noteVersions ?? []).map((v) => v.note ?? "").filter((n) => n.trim().length > 0).join("\n\n")
-    : (h.note ?? "");
-  noteInput.scrollTop = 0;
-  $<HTMLElement>("#noteDelete").hidden = false;
-  noteBox.hidden = false;
-  noteInput.focus();
   hideBar();
+  // 内联编辑必须能看到目标卡片：切回标注视图并清除会隐藏它的筛选。
+  filter = "all";
+  scope = "marks";
+  favOnly = false;
+  filterLabel.textContent = FILTER_TEXT[filter];
+  syncFilterMenu();
+  ctx?.onPanelOpen?.();
+  panel.hidden = false;
+  editing = h.id;
+  render();
+  requestAnimationFrame(() => {
+    const card = Array.from(list.querySelectorAll<HTMLElement>(".mark-row"))
+      .find((row) => row.dataset.id === h.id);
+    if (!card) return;
+    const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    card.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    const textarea = card.querySelector<HTMLTextAreaElement>(".ie-textarea");
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      textarea.scrollTop = 0;
+    }
+  });
+}
+
+function cancelInlineEdit(): void {
+  if (editing === null) return;
+  editing = null;
+  if (!panel.hidden) render();
 }
 
 function clearSelection(): void {
@@ -465,8 +464,7 @@ function render(): void {
     for (const b of bookmarks) rows.push({ at: b.createdAt, build: () => bookmarkRow(b) });
   } else {
     for (const h of highlights) {
-      const isNote = Boolean(h.note) || h.sync?.conflict?.kind === "note-diverged"
-        || Boolean(h.sync?.noteVersions?.some((v) => v.note));
+      const isNote = isNoteHighlight(h);
       if (filter === "note" && !isNote) continue;
       if (filter === "hl" && isNote) continue;
       if (favOnly && !h.fav) continue;
@@ -493,9 +491,173 @@ function render(): void {
           : "还没有标注。选中文字即可高亮或写笔记。";
 }
 
+function saveInlineEdit(h: Highlight, rawValue: string): void {
+  const targetId = h.id;
+  if (!bookId) {
+    editing = null;
+    if (!panel.hidden) render();
+    return;
+  }
+  const live = highlights.find((item) => item.id === targetId) ?? h;
+  const value = rawValue.trim() || undefined;
+  const base = baseRevIdsFor(live);
+  const promise = live.sync?.conflict
+    ? mergeAnnotationVersions(bookId, targetId, { note: value ?? "", color: live.color, fav: Boolean(live.fav) }, base)
+    : editAnnotation(bookId, targetId, { note: value }, base);
+  editing = null;
+  if (!panel.hidden) render();
+  void promise.then((updated) => {
+    replaceHighlight(updated, targetId);
+    ctx?.handle()?.addHighlight(updated);
+    renderCount();
+    if (!panel.hidden) render();
+  }).catch(showActionError);
+}
+
+function buildInlineEditor(h: Highlight): HTMLElement {
+  const editor = document.createElement("div");
+  editor.className = "inline-editor";
+  editor.addEventListener("click", (event) => event.stopPropagation());
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "ie-toolbar";
+  const colors = document.createElement("div");
+  colors.className = "ie-colors";
+  const colorNames: Record<string, string> = { "1": "暖黄", "2": "鼠尾草绿", "3": "静谧蓝", "4": "柔樱粉", "5": "薰衣紫" };
+  for (const [colorId, color] of Object.entries(HIGHLIGHT_COLORS)) {
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = `ed-dot${String(h.color || "1") === colorId ? " active" : ""}`;
+    dot.dataset.color = colorId;
+    dot.style.setProperty("--c", color);
+    dot.title = colorNames[colorId] ?? "高亮颜色";
+    dot.setAttribute("aria-label", `改为${colorNames[colorId] ?? "高亮"}颜色`);
+    dot.addEventListener("click", () => {
+      if (!bookId) return;
+      const live = highlights.find((item) => item.id === h.id);
+      if (!live || live.color === colorId) return;
+      void editAnnotation(bookId, h.id, { color: colorId }, baseRevIdsFor(live)).then((updated) => {
+        replaceHighlight(updated, h.id);
+        ctx?.handle()?.addHighlight(updated);
+        for (const btn of Array.from(colors.querySelectorAll<HTMLButtonElement>(".ed-dot"))) {
+          btn.classList.toggle("active", btn.dataset.color === String(updated.color || "1"));
+        }
+        const card = editor.closest<HTMLElement>(".mark-row");
+        if (card) {
+          card.dataset.color = updated.color || "1";
+          card.style.setProperty("--mark-c", HIGHLIGHT_COLORS[updated.color] ?? HIGHLIGHT_COLORS["1"]);
+        }
+      }).catch(showActionError);
+    });
+    colors.appendChild(dot);
+  }
+  const spacer = document.createElement("span");
+  spacer.className = "ie-spacer";
+  const fav = document.createElement("button");
+  fav.type = "button";
+  fav.className = `mark-act mark-star${h.fav ? " on" : ""}`;
+  fav.dataset.act = "fav";
+  fav.title = h.fav ? "取消收藏" : "收藏";
+  fav.setAttribute("aria-label", fav.title);
+  fav.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
+  fav.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!bookId) return;
+    const live = highlights.find((item) => item.id === h.id);
+    if (!live) return;
+    const nextFav = !live.fav;
+    void editAnnotation(bookId, live.id, { fav: nextFav }, baseRevIdsFor(live)).then((updated) => {
+      replaceHighlight(updated, live.id);
+      ctx?.handle()?.addHighlight(updated);
+      fav.classList.toggle("on", Boolean(updated.fav));
+      fav.title = updated.fav ? "取消收藏" : "收藏";
+    }).catch(showActionError);
+  });
+  toolbar.append(colors, spacer, fav);
+  editor.appendChild(toolbar);
+
+  const textarea = document.createElement("textarea");
+  textarea.className = "ie-textarea";
+  textarea.placeholder = "写下你的批注…（支持 **加粗** 与 - 列表，留空保存仅保留纯高亮）";
+  textarea.setAttribute("aria-label", "笔记内容");
+  textarea.value = editorInitialNote(h);
+  const autoResize = () => {
+    const maxHeight = Math.max(96, Math.floor(window.innerHeight * 0.45));
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(maxHeight, Math.max(96, textarea.scrollHeight + 2))}px`;
+  };
+  textarea.addEventListener("input", autoResize);
+  textarea.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      saveInlineEdit(h, textarea.value);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelInlineEdit();
+    }
+  });
+  requestAnimationFrame(autoResize);
+  editor.appendChild(textarea);
+
+  const hint = document.createElement("div");
+  hint.className = "ie-hint";
+  const hintLeft = document.createElement("span");
+  hintLeft.textContent = "支持 Markdown · 左侧正文无遮挡";
+  const hintRight = document.createElement("span");
+  hintRight.textContent = "Ctrl/⌘ + Enter 保存";
+  hint.append(hintLeft, hintRight);
+  editor.appendChild(hint);
+
+  const actions = document.createElement("div");
+  actions.className = "ie-actions";
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "btn danger";
+  del.dataset.act = "del";
+  del.textContent = "删除高亮";
+  del.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!bookId) return;
+    if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
+    void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
+      highlights = highlights.filter((item) => item.id !== h.id);
+      ctx?.handle()?.removeHighlight(h);
+      if (editing === h.id) editing = null;
+      renderCount();
+      if (!panel.hidden) render();
+    }).catch(showActionError);
+  });
+  const actionSpacer = document.createElement("span");
+  actionSpacer.className = "ie-spacer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn";
+  cancel.dataset.act = "cancel";
+  cancel.textContent = "取消";
+  cancel.addEventListener("click", (event) => {
+    event.stopPropagation();
+    cancelInlineEdit();
+  });
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn accent";
+  save.dataset.act = "save";
+  save.textContent = "保存";
+  save.addEventListener("click", (event) => {
+    event.stopPropagation();
+    saveInlineEdit(h, textarea.value);
+  });
+  actions.append(del, actionSpacer, cancel, save);
+  editor.appendChild(actions);
+  return editor;
+}
+
 function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
   const li = document.createElement("li");
-  li.className = `mark-row${h.sync?.conflict ? " has-conflict" : ""}${h.sync?.pending ? " is-pending" : ""}`;
+  const editingRow = editing === h.id;
+  li.className = `mark-row${h.sync?.conflict ? " has-conflict" : ""}${h.sync?.pending ? " is-pending" : ""}${editingRow ? " is-editing" : ""}${hoverId === h.id ? " is-hover-linked" : ""}`;
+  li.dataset.id = h.id;
   li.dataset.color = h.color || "1";
   li.style.setProperty("--mark-c", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
 
@@ -513,13 +675,6 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
   body.appendChild(text);
 
   const stop = (fn: () => void) => (e: MouseEvent) => { e.stopPropagation(); fn(); };
-
-  if (h.note) {
-    const note = document.createElement("div");
-    note.className = "mark-note";
-    renderNoteMarkdown(note, h.note);
-    body.appendChild(note);
-  }
 
   if (h.sync?.conflict) {
     const conflict = h.sync.conflict;
@@ -586,18 +741,20 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
           ctx?.handle()?.removeHighlight(h);
           if (!bookId) return;
           highlights = await loadAnnotations(bookId);
+          if (editing === h.id) editing = null;
           renderCount();
           if (!panel.hidden) render();
         }).catch(showActionError);
       }, "danger");
     } else {
-      addAction("合并编辑", () => openNote(h), "primary");
+      addAction("合并编辑", () => startInlineEdit(h), "primary");
       addAction("确认删除", () => {
         if (!bookId) return;
         void confirmDeleteConflict(bookId, h.id, "delete").then(async () => {
           ctx?.handle()?.removeHighlight(h);
           if (!bookId) return;
           highlights = await loadAnnotations(bookId);
+          if (editing === h.id) editing = null;
           renderCount();
           if (!panel.hidden) render();
         }).catch(showActionError);
@@ -653,70 +810,120 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
         }).catch(showActionError);
       });
     } else {
-      addAction("稍后再说", () => hideNote());
+      addAction("稍后再说", () => { if (editing === h.id) cancelInlineEdit(); });
     }
     box.appendChild(actions);
     body.appendChild(box);
   }
 
-  const sub = document.createElement("div");
-  sub.className = "mark-sub";
-  sub.textContent = ctx?.chapterPath(h.chapter) || "—";
-  body.appendChild(sub);
+  if (editingRow) {
+    body.appendChild(buildInlineEditor(h));
+  } else {
+    if (h.note?.trim()) {
+      const note = document.createElement("div");
+      note.className = "mark-note";
+      note.title = "点击原地编辑批注";
+      const content = document.createElement("div");
+      content.className = "mark-note-content";
+      renderNoteMarkdown(content, h.note);
+      note.appendChild(content);
+      note.addEventListener("click", (e) => { e.stopPropagation(); startInlineEdit(h); });
+      body.appendChild(note);
+    }
 
-  const time = document.createElement("div");
-  time.className = "mark-time";
-  time.textContent = ymd(h.createdAt);
-  body.appendChild(time);
+    const foot = document.createElement("div");
+    foot.className = "mark-foot";
+    const meta = document.createElement("div");
+    meta.className = "mark-meta";
+    const sub = document.createElement("div");
+    sub.className = "mark-sub";
+    sub.textContent = ctx?.chapterPath(h.chapter) || "—";
+    const metaLine = document.createElement("div");
+    metaLine.className = "mark-meta-line";
+    const time = document.createElement("div");
+    time.className = "mark-time";
+    time.textContent = ymd(h.createdAt);
+    const pct = document.createElement("span");
+    pct.className = "mark-pct";
+    pct.textContent = `${Math.round(percentOf(h.cfi, h.percent) * 100)} %`;
+    metaLine.append(time, pct);
+    meta.append(sub, metaLine);
 
-  const pct = document.createElement("span");
-  pct.className = "mark-pct";
-  pct.textContent = `${Math.round(percentOf(h.cfi, h.percent) * 100)} %`;
+    const actions = document.createElement("div");
+    actions.className = "mark-actions";
 
-  const star = document.createElement("button");
-  star.className = `mark-star${h.fav ? " on" : ""}`;
-  star.title = h.fav ? "取消收藏" : "收藏这条标注";
-  star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
-  star.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!bookId) return;
-    const target = highlights.find((x) => x.id === h.id);
-    if (!target) return;
-    const nextFav = !target.fav;
-    void editAnnotation(bookId, target.id, { fav: nextFav }, baseRevIdsFor(target)).then((updated) => {
-      replaceHighlight(updated, target.id);
-      ctx?.handle()?.addHighlight(updated);
-      if (favOnly) { if (!panel.hidden) render(); return; }
-      star.classList.toggle("on", Boolean(updated.fav));
-      star.title = updated.fav ? "取消收藏" : "收藏这条标注";
-    }).catch(showActionError);
+    const star = document.createElement("button");
+    star.type = "button";
+    star.className = `mark-act mark-star${h.fav ? " on" : ""}`;
+    star.title = h.fav ? "取消收藏" : "收藏这条标注";
+    star.setAttribute("aria-label", star.title);
+    star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>';
+    star.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!bookId) return;
+      const target = highlights.find((x) => x.id === h.id);
+      if (!target) return;
+      const nextFav = !target.fav;
+      void editAnnotation(bookId, target.id, { fav: nextFav }, baseRevIdsFor(target)).then((updated) => {
+        replaceHighlight(updated, target.id);
+        ctx?.handle()?.addHighlight(updated);
+        if (favOnly) { if (!panel.hidden) render(); return; }
+        star.classList.toggle("on", Boolean(updated.fav));
+        star.title = updated.fav ? "取消收藏" : "收藏这条标注";
+      }).catch(showActionError);
+    });
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "mark-act mark-edit";
+    edit.title = h.note?.trim() ? "编辑批注" : "添加批注";
+    edit.setAttribute("aria-label", edit.title);
+    edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17.2 15.3 5.9a2 2 0 0 1 2.8 0l.9.9a2 2 0 0 1 0 2.8L7.7 20.9 4 21z"/></svg>';
+    edit.addEventListener("click", (e) => { e.stopPropagation(); startInlineEdit(h); });
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "mark-act mark-del";
+    del.title = "删除";
+    del.setAttribute("aria-label", "删除");
+    del.textContent = "✕";
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!bookId) return;
+      if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
+      void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
+        highlights = highlights.filter((x) => x.id !== h.id);
+        ctx?.handle()?.removeHighlight(h);
+        if (editing === h.id) editing = null;
+        renderCount();
+        if (!panel.hidden) render();
+      }).catch(showActionError);
+    });
+
+    actions.append(star, edit, del);
+    foot.append(meta, actions);
+    body.appendChild(foot);
+  }
+
+  li.append(badge, body);
+  li.addEventListener("mouseenter", () => {
+    if (editingRow) return;
+    applyHover(h.id);
   });
-
-  const del = document.createElement("button");
-  del.className = "mark-del";
-  del.title = "删除";
-  del.textContent = "✕";
-  del.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!bookId) return;
-    if (h.sync?.conflict && !window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) return;
-    void deleteAnnotation(bookId, h.id, baseRevIdsFor(h)).then(() => {
-      highlights = highlights.filter((x) => x.id !== h.id);
-      ctx?.handle()?.removeHighlight(h);
-      renderCount();
-      if (!panel.hidden) render();
-    }).catch(showActionError);
+  li.addEventListener("mouseleave", () => {
+    if (hoverId === h.id) applyHover(null);
   });
-
-  li.append(badge, body, pct, star, del);
   li.addEventListener("click", () => {
+    if (editingRow) return;
     if (h.sync?.pending || h.sync?.conflict) {
-      openNote(h);
+      startInlineEdit(h);
       return;
     }
     if (!h.cfi) return;
     ctx?.handle()?.display(h.cfi);
     panel.hidden = true;
+    filterMenu.hidden = true;
+    editing = null;
   });
   return li;
 }
@@ -724,6 +931,7 @@ function highlightRow(h: Highlight, isNote: boolean): HTMLElement {
 function bookmarkRow(b: Bookmark): HTMLElement {
   const li = document.createElement("li");
   li.className = "mark-row";
+  li.dataset.id = b.id;
 
   const badge = document.createElement("span");
   badge.className = "mark-badge";
@@ -740,13 +948,6 @@ function bookmarkRow(b: Bookmark): HTMLElement {
   text.textContent = ctx?.chapterPath(b.chapter) || "此处书签";
   body.appendChild(text);
 
-  const sub = document.createElement("div");
-  sub.className = "mark-sub";
-  sub.textContent = b.sync?.pending
-    ? `待定位 · ${reasonLabel(b.sync.pendingReason)}`
-    : `读到 ${pctValue}%`;
-  body.appendChild(sub);
-
   if (b.sync?.deleteConflict) {
     const warn = document.createElement("div");
     warn.className = "mark-conflict";
@@ -754,14 +955,30 @@ function bookmarkRow(b: Bookmark): HTMLElement {
     body.appendChild(warn);
   }
 
+  const foot = document.createElement("div");
+  foot.className = "mark-foot";
+  const meta = document.createElement("div");
+  meta.className = "mark-meta";
+  const sub = document.createElement("div");
+  sub.className = "mark-sub";
+  sub.textContent = b.sync?.pending
+    ? `待定位 · ${reasonLabel(b.sync.pendingReason)}`
+    : `读到 ${pctValue}%`;
+  const metaLine = document.createElement("div");
+  metaLine.className = "mark-meta-line";
   const time = document.createElement("div");
   time.className = "mark-time";
   time.textContent = ymd(b.createdAt);
-  body.appendChild(time);
+  metaLine.append(time);
+  meta.append(sub, metaLine);
 
+  const actions = document.createElement("div");
+  actions.className = "mark-actions";
   const del = document.createElement("button");
-  del.className = "mark-del";
+  del.type = "button";
+  del.className = "mark-act mark-del";
   del.title = "删除书签";
+  del.setAttribute("aria-label", "删除书签");
   del.textContent = "✕";
   del.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -772,12 +989,17 @@ function bookmarkRow(b: Bookmark): HTMLElement {
       if (!panel.hidden) render();
     }).catch(showActionError);
   });
+  actions.append(del);
+  foot.append(meta, actions);
+  body.appendChild(foot);
 
-  li.append(badge, body, del);
+  li.append(badge, body);
   li.addEventListener("click", () => {
     if (b.sync?.pending || !b.cfi) return;
     ctx?.handle()?.display(b.cfi);
     panel.hidden = true;
+    filterMenu.hidden = true;
+    editing = null;
   });
   return li;
 }
@@ -785,26 +1007,6 @@ function bookmarkRow(b: Bookmark): HTMLElement {
 function wireOnce(): void {
   if (wired) return;
   wired = true;
-  notePreview.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const h = previewId ? highlights.find((x) => x.id === previewId) : undefined;
-    if (h) openNote(h);
-  });
-  notePreview.addEventListener("mouseenter", () => {
-    window.clearTimeout(previewHideTimer);
-    previewHideTimer = undefined;
-  });
-  notePreview.addEventListener("mouseleave", leavePreview);
-  notePreview.addEventListener("focusin", () => {
-    window.clearTimeout(previewHideTimer);
-    previewHideTimer = undefined;
-  });
-  notePreview.addEventListener("focusout", () => window.setTimeout(leavePreview, 0));
-  window.addEventListener("resize", hidePreview);
-  window.addEventListener("blur", hidePreview);
-  document.addEventListener("scroll", (event) => {
-    if (!(event.target instanceof Node) || !notePreview.contains(event.target)) hidePreview();
-  }, true);
 
   hlBar.querySelectorAll<HTMLButtonElement>(".hl-dot").forEach((dot) => {
     dot.addEventListener("click", (e) => {
@@ -834,7 +1036,8 @@ function wireOnce(): void {
     e.stopPropagation();
     if (activeHighlightId) {
       const h = highlights.find((x) => x.id === activeHighlightId);
-      if (h) openNote(h);
+      hideBar();
+      if (h) startInlineEdit(h);
       return;
     }
     if (!pending) return;
@@ -844,15 +1047,7 @@ function wireOnce(): void {
       if (!h) return;
       closeReadingAi();
       closeDictionary();
-      editing = h.id;
-      noteBox.style.setProperty("--note-color", HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"]);
-      noteQuote.textContent = h.text;
-      noteQuote.scrollTop = 0;
-      noteInput.value = "";
-      noteInput.scrollTop = 0;
-      $<HTMLElement>("#noteDelete").hidden = false;
-      noteBox.hidden = false;
-      noteInput.focus();
+      startInlineEdit(h);
     });
   });
 
@@ -865,64 +1060,13 @@ function wireOnce(): void {
       void deleteAnnotation(bookId, targetId, baseRevIdsFor(h)).then(() => {
         highlights = highlights.filter((x) => x.id !== targetId);
         ctx?.handle()?.removeHighlight(h);
+        if (editing === targetId) editing = null;
         renderCount();
         if (!panel.hidden) render();
       }).catch(showActionError);
     }
     pending = null;
     hideBar();
-  });
-
-  noteInput.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-      e.preventDefault();
-      $<HTMLElement>("#noteSave").click();
-    }
-  });
-
-  $<HTMLElement>("#noteSave").addEventListener("click", () => {
-    const value = noteInput.value.trim() || undefined;
-    if (editing && bookId) {
-      const h = highlights.find((x) => x.id === editing);
-      if (h) {
-        const targetId = h.id;
-        const base = baseRevIdsFor(h);
-        const promise = h.sync?.conflict
-          ? mergeAnnotationVersions(bookId, targetId, { note: value ?? "", color: h.color, fav: Boolean(h.fav) }, base)
-          : editAnnotation(bookId, targetId, { note: value }, base);
-        void promise.then((updated) => {
-          replaceHighlight(updated, targetId);
-          ctx?.handle()?.addHighlight(updated);
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
-      }
-    }
-    hideNote();
-    editing = null;
-  });
-
-  $<HTMLElement>("#noteCancel").addEventListener("click", () => {
-    hideNote();
-    editing = null;
-  });
-
-  $<HTMLElement>("#noteDelete").addEventListener("click", () => {
-    if (!editing) return;
-    const h = highlights.find((x) => x.id === editing);
-    if (h && bookId) {
-      const targetId = h.id;
-      if (!h.sync?.conflict || window.confirm("这条批注存在冲突，确定要删除并覆盖所有版本吗？")) {
-        void deleteAnnotation(bookId, targetId, baseRevIdsFor(h)).then(() => {
-          highlights = highlights.filter((x) => x.id !== targetId);
-          ctx?.handle()?.removeHighlight(h);
-          renderCount();
-          if (!panel.hidden) render();
-        }).catch(showActionError);
-      }
-    }
-    hideNote();
-    editing = null;
   });
 
   /* 面板头部 */
@@ -939,6 +1083,7 @@ function wireOnce(): void {
     filterMenu.hidden = true;
     if (!f) return;
     filter = f;
+    editing = null;
     filterLabel.textContent = FILTER_TEXT[f];
     render();
   });
@@ -958,14 +1103,14 @@ function wireOnce(): void {
   $<HTMLElement>("#marksFav").addEventListener("click", (e) => {
     e.stopPropagation();
     favOnly = !favOnly;
+    editing = null;
     $<HTMLElement>("#marksFav").classList.toggle("on", favOnly);
     render();
   });
 
   $<HTMLElement>("#annClose").addEventListener("click", (e) => {
     e.stopPropagation();
-    panel.hidden = true;
-    filterMenu.hidden = true;
+    annClosePanel();
   });
 
   /* AI 理解：原选区快照独立于之后的选择和翻页。 */
@@ -1013,7 +1158,7 @@ function wireOnce(): void {
     if (!pending || !bookId) return;
     const meta = listBooks().find((b) => b.id === bookId);
     if (!meta) return;
-    if (!noteBox.hidden) { hideNote(); editing = null; }
+    if (editing !== null) cancelInlineEdit();
     openReadingAi({
       ...pending, bookId, title: meta.title, author: meta.author,
       chapter: ctx?.chapterPath(ctx?.handle()?.currentLabel()) || "",
@@ -1027,7 +1172,7 @@ function wireOnce(): void {
     if (!pending || !bookId) return;
     const meta = listBooks().find((b) => b.id === bookId);
     if (!meta) return;
-    if (!noteBox.hidden) { hideNote(); editing = null; }
+    if (editing !== null) cancelInlineEdit();
     void openDictionary({ ...pending, bookId, title: meta.title, author: meta.author,
       chapter: ctx?.chapterPath(ctx?.handle()?.currentLabel()) || "", percent: ctx?.percent() ?? 0 });
     hideBar(); clearSelection();
@@ -1042,18 +1187,15 @@ function wireOnce(): void {
 
   document.addEventListener("mousedown", (e) => {
     const t = e.target as Node | null;
-    if (t && !notePreview.contains(t)) hidePreview();
     if (!hlBar.hidden && t && !hlBar.contains(t)) hideBar();
-    if (!noteBox.hidden && t && !noteBox.contains(t)) {
-      hideNote();
-      editing = null;
-    }
     if (!filterMenu.hidden && t && !filterMenu.contains(t) && !(t instanceof Element && t.closest("#marksFilter"))) {
       filterMenu.hidden = true;
     }
     if (!panel.hidden && t && !panel.contains(t) && !(t instanceof Element && t.closest("#annBtn, #bmBtn, #moreMenu"))) {
       panel.hidden = true;
       filterMenu.hidden = true;
+      editing = null;
+      ctx?.handle()?.setHighlightHover?.(null);
     }
   });
 
@@ -1061,23 +1203,25 @@ function wireOnce(): void {
     "keydown",
     (e) => {
       if (e.key !== "Escape") return;
-      const previewOpen = !notePreview.hidden || previewShowTimer !== undefined;
-      hidePreview();
-      const boxOpen = !noteBox.hidden;
       const barOpen = !hlBar.hidden;
+      const editingOpen = editing !== null;
       const panelOpen = !panel.hidden;
-      if (!boxOpen && !barOpen && !previewOpen && !panelOpen) return;
+      if (!barOpen && !editingOpen && !panelOpen) return;
       e.stopPropagation();
-      hideBar();
-      if (boxOpen) {
-        hideNote();
-        editing = null;
+      if (barOpen) {
+        hideBar();
+        e.preventDefault();
+        return;
+      }
+      if (editingOpen) {
+        cancelInlineEdit();
         e.preventDefault();
         return;
       }
       if (panelOpen) {
         panel.hidden = true;
         filterMenu.hidden = true;
+        editing = null;
         e.preventDefault();
       }
     },

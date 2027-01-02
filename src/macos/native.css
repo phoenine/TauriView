@@ -1571,7 +1571,8 @@ html[data-desktop-chrome="macos"] .marks-sheet {
   left: auto;
   right: 0;
   bottom: 0;
-  width: 356px;
+  width: min(376px, 88vw);
+  max-width: 88vw;
   max-height: none;
   border-radius: 0;
   border-left: 0.5px solid var(--sheet-line, var(--mac-sep));
@@ -1619,22 +1620,29 @@ html[data-desktop-chrome="macos"] .mark-row {
   position: relative;
   display: grid;
   grid-template-columns: 3px minmax(0, 1fr);
-  column-gap: 11px;
+  column-gap: 12px;
   align-items: stretch;
-  padding: 12px 13px 11px;
+  padding: 13px 14px 11px;
   border: 0.5px solid var(--sheet-line, var(--card-border));
   border-radius: 11px;
   background: color-mix(in srgb, var(--sheet-fg, var(--text)) 2.4%, var(--sheet-bg, var(--card-bg)));
-  transition: background 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 180ms ease;
 }
 html[data-desktop-chrome="macos"] .mark-row[data-color="1"] { --mark-bar: var(--mac-ann-hl-1-bar); }
 html[data-desktop-chrome="macos"] .mark-row[data-color="2"] { --mark-bar: var(--mac-ann-hl-2-bar); }
 html[data-desktop-chrome="macos"] .mark-row[data-color="3"] { --mark-bar: var(--mac-ann-hl-3-bar); }
 html[data-desktop-chrome="macos"] .mark-row[data-color="4"] { --mark-bar: var(--mac-ann-hl-4-bar); }
 html[data-desktop-chrome="macos"] .mark-row[data-color="5"] { --mark-bar: var(--mac-ann-hl-5-bar); }
-html[data-desktop-chrome="macos"] .mark-row:hover {
+html[data-desktop-chrome="macos"] .mark-row:hover,
+html[data-desktop-chrome="macos"] .mark-row.is-hover-linked {
   background: color-mix(in srgb, var(--sheet-fg, var(--text)) 4.8%, var(--sheet-bg, var(--card-bg)));
   border-color: color-mix(in srgb, var(--sheet-fg, var(--text)) 14%, transparent);
+}
+html[data-desktop-chrome="macos"] .mark-row.is-editing {
+  background: var(--sheet-bg, var(--card-bg));
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent-bg);
+  cursor: default;
 }
 html[data-desktop-chrome="macos"] .mark-row[data-color] .mark-badge {
   width: 3px;
@@ -1667,63 +1675,180 @@ html[data-desktop-chrome="macos"] .mark-body {
   flex-direction: column;
   min-width: 0;
 }
+/* 摘录、批注与章节路径全部完整换行显示，不截断、不挤压 */
 html[data-desktop-chrome="macos"] .mark-text {
   font-size: 13.5px;
   font-weight: 500;
-  line-height: 1.56;
-  padding-right: 48px;
+  line-height: 1.62;
+  padding-right: 0;
   color: var(--sheet-fg, var(--text));
-  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: block;
 }
 html[data-desktop-chrome="macos"] .mark-note {
-  margin-top: 8px;
-  padding: 8px 0 0;
+  margin-top: 9px;
+  padding: 9px 0 0;
   border: 0;
   border-top: 0.5px solid var(--sheet-line, var(--mac-sep));
   border-radius: 0;
   background: transparent;
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.68;
   color: var(--mac-ann-note-ink);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: start;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
-html[data-desktop-chrome="macos"] .mark-sub {
-  margin-top: 8px;
+html[data-desktop-chrome="macos"] .mark-note::before {
+  content: "✦";
+  color: var(--mac-ann-star-ink, #c65341);
   font-size: 11.5px;
+  line-height: 1.68;
+}
+html[data-desktop-chrome="macos"] .mark-note-content {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+html[data-desktop-chrome="macos"] .mark-note-content p { margin: 0 0 6px; }
+html[data-desktop-chrome="macos"] .mark-note-content p:last-child { margin-bottom: 0; }
+html[data-desktop-chrome="macos"] .mark-note-content strong { font-weight: 600; }
+html[data-desktop-chrome="macos"] .mark-sub {
+  margin-top: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
   color: var(--sheet-sub, var(--muted));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+html[data-desktop-chrome="macos"] .mark-foot {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--sheet-line, var(--mac-sep));
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+html[data-desktop-chrome="macos"] .mark-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+html[data-desktop-chrome="macos"] .mark-meta-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 html[data-desktop-chrome="macos"] .mark-time {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 11px;
   color: var(--sheet-time, var(--muted));
 }
 html[data-desktop-chrome="macos"] .mark-pct {
-  position: absolute;
-  right: 13px;
-  bottom: 11px;
+  position: static;
+  right: auto;
+  bottom: auto;
   font-size: 11px;
   font-weight: 500;
   color: var(--sheet-time, var(--muted));
   font-variant-numeric: tabular-nums;
 }
-html[data-desktop-chrome="macos"] .mark-star,
-html[data-desktop-chrome="macos"] .mark-del {
-  top: 10px;
-  width: 22px;
-  height: 22px;
+html[data-desktop-chrome="macos"] .mark-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  align-self: flex-end;
+}
+html[data-desktop-chrome="macos"] .mark-act {
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
+  color: var(--sheet-time, var(--muted));
+  opacity: 0.65;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease, transform 100ms var(--mac-ease-out);
 }
-html[data-desktop-chrome="macos"] .mark-del {
-  right: 9px;
+html[data-desktop-chrome="macos"] .mark-act svg {
+  width: 13.5px;
+  height: 13.5px;
 }
-html[data-desktop-chrome="macos"] .mark-star {
-  right: 33px;
-}
-html[data-desktop-chrome="macos"] .mark-row:focus-within .mark-star,
-html[data-desktop-chrome="macos"] .mark-row:focus-within .mark-del {
+html[data-desktop-chrome="macos"] .mark-row:hover .mark-act,
+html[data-desktop-chrome="macos"] .mark-row.is-hover-linked .mark-act,
+html[data-desktop-chrome="macos"] .mark-row:focus-within .mark-act,
+html[data-desktop-chrome="macos"] .mark-act.on {
   opacity: 1;
+}
+html[data-desktop-chrome="macos"] .mark-act:hover {
+  background: var(--sheet-hover, var(--rail-hover));
+  color: var(--sheet-fg, var(--text));
+}
+html[data-desktop-chrome="macos"] .mark-act:active { transform: scale(0.92); }
+html[data-desktop-chrome="macos"] .mark-act.mark-star.on {
+  color: var(--mac-ann-fav-on);
+}
+html[data-desktop-chrome="macos"] .mark-act.mark-del:hover {
+  background: var(--mac-red-soft);
+  color: var(--mac-red);
+}
+
+/* Inline Card Editor (Zero Prose Obstruction) */
+html[data-desktop-chrome="macos"] .inline-editor {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--sheet-line, var(--mac-sep));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+html[data-desktop-chrome="macos"] .ie-colors { gap: 6px; }
+html[data-desktop-chrome="macos"] .ed-dot {
+  width: 15px;
+  height: 15px;
+}
+html[data-desktop-chrome="macos"] .ed-dot.active {
+  box-shadow: 0 0 0 2px var(--sheet-bg, var(--card-bg)), 0 0 0 3.5px var(--c);
+}
+html[data-desktop-chrome="macos"] .ie-textarea {
+  min-height: 96px;
+  max-height: 45vh;
+  padding: 9px 11px;
+  border-radius: 8.5px;
+  border: 1px solid color-mix(in srgb, var(--sheet-fg, var(--text)) 14%, transparent);
+  background: color-mix(in srgb, var(--sheet-fg, var(--text)) 2%, var(--sheet-bg, var(--card-bg)));
+  color: var(--sheet-fg, var(--text));
+  font-size: 13px;
+  line-height: 1.66;
+}
+html[data-desktop-chrome="macos"] .ie-textarea:focus {
+  border-color: var(--accent);
+  background: var(--sheet-bg, var(--card-bg));
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+html[data-desktop-chrome="macos"] .ie-hint {
+  font-size: 11px;
+  color: var(--sheet-time, var(--muted));
+}
+html[data-desktop-chrome="macos"] .ie-actions .btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 6.5px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
 }
 
 /* Cross-Device Conflict & Pending Relocation Callout Cards (Restrained Apple Neutral Surface) */
@@ -2279,8 +2404,7 @@ html[data-desktop-chrome="macos"] .rename-wrap {
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
-html[data-desktop-chrome="macos"] .rename-box,
-html[data-desktop-chrome="macos"] .note-box {
+html[data-desktop-chrome="macos"] .rename-box {
   background: var(--mac-popover-bg);
   backdrop-filter: blur(26px) saturate(190%);
   -webkit-backdrop-filter: blur(26px) saturate(190%);

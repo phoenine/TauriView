@@ -3,7 +3,7 @@ import { readerHooks } from "../../platform";
 import type { Highlight } from "../storage";
 import { capturePassageContext, type ReadingContext } from "../ai/context";
 import { speechSegments } from "../listening/segments";
-import { attachNoteMarker } from "./note-marker";
+import { attachHighlightUnderline, highlightMarkRects } from "./note-marker";
 import { readingChapterEnd, readingTocTarget } from "./reading-chapter";
 import { EarlierReadingIndex, readingBlocks } from "./reading-index";
 import { openComic } from "./epub-comic";
@@ -20,6 +20,9 @@ import {
   DEFAULT_TYPO,
   HIGHLIGHT_COLORS,
   READER_THEMES,
+  highlightConflictColor,
+  highlightHasNote,
+  highlightUnderlineColor,
   SPREAD_MIN_WIDTH,
   resolveFont,
   signatureOf,
@@ -253,6 +256,17 @@ async function openText(
   let listenEl: HTMLElement | null = null;
   let paintListen: (cfi: string, follow: boolean) => boolean = () => false;
   let reportSelection: (contents: any, knownCfi?: string) => void = () => {};
+  const highlightMarks = new Map<string, SVGGElement>();
+  let hoveredHighlightId: string | null = null;
+  // 点击高亮时会主动清掉正文选区；由此触发的 selectionchange 不能把刚打开的 #hlBar 收起。
+  let ignoreSelectionDeselectUntil = 0;
+  const setHoveredHighlight = (id: string | null) => {
+    if (hoveredHighlightId === id) return;
+    hoveredHighlightId = id;
+    for (const [key, element] of highlightMarks) {
+      element.classList.toggle("is-hovered", key === id);
+    }
+  };
 
   /**
    * 主题不通过 themes.register / select 做：
@@ -473,11 +487,13 @@ async function openText(
       const flushHover = () => {
         hoverFrame = 0;
         if (gone || !doc.getSelection()?.isCollapsed) {
+          setHoveredHighlight(null);
           opts.onHighlightHover?.(null);
           return;
         }
         const highlights = Object.values(view.highlights ?? {}) as any[];
         if (!highlights.length) {
+          setHoveredHighlight(null);
           opts.onHighlightHover?.(null);
           return;
         }
@@ -485,8 +501,9 @@ async function openText(
         const x = frame.left + hoverClientX;
         const y = frame.top + hoverClientY;
         for (const item of highlights) {
-          for (const rect of item.mark.getClientRects() as DOMRect[]) {
+          for (const rect of highlightMarkRects(item.mark) as DOMRect[]) {
             if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+              setHoveredHighlight(item.element.dataset.id ?? null);
               opts.onHighlightHover?.({ id: item.element.dataset.id, rect: {
                 left: rect.left, top: rect.top, width: rect.width, height: rect.height,
               } });
@@ -494,6 +511,7 @@ async function openText(
             }
           }
         }
+        setHoveredHighlight(null);
         opts.onHighlightHover?.(null);
       };
       doc.addEventListener("mousemove", (event) => {
@@ -504,6 +522,7 @@ async function openText(
         }
         if (gone || event.buttons || !doc.getSelection()?.isCollapsed) {
           if (hoverFrame) { window.cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+          setHoveredHighlight(null);
           opts.onHighlightHover?.(null);
           return;
         }
@@ -513,7 +532,26 @@ async function openText(
       });
       doc.addEventListener("mouseleave", () => {
         if (hoverFrame) { window.cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+        setHoveredHighlight(null);
         opts.onHighlightHover?.(null);
+      });
+      // 双击高亮走真实 dblclick 事件，避免把两次独立单击误判成双击。
+      doc.addEventListener("dblclick", (event) => {
+        const highlights = Object.values(view.highlights ?? {}) as any[];
+        if (!highlights.length) return;
+        const frame = view.iframe.getBoundingClientRect();
+        const x = frame.left + (event as MouseEvent).clientX;
+        const y = frame.top + (event as MouseEvent).clientY;
+        for (const item of highlights) {
+          for (const rect of highlightMarkRects(item.mark)) {
+            if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+              event.preventDefault();
+              event.stopPropagation();
+              opts.onHighlightDoubleClick?.(item.element.dataset.id);
+              return;
+            }
+          }
+        }
       });
       doc.addEventListener("keydown", (event) => {
         markIframeActivity();
@@ -538,7 +576,10 @@ async function openText(
       doc.addEventListener("mouseup", () => reportSelection(view?.contents));
       doc.addEventListener("selectionchange", () => {
         const sel = doc.getSelection?.();
-        if (!sel || sel.isCollapsed || !String(sel).trim()) opts.onDeselect?.();
+        if (!sel || sel.isCollapsed || !String(sel).trim()) {
+          if (Date.now() < ignoreSelectionDeselectUntil) return;
+          opts.onDeselect?.();
+        }
       });
     }
   });
@@ -577,7 +618,7 @@ async function openText(
   };
   stage.addEventListener("wheel", onWheel, { passive: false });
   stage.addEventListener("pointerdown", (e) => {
-    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-note-marker, .tv-highlight"))) opts.onSurfaceClick?.();
+    if (!gone && !(e.target instanceof Element && e.target.closest(".tv-highlight"))) opts.onSurfaceClick?.();
   });
 
   /** 应用排版：主题 + 字号 + 行距 */
@@ -912,8 +953,15 @@ async function openText(
   };
 
   const applied = new Map<string, Highlight>();
-  const noteMarkers = new Map<string, () => void>();
-  const removeNoteMarker = (cfi: string) => { noteMarkers.get(cfi)?.(); noteMarkers.delete(cfi); };
+  const highlightDecorations = new Map<string, () => void>();
+  const removeHighlightDecoration = (cfi: string, id?: string) => {
+    highlightDecorations.get(cfi)?.();
+    highlightDecorations.delete(cfi);
+    if (id) {
+      highlightMarks.delete(id);
+      if (hoveredHighlightId === id) setHoveredHighlight(null);
+    }
+  };
   /** 听书高亮：直接给段落加 class（epub.js 的 annotations.highlight 只接受范围 CFI，
       我们分段拿到的是点 CFI，传进去会被静默忽略） */
 
@@ -1008,7 +1056,7 @@ async function openText(
 
   const highlightClickHit = (h: Highlight, mark: any, event?: MouseEvent) => {
     let rect: { left: number; top: number; width: number; height: number } | undefined;
-    const rects = Array.from((mark?.getClientRects?.() as DOMRectList | undefined) ?? []);
+    const rects = highlightMarkRects(mark);
     if (rects.length) {
       let chosen = rects[0];
       if (event && Number.isFinite(event.clientY)) {
@@ -1039,6 +1087,10 @@ async function openText(
   const paintHighlight = (h: Highlight) => {
     if (!h.cfi || h.sync?.pending) return;
     const fill = HIGHLIGHT_COLORS[h.color] ?? HIGHLIGHT_COLORS["1"];
+    const hasNote = highlightHasNote(h);
+    const hasConflict = Boolean(h.sync?.conflict);
+    const underline = highlightUnderlineColor(h.color, typo.theme);
+    const conflictColor = highlightConflictColor(typo.theme);
     try {
       // 深色主题下 multiply 会把高亮压成黑块，改成 screen 提亮
       const blend = typo.theme === "dark" ? "screen" : "multiply";
@@ -1047,49 +1099,52 @@ async function openText(
         { id: h.id },
         (event: MouseEvent) => {
           const directSvgClick = event?.target instanceof Element && Boolean(event.target.closest(".tv-highlight"));
-          if (directSvgClick) {
+          if (!directSvgClick) {
+            const hasSelection = ((rendition.getContents() as unknown as any[]) ?? []).some((c) => {
+              const sel = c?.window?.getSelection?.();
+              return Boolean(sel && !sel.isCollapsed && String(sel).trim());
+            });
+            if (hasSelection) return;
+          } else {
             event.stopPropagation();
+            ignoreSelectionDeselectUntil = Date.now() + 500;
             for (const c of ((rendition.getContents() as unknown as any[]) ?? [])) {
               try { c?.window?.getSelection?.()?.removeAllRanges(); } catch { /* ignore */ }
             }
-            opts.onHighlightClick?.(highlightClickHit(h, annotation.mark, event));
-            return;
           }
-          const hasSelection = ((rendition.getContents() as unknown as any[]) ?? []).some((c) => {
-            const sel = c?.window?.getSelection?.();
-            return Boolean(sel && !sel.isCollapsed && String(sel).trim());
-          });
-          if (!hasSelection) opts.onHighlightClick?.(highlightClickHit(h, annotation.mark, event));
+          opts.onHighlightClick?.(highlightClickHit(h, annotation.mark, event));
         },
         "tv-highlight",
         { fill, "fill-opacity": typo.theme === "dark" ? "0.32" : "0.4", "mix-blend-mode": blend },
       ) as any;
       const attach = (mark: any) => {
-        removeNoteMarker(h.cfi);
+        removeHighlightDecoration(h.cfi, h.id);
         if (!mark?.element) return;
         const cleanups: Array<() => void> = [];
-        if (h.note?.trim()) {
-          cleanups.push(attachNoteMarker(mark, h.id, {
-            click: () => opts.onHighlightClick?.({ id: h.id, openNote: true }),
-            hover: rect => opts.onHighlightHover?.(rect ? { id: h.id, rect } : null),
-          }));
-          const onEnter = () => {
-            const rects = Array.from((mark.getClientRects?.() as DOMRectList | undefined) ?? []);
-            const r = rects[0];
-            if (r) opts.onHighlightHover?.({ id: h.id, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
-          };
-          const onLeave = () => opts.onHighlightHover?.(null);
-          mark.element.addEventListener("mouseenter", onEnter);
-          mark.element.addEventListener("mouseleave", onLeave);
-          cleanups.push(() => {
-            mark.element.removeEventListener("mouseenter", onEnter);
-            mark.element.removeEventListener("mouseleave", onLeave);
-          });
-        }
-        if (cleanups.length) noteMarkers.set(h.cfi, () => { for (const fn of cleanups) fn(); });
+        const group = mark.element as SVGGElement;
+        group.classList.toggle("has-note", hasNote);
+        group.classList.toggle("has-conflict", hasConflict);
+        group.setAttribute("data-paper", typo.theme);
+        group.style.setProperty("--tv-hl-bar", underline);
+        group.style.setProperty("--tv-hl-conflict", conflictColor);
+        highlightMarks.set(h.id, group);
+        const onDoubleClick = (event: MouseEvent) => {
+          if (!(event.target instanceof Element && event.target.closest(".tv-highlight"))) return;
+          event.stopPropagation();
+          event.preventDefault();
+          opts.onHighlightDoubleClick?.(h.id);
+        };
+        group.addEventListener("dblclick", onDoubleClick);
+        cleanups.push(() => group.removeEventListener("dblclick", onDoubleClick));
+        if (hasNote || hasConflict) cleanups.push(attachHighlightUnderline(mark));
+        highlightDecorations.set(h.cfi, () => {
+          for (const fn of cleanups) fn();
+          group.classList.remove("is-hovered");
+          if (highlightMarks.get(h.id) === group) highlightMarks.delete(h.id);
+        });
       };
       annotation.on('attach', attach);
-      annotation.on('detach', () => removeNoteMarker(h.cfi));
+      annotation.on('detach', () => removeHighlightDecoration(h.cfi, h.id));
       attach(annotation.mark);
       applied.set(h.cfi, h);
       syncHighlights();
@@ -1099,7 +1154,7 @@ async function openText(
   };
 
   const unpaintHighlight = (h: Highlight) => {
-    removeNoteMarker(h.cfi);
+    removeHighlightDecoration(h.cfi, h.id);
     try { rendition.annotations.remove(h.cfi, "highlight"); } catch { /* 未标注过 */ }
     applied.delete(h.cfi);
   };
@@ -1411,6 +1466,7 @@ async function openText(
     pagination: () => pagination,
     addHighlight: (h: Highlight) => { unpaintHighlight(h); paintHighlight(h); },
     removeHighlight: (h: Highlight) => { unpaintHighlight(h); },
+    setHighlightHover: (id: string | null) => { setHoveredHighlight(id); },
     canGoBack: () => jumpStack.length > 0,
     goBack: goBackToText,
     setListenHighlight: (cfi: string | null, follow = false) => {
@@ -1514,8 +1570,10 @@ async function openText(
       window.cancelAnimationFrame(highlightSyncFrame);
       stage.removeEventListener("animationend", syncHighlights);
       stage.removeEventListener("animationcancel", syncHighlights);
-      for (const cleanup of noteMarkers.values()) cleanup();
-      noteMarkers.clear();
+      for (const cleanup of highlightDecorations.values()) cleanup();
+      highlightDecorations.clear();
+      highlightMarks.clear();
+      hoveredHighlightId = null;
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       try { rendition.destroy(); } catch { /* 已销毁 */ }

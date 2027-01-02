@@ -25,8 +25,6 @@ export const macos: DesktopPlatform = {
       document.head.appendChild(style);
     }
     initMacChrome();
-    const hint = document.getElementById("noteMarkdownHint");
-    if (hint) hint.textContent = hint.textContent?.replace("Ctrl+Enter", "⌘Enter") ?? "";
     void getWindow().then(async win => {
       if (!win) return;
       await win.onCloseRequested(() => beforeClose?.());
