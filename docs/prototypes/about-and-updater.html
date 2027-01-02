@@ -1,0 +1,2187 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="mac-light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TauriView ·「关于我」与自动更新交互原型</title>
+  <style>
+    /* =====================================================================
+       设计系统 Tokens：三套外观（macOS 浅色 / macOS 深色 / Windows 深色）
+       共享同一套语义 HTML 结构，完整展示双平台共存方案
+       ===================================================================== */
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+      /* 外层原型工作台背景 */
+      --stage-bg: #e7e9ee;
+      --stage-grid: rgba(15, 23, 42, .04);
+      --toolbar-bg: rgba(255, 255, 255, .86);
+      --toolbar-border: rgba(15, 23, 42, .09);
+      --toolbar-text: #1e293b;
+      --toolbar-muted: #64748b;
+      --toolbar-pill-bg: rgba(15, 23, 42, .055);
+      --toolbar-pill-active: #ffffff;
+      --toolbar-pill-shadow: 0 1px 3px rgba(15, 23, 42, .12);
+
+      /* macOS 浅色（默认）：System Settings Grouped Inset */
+      --win-shadow: 0 22px 56px rgba(15, 23, 42, .14), 0 0 0 1px rgba(15, 23, 42, .08);
+      --win-radius: 14px;
+      --chrome-bg: #ececef;
+      --chrome-border: rgba(0, 0, 0, .08);
+      --chrome-text: #3a3a3c;
+
+      --rail-bg: #e4e5e9;
+      --rail-border: rgba(0, 0, 0, .07);
+      --rail-icon: #5f6368;
+      --rail-hover: rgba(0, 0, 0, .06);
+      --rail-active-bg: #0d9488;
+      --rail-active-fg: #ffffff;
+
+      --sidebar-bg: #efeff2;
+      --sidebar-border: rgba(0, 0, 0, .075);
+      --sidebar-hover: rgba(0, 0, 0, .05);
+      --sidebar-active-bg: rgba(13, 148, 136, .13);
+      --sidebar-active-fg: #0b7a70;
+
+      --canvas-bg: #f5f5f7;
+      --canvas-bg-image: none;
+
+      --card-bg: #ffffff;
+      --card-bg-subtle: #f8f9fb;
+      --card-border: rgba(0, 0, 0, .065);
+      --card-shadow: 0 1px 2px rgba(0, 0, 0, .035);
+      --card-radius: 11px;
+      --divider: rgba(0, 0, 0, .07);
+
+      --text: #1c1c1e;
+      --text-2: #48484a;
+      --muted: #6e6e73;
+
+      --accent: #0d9488;
+      --accent-hover: #0f766e;
+      --accent-fg: #ffffff;
+      --accent-soft: #0f766e;
+      --accent-bg: rgba(13, 148, 136, .11);
+      --accent-border: rgba(13, 148, 136, .26);
+
+      --btn-bg: #ffffff;
+      --btn-hover: #f2f2f5;
+      --btn-border: rgba(0, 0, 0, .14);
+      --btn-text: #1c1c1e;
+
+      --switch-track: rgba(120, 120, 128, .28);
+      --switch-border: transparent;
+      --switch-knob: #ffffff;
+      --switch-knob-on: #ffffff;
+
+      --ok-bg: rgba(16, 185, 129, .12);
+      --ok-fg: #047857;
+      --info-bg: rgba(37, 99, 235, .11);
+      --info-fg: #1d4ed8;
+      --warn-bg: rgba(217, 119, 6, .12);
+      --warn-fg: #b45309;
+      --warn-border: rgba(217, 119, 6, .28);
+      --err-bg: rgba(220, 38, 38, .08);
+      --err-fg: #b91c1c;
+      --err-border: rgba(220, 38, 38, .22);
+
+      --star-card-bg: linear-gradient(135deg, rgba(245, 158, 11, .08), rgba(13, 148, 136, .06));
+      --star-card-border: rgba(217, 119, 6, .22);
+      --star-color: #d97706;
+
+      --code-bg: rgba(0, 0, 0, .045);
+      --toast-bg: #1f2430;
+      --toast-fg: #f8fafc;
+    }
+
+    /* macOS 深色：System Settings Grouped Inset Dark */
+    html[data-appearance="mac-dark"] {
+      --stage-bg: #111215;
+      --stage-grid: rgba(255, 255, 255, .03);
+      --toolbar-bg: rgba(32, 33, 38, .9);
+      --toolbar-border: rgba(255, 255, 255, .1);
+      --toolbar-text: #f1f5f9;
+      --toolbar-muted: #94a3b8;
+      --toolbar-pill-bg: rgba(255, 255, 255, .07);
+      --toolbar-pill-active: #3a3b42;
+      --toolbar-pill-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+
+      --win-shadow: 0 28px 68px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .11);
+      --win-radius: 14px;
+      --chrome-bg: #262629;
+      --chrome-border: rgba(255, 255, 255, .08);
+      --chrome-text: #d1d1d6;
+
+      --rail-bg: #1f1f22;
+      --rail-border: rgba(255, 255, 255, .07);
+      --rail-icon: #a1a1aa;
+      --rail-hover: rgba(255, 255, 255, .08);
+      --rail-active-bg: #14b8a6;
+      --rail-active-fg: #042420;
+
+      --sidebar-bg: #232326;
+      --sidebar-border: rgba(255, 255, 255, .08);
+      --sidebar-hover: rgba(255, 255, 255, .06);
+      --sidebar-active-bg: rgba(20, 184, 166, .18);
+      --sidebar-active-fg: #5eead4;
+
+      --canvas-bg: #1c1c1e;
+      --canvas-bg-image: none;
+
+      --card-bg: #2c2c2e;
+      --card-bg-subtle: #242426;
+      --card-border: rgba(255, 255, 255, .085);
+      --card-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+      --card-radius: 11px;
+      --divider: rgba(255, 255, 255, .08);
+
+      --text: #f5f5f7;
+      --text-2: #c7c7cc;
+      --muted: #98989f;
+
+      --accent: #14b8a6;
+      --accent-hover: #2dd4bf;
+      --accent-fg: #042320;
+      --accent-soft: #5eead4;
+      --accent-bg: rgba(20, 184, 166, .16);
+      --accent-border: rgba(45, 212, 191, .32);
+
+      --btn-bg: rgba(255, 255, 255, .09);
+      --btn-hover: rgba(255, 255, 255, .15);
+      --btn-border: rgba(255, 255, 255, .14);
+      --btn-text: #f5f5f7;
+
+      --switch-track: rgba(255, 255, 255, .18);
+      --switch-border: rgba(255, 255, 255, .14);
+      --switch-knob: #e5e5ea;
+      --switch-knob-on: #042320;
+
+      --ok-bg: rgba(16, 185, 129, .18);
+      --ok-fg: #6ee7b7;
+      --info-bg: rgba(59, 130, 246, .2);
+      --info-fg: #93c5fd;
+      --warn-bg: rgba(245, 158, 11, .16);
+      --warn-fg: #fcd34d;
+      --warn-border: rgba(245, 158, 11, .32);
+      --err-bg: rgba(239, 68, 68, .14);
+      --err-fg: #fca5a5;
+      --err-border: rgba(239, 68, 68, .3);
+
+      --star-card-bg: linear-gradient(135deg, rgba(245, 158, 11, .11), rgba(20, 184, 166, .08));
+      --star-card-border: rgba(251, 191, 36, .25);
+      --star-color: #fbbf24;
+
+      --code-bg: rgba(255, 255, 255, .07);
+      --toast-bg: #36363a;
+      --toast-fg: #f5f5f7;
+    }
+
+    /* Windows 深色：精确还原 src/shared/styles.css & src/windows/titlebar.css 静谧墨蓝基线 */
+    html[data-appearance="win-dark"] {
+      --font-sans: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+
+      --stage-bg: #0e1118;
+      --stage-grid: rgba(20, 184, 166, .04);
+      --toolbar-bg: rgba(23, 27, 36, .92);
+      --toolbar-border: rgba(255, 255, 255, .09);
+      --toolbar-text: #eef2f8;
+      --toolbar-muted: #8492a8;
+      --toolbar-pill-bg: rgba(255, 255, 255, .06);
+      --toolbar-pill-active: #242c3c;
+      --toolbar-pill-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+
+      --win-shadow: 0 28px 68px rgba(0, 0, 0, .58), 0 0 0 1px rgba(255, 255, 255, .09);
+      --win-radius: 10px;
+      --chrome-bg: #12151c;
+      --chrome-border: rgba(255, 255, 255, .06);
+      --chrome-text: #e8edf5;
+
+      --rail-bg: #171b24;
+      --rail-border: rgba(255, 255, 255, .05);
+      --rail-icon: rgba(255, 255, 255, .72);
+      --rail-hover: rgba(255, 255, 255, .09);
+      --rail-active-bg: #14b8a6;
+      --rail-active-fg: #ffffff;
+
+      --sidebar-bg: rgba(10, 13, 20, .3);
+      --sidebar-border: rgba(255, 255, 255, .06);
+      --sidebar-hover: rgba(255, 255, 255, .06);
+      --sidebar-active-bg: rgba(20, 184, 166, .14);
+      --sidebar-active-fg: #2dd4bf;
+
+      --canvas-bg: #1d2330;
+      --canvas-bg-image: radial-gradient(920px 420px at 18% 0%, rgba(20, 184, 166, .085), transparent 65%), linear-gradient(180deg, #1f2634 0%, #191f2b 100%);
+
+      --card-bg: rgba(255, 255, 255, .038);
+      --card-bg-subtle: rgba(255, 255, 255, .025);
+      --card-border: rgba(255, 255, 255, .08);
+      --card-shadow: none;
+      --card-radius: 12px;
+      --divider: rgba(255, 255, 255, .065);
+
+      --text: #eef2f8;
+      --text-2: #b9c4d6;
+      --muted: #8492a8;
+
+      --accent: #14b8a6;
+      --accent-hover: #2dd4bf;
+      --accent-fg: #062b29;
+      --accent-soft: #2dd4bf;
+      --accent-bg: rgba(20, 184, 166, .14);
+      --accent-border: rgba(20, 184, 166, .34);
+
+      --btn-bg: rgba(255, 255, 255, .08);
+      --btn-hover: rgba(255, 255, 255, .14);
+      --btn-border: rgba(255, 255, 255, .15);
+      --btn-text: #e7eaf0;
+
+      --switch-track: transparent;
+      --switch-border: rgba(255, 255, 255, .28);
+      --switch-knob: #cfd6e2;
+      --switch-knob-on: #06231f;
+
+      --ok-bg: rgba(20, 184, 166, .17);
+      --ok-fg: #6ee7d8;
+      --info-bg: rgba(59, 130, 246, .2);
+      --info-fg: #93c5fd;
+      --warn-bg: rgba(245, 158, 11, .14);
+      --warn-fg: #fcd34d;
+      --warn-border: rgba(245, 158, 11, .32);
+      --err-bg: rgba(239, 68, 68, .14);
+      --err-fg: #fca5a5;
+      --err-border: rgba(239, 68, 68, .34);
+
+      --star-card-bg: linear-gradient(135deg, rgba(245, 158, 11, .09), rgba(20, 184, 166, .09));
+      --star-card-border: rgba(251, 191, 36, .24);
+      --star-color: #fbbf24;
+
+      --code-bg: rgba(255, 255, 255, .065);
+      --toast-bg: #242c3c;
+      --toast-fg: #eef2f8;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      padding: 18px 18px 36px;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      background-color: var(--stage-bg);
+      background-image: radial-gradient(var(--stage-grid) 1px, transparent 1px);
+      background-size: 20px 20px;
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      transition: background-color .22s ease;
+    }
+
+    /* =====================================================================
+       顶部原型预览切换条
+       ===================================================================== */
+    .proto-bar {
+      max-width: 1120px;
+      margin: 0 auto 14px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--toolbar-bg);
+      border: 1px solid var(--toolbar-border);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      color: var(--toolbar-text);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, .06);
+    }
+
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: .01em;
+      white-space: nowrap;
+    }
+    .proto-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-bg);
+    }
+
+    .proto-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .proto-label {
+      font-size: 11.5px;
+      color: var(--toolbar-muted);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .proto-seg {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--toolbar-pill-bg);
+    }
+    .proto-seg button {
+      border: 0;
+      background: transparent;
+      color: var(--toolbar-muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+      white-space: nowrap;
+    }
+    .proto-seg button:hover { color: var(--toolbar-text); }
+    .proto-seg button.on {
+      background: var(--toolbar-pill-active);
+      color: var(--toolbar-text);
+      box-shadow: var(--toolbar-pill-shadow);
+    }
+
+    .proto-channel {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--toolbar-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .proto-channel input {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* =====================================================================
+       桌面应用窗口容器（自适应自然高度，支持独立浏览与内嵌展示）
+       ===================================================================== */
+    .app-window {
+      position: relative;
+      max-width: 1120px;
+      margin: 0 auto;
+      border-radius: var(--win-radius);
+      overflow: hidden;
+      box-shadow: var(--win-shadow);
+      background: var(--canvas-bg);
+      transition: background-color .22s ease, box-shadow .22s ease;
+    }
+
+    /* macOS 原生标题栏 */
+    .chrome-mac {
+      height: 38px;
+      padding: 0 14px;
+      background: var(--chrome-bg);
+      border-bottom: 1px solid var(--chrome-border);
+      display: grid;
+      grid-template-columns: 80px 1fr 80px;
+      align-items: center;
+      user-select: none;
+    }
+    .traffic-lights {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .traffic-lights span {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .18);
+    }
+    .tl-close { background: #ff5f57; }
+    .tl-min { background: #febc2e; }
+    .tl-max { background: #28c840; }
+    .chrome-title {
+      text-align: center;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--chrome-text);
+      letter-spacing: .01em;
+    }
+    .chrome-kbd {
+      text-align: right;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Windows 自绘标题栏 */
+    .chrome-win {
+      display: none;
+      height: 40px;
+      padding-left: 14px;
+      background: var(--chrome-bg);
+      border-bottom: 1px solid var(--chrome-border);
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    .win-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13.5px;
+      color: var(--chrome-text);
+    }
+    .win-left svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .win-controls {
+      display: flex;
+      height: 100%;
+    }
+    .win-ctrl {
+      width: 46px;
+      height: 100%;
+      border: 0;
+      background: transparent;
+      color: #cfd6e2;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .win-ctrl svg {
+      width: 13px;
+      height: 13px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.2;
+    }
+    .win-ctrl:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+    .win-ctrl.close:hover { background: #c42b1c; color: #fff; }
+
+    html[data-appearance="win-dark"] .chrome-mac { display: none; }
+    html[data-appearance="win-dark"] .chrome-win { display: flex; }
+
+    /* =====================================================================
+       主体三栏：左侧图标 Rail + 设置侧边栏 + 内容区
+       ===================================================================== */
+    .app-shell {
+      display: grid;
+      grid-template-columns: 60px 220px minmax(0, 1fr);
+      min-height: 760px;
+      background-color: var(--canvas-bg);
+      background-image: var(--canvas-bg-image);
+    }
+
+    /* 左侧图标栏 */
+    .rail {
+      background: var(--rail-bg);
+      border-right: 1px solid var(--rail-border);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px 0 12px;
+    }
+    .rail-group {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .rail-btn {
+      position: relative;
+      width: 100%;
+      height: 48px;
+      border: 0;
+      background: transparent;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      color: var(--rail-icon);
+      transition: color .14s ease;
+    }
+    .rail-btn::before {
+      content: "";
+      position: absolute;
+      inset: 4px 10px;
+      border-radius: 12px;
+      background: transparent;
+      transition: background .15s ease;
+    }
+    .rail-btn svg {
+      position: relative;
+      z-index: 1;
+      width: 21px;
+      height: 21px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .rail-btn:hover::before { background: var(--rail-hover); }
+    .rail-btn.active { color: var(--rail-active-fg); }
+    .rail-btn.active::before { background: var(--rail-active-bg); }
+
+    .update-dot {
+      position: absolute;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 2px var(--rail-bg);
+      z-index: 2;
+    }
+    .rail-btn .update-dot {
+      top: 10px;
+      right: 14px;
+    }
+
+    /* 设置侧边栏 */
+    .settings-nav {
+      padding: 20px 12px;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--sidebar-border);
+    }
+    .sn-title {
+      margin: 0 0 14px 10px;
+      font-size: 18px;
+      font-weight: 650;
+      color: var(--text);
+      letter-spacing: -.01em;
+    }
+    .sn-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      height: 38px;
+      padding: 0 11px;
+      margin-bottom: 2px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-2);
+      font: inherit;
+      font-size: 13.5px;
+      text-align: left;
+      cursor: pointer;
+      transition: background .14s ease, color .14s ease;
+    }
+    .sn-item svg {
+      width: 16px;
+      height: 16px;
+      fill: currentColor;
+      opacity: .8;
+      flex: 0 0 auto;
+    }
+    .sn-item svg.stroke-ico {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .sn-item:hover { background: var(--sidebar-hover); color: var(--text); }
+    .sn-item.on {
+      background: var(--sidebar-active-bg);
+      color: var(--sidebar-active-fg);
+      font-weight: 600;
+    }
+    .sn-item.on svg { opacity: 1; }
+    .sn-badge {
+      margin-left: auto;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    /* 设置主内容区 */
+    .settings-body {
+      padding: 26px clamp(20px, 3.6vw, 44px) 44px;
+      min-width: 0;
+    }
+    .sp-pane {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    html[data-appearance="win-dark"] .sp-pane {
+      max-width: 740px;
+    }
+
+    .sp-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 0 18px;
+    }
+    .sp-heading {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 650;
+      letter-spacing: -.015em;
+      color: var(--text);
+    }
+    .sp-subhead {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* 分组标题（Grouped Inset 风格） */
+    .about-section-label {
+      margin: 20px 0 8px 4px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .02em;
+      color: var(--muted);
+    }
+
+    /* 通用分组卡片 */
+    .about-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--card-radius);
+      box-shadow: var(--card-shadow);
+      overflow: hidden;
+      transition: background-color .2s ease, border-color .2s ease;
+    }
+
+    /* =====================================================================
+       1. 顶部 App 身份卡片
+       ===================================================================== */
+    .identity-card {
+      padding: 20px;
+      display: flex;
+      gap: 18px;
+      align-items: flex-start;
+    }
+    .app-icon-wrap {
+      width: 64px;
+      height: 64px;
+      flex: 0 0 auto;
+      border-radius: 15px;
+      overflow: hidden;
+      box-shadow: 0 8px 20px rgba(13, 148, 136, .24), inset 0 1px 0 rgba(255, 255, 255, .28);
+    }
+    .app-icon-wrap svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .identity-body {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .identity-top {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+    .identity-name {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -.015em;
+      color: var(--text);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.5;
+      white-space: nowrap;
+    }
+    .pill-version {
+      background: var(--accent-bg);
+      color: var(--accent-soft);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .pill-meta {
+      background: var(--code-bg);
+      color: var(--text-2);
+      font-weight: 500;
+    }
+    .identity-env {
+      margin-top: 7px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .env-sep { opacity: .45; }
+    .identity-bio {
+      margin: 10px 0 0;
+      font-size: 13px;
+      line-height: 1.68;
+      color: var(--text-2);
+    }
+
+    /* =====================================================================
+       2. 软件更新卡片（5 态 + 就绪态）
+       ===================================================================== */
+    .about-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 15px 18px;
+      position: relative;
+    }
+    .about-row + .about-row::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 18px;
+      right: 0;
+      height: 1px;
+      background: var(--divider);
+    }
+    html[data-appearance="win-dark"] .about-row + .about-row::before {
+      left: 0;
+    }
+
+    .row-text {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .row-title-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .row-label {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .row-desc {
+      margin-top: 3px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .row-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+
+    /* 状态徽章 */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .status-pill.is-ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .status-pill.is-info { background: var(--info-bg); color: var(--info-fg); }
+    .status-pill.is-accent { background: var(--accent-bg); color: var(--accent-soft); }
+    .status-pill.is-err { background: var(--err-bg); color: var(--err-fg); }
+
+    .mini-spin {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      border: 1.8px solid currentColor;
+      border-top-color: transparent;
+      animation: spin .75s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* 更新详情展开面板 */
+    .update-panel {
+      margin: 0 18px 16px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--card-bg-subtle);
+      border: 1px solid var(--card-border);
+    }
+    .update-panel.is-ready {
+      background: var(--ok-bg);
+      border-color: color-mix(in srgb, var(--ok-fg) 26%, transparent);
+    }
+    .update-panel.is-error {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+    }
+
+    .up-checking-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .up-checking-spinner {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid var(--accent-border);
+      border-top-color: var(--accent);
+      animation: spin .75s linear infinite;
+      flex: 0 0 auto;
+    }
+
+    .up-ver-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .up-ver-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--text);
+    }
+    .up-ver-meta {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .degraded-banner {
+      margin: 0 0 10px;
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-fg);
+      font-size: 12px;
+      line-height: 1.55;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .degraded-banner svg {
+      width: 15px;
+      height: 15px;
+      flex: 0 0 auto;
+      margin-top: 2px;
+      fill: currentColor;
+    }
+
+    .notes-wrap {
+      margin: 8px 0 12px;
+    }
+    .notes-toggle {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--accent-soft);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .notes-toggle:hover { text-decoration: underline; }
+    .notes-list {
+      margin: 8px 0 0;
+      padding: 10px 14px 10px 28px;
+      border-radius: 8px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      max-height: 142px;
+      overflow-y: auto;
+      font-size: 12.5px;
+      line-height: 1.68;
+      color: var(--text-2);
+    }
+    .notes-list li + li { margin-top: 3px; }
+
+    /* 下载进度条 */
+    .dl-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .dl-phase {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .dl-stats {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .dl-track {
+      height: 7px;
+      border-radius: 999px;
+      background: var(--code-bg);
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .dl-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+      transition: width .16s linear;
+    }
+    .dl-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* 就绪态 */
+    .ready-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .ready-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--ok-fg);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      font-size: 13px;
+      font-weight: 700;
+      margin-top: 1px;
+    }
+    html[data-appearance="mac-dark"] .ready-icon,
+    html[data-appearance="win-dark"] .ready-icon {
+      color: #052622;
+    }
+    .ready-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--text);
+    }
+    .ready-desc {
+      margin-top: 3px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text-2);
+    }
+
+    /* 失败态 */
+    .err-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .err-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--err-fg);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex: 0 0 auto;
+      margin-top: 1px;
+    }
+    html[data-appearance="mac-dark"] .err-icon,
+    html[data-appearance="win-dark"] .err-icon {
+      color: #2b0b0e;
+    }
+    .err-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--err-fg);
+    }
+    .err-desc {
+      margin-top: 3px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text-2);
+    }
+
+    .up-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* =====================================================================
+       按钮 & 开关控件
+       ===================================================================== */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 8px;
+      border: 1px solid var(--btn-border);
+      background: var(--btn-bg);
+      color: var(--btn-text);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background .14s ease, border-color .14s ease, transform .1s ease, opacity .14s ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--btn-hover); }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    .btn svg {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: transparent;
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--accent-soft);
+      padding: 0 8px;
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--accent-bg); }
+
+    .btn-copied {
+      border-color: var(--accent-border);
+      background: var(--accent-bg);
+      color: var(--accent-soft);
+    }
+
+    /* Switch */
+    .sp-switch {
+      position: relative;
+      flex: 0 0 auto;
+      width: 44px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid var(--switch-border);
+      border-radius: 999px;
+      background: var(--switch-track);
+      cursor: pointer;
+      transition: background .16s ease, border-color .16s ease;
+    }
+    .sp-switch i {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--switch-knob);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+      transition: transform .16s ease, background .16s ease;
+    }
+    .sp-switch[aria-checked="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .sp-switch[aria-checked="true"] i {
+      transform: translateX(20px);
+      background: var(--switch-knob-on);
+    }
+
+    /* =====================================================================
+       3. GitHub & Issue 预填预览抽屉
+       ===================================================================== */
+    .mono-url {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--code-bg);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-2);
+      word-break: break-all;
+    }
+
+    .issue-preview {
+      margin: 0 18px 16px;
+      padding: 13px 15px;
+      border-radius: 9px;
+      background: var(--card-bg-subtle);
+      border: 1px dashed var(--accent-border);
+    }
+    .issue-preview-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-soft);
+    }
+    .issue-privacy-tag {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ok-fg);
+      background: var(--ok-bg);
+      padding: 1px 8px;
+      border-radius: 999px;
+    }
+    .issue-url-box {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--muted);
+      background: var(--code-bg);
+      padding: 6px 9px;
+      border-radius: 6px;
+      word-break: break-all;
+      max-height: 46px;
+      overflow-y: auto;
+      margin-bottom: 8px;
+    }
+    .issue-body-pre {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 7px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+      color: var(--text-2);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* =====================================================================
+       4. 支持点星（Star）引导卡片
+       ===================================================================== */
+    .star-card {
+      margin-top: 16px;
+      padding: 18px 20px;
+      border-radius: var(--card-radius);
+      background: var(--star-card-bg);
+      border: 1px solid var(--star-card-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .star-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 13px;
+      flex: 1 1 280px;
+      min-width: 0;
+    }
+    .star-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, .16);
+      color: var(--star-color);
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+    .star-badge svg {
+      width: 20px;
+      height: 20px;
+      fill: currentColor;
+    }
+    .star-title {
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--text);
+    }
+    .star-desc {
+      margin-top: 3px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text-2);
+    }
+    .btn-star {
+      background: var(--card-bg);
+      border: 1px solid var(--star-card-border);
+      color: var(--text);
+      font-weight: 600;
+      height: 36px;
+      padding: 0 15px;
+    }
+    .btn-star svg { color: var(--star-color); fill: currentColor; }
+    .btn-star:hover {
+      border-color: var(--star-color);
+      background: var(--card-bg);
+    }
+
+    /* 底部版权轻脚注 */
+    .about-foot {
+      margin-top: 18px;
+      padding: 0 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    /* 轻提示 Toast */
+    .proto-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translate(-50%, 16px);
+      opacity: 0;
+      pointer-events: none;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: var(--toast-bg);
+      color: var(--toast-fg);
+      border: 1px solid rgba(255, 255, 255, .1);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, .28);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 90;
+      max-width: min(520px, calc(100vw - 32px));
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .proto-toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    /* 响应式折叠（窄屏下收起左侧图标栏，保留侧栏与内容） */
+    @media (max-width: 820px) {
+      body { padding: 12px 10px 28px; }
+      .app-shell { grid-template-columns: 1fr; min-height: auto; }
+      .rail { display: none; }
+      .settings-nav {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        overflow-x: auto;
+        padding: 10px 12px;
+        border-right: 0;
+        border-bottom: 1px solid var(--sidebar-border);
+      }
+      .sn-title { display: none; }
+      .sn-item {
+        width: auto;
+        flex: 0 0 auto;
+        height: 32px;
+        padding: 0 10px;
+        margin: 0;
+        font-size: 12.5px;
+      }
+      .identity-card { flex-direction: column; }
+      .about-row { flex-direction: column; align-items: flex-start; }
+      .proto-channel { margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 顶部原型切换控制台 -->
+  <section class="proto-bar" aria-label="原型状态与外观切换控制台">
+    <div class="proto-brand">
+      <span class="proto-dot" aria-hidden="true"></span>
+      <span>TauriView 交互原型 · 关于我</span>
+    </div>
+
+    <div class="proto-group">
+      <span class="proto-label">更新状态</span>
+      <div class="proto-seg" id="stateSeg" role="group" aria-label="更新状态切换">
+        <button type="button" data-state="up_to_date" class="on">已是最新</button>
+        <button type="button" data-state="checking">正在检查</button>
+        <button type="button" data-state="available">发现新版本</button>
+        <button type="button" data-state="downloading">正在下载</button>
+        <button type="button" data-state="error">检查失败</button>
+      </div>
+    </div>
+
+    <div class="proto-group">
+      <span class="proto-label">外观</span>
+      <div class="proto-seg" id="themeSeg" role="group" aria-label="外观风格切换">
+        <button type="button" data-theme="mac-light" class="on">macOS 浅色</button>
+        <button type="button" data-theme="mac-dark">macOS 深色</button>
+        <button type="button" data-theme="win-dark">Windows 深色</button>
+      </div>
+    </div>
+
+    <label class="proto-channel" title="切换自动更新通道与未签名/只读降级手动下载模式">
+      <input type="checkbox" id="degradedToggle" />
+      <span>模拟降级下载模式</span>
+    </label>
+  </section>
+
+  <!-- 模拟 TauriView 桌面窗口 -->
+  <div class="app-window" role="application" aria-label="TauriView 设置窗口原型">
+    <!-- macOS 窗口栏 -->
+    <header class="chrome-mac" aria-hidden="true">
+      <div class="traffic-lights">
+        <span class="tl-close"></span>
+        <span class="tl-min"></span>
+        <span class="tl-max"></span>
+      </div>
+      <div class="chrome-title">TauriView</div>
+      <div class="chrome-kbd">⌘, 设置</div>
+    </header>
+
+    <!-- Windows 自绘标题栏 -->
+    <header class="chrome-win" aria-hidden="true">
+      <div class="win-left">
+        <svg viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="19" height="19" rx="5"/><path d="M12 7.2v9.4M12 7.2c-1.9-1-4.2-1.3-6-1v9.2c1.8-.3 4.1 0 6 1 1.9-1 4.2-1.3 6-1V6.2c-1.8-.3-4.1 0-6 1z"/></svg>
+        <span>TauriView</span>
+      </div>
+      <div class="win-controls">
+        <button class="win-ctrl" type="button" tabindex="-1"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+        <button class="win-ctrl" type="button" tabindex="-1"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+        <button class="win-ctrl close" type="button" tabindex="-1"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+    </header>
+
+    <div class="app-shell">
+      <!-- 左侧图标栏 -->
+      <nav class="rail" aria-label="主导航">
+        <div class="rail-group">
+          <button class="rail-btn" type="button" title="最近阅读" data-other-nav="最近阅读">
+            <svg viewBox="0 0 24 24"><path d="M4.2 11.3 12 4.8l7.8 6.5V19a1 1 0 0 1-1 1h-4.3v-5.9H9.5V20H5.2a1 1 0 0 1-1-1z"/></svg>
+          </button>
+          <button class="rail-btn" type="button" title="全部图书" data-other-nav="全部图书">
+            <svg viewBox="0 0 24 24"><path d="M5.3 5.4v13.2M9.6 5.4v13.2M13.9 5.4v13.2"/><path d="M17.7 6.2l1.9 12.3"/></svg>
+          </button>
+          <button class="rail-btn" type="button" title="批注" data-other-nav="批注">
+            <svg viewBox="0 0 24 24"><path d="M5.2 4.8h8.4l4.9 4.9v9.5H5.2z"/><path d="M13.4 5v4.7h4.8"/><path d="M8.6 12.9h6.2M8.6 16h4.2"/></svg>
+          </button>
+          <button class="rail-btn" type="button" title="阅读见解" data-other-nav="阅读见解">
+            <svg viewBox="0 0 24 24"><path d="M5.6 19.2v-7.1M12 19.2V6.4M18.4 19.2v-4.6"/></svg>
+          </button>
+        </div>
+        <div class="rail-group">
+          <button class="rail-btn active" type="button" title="设置">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          </button>
+          <button class="rail-btn" type="button" title="关于我" id="railAboutBtn">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.4"/><circle cx="12" cy="8" r=".9" fill="currentColor" stroke="none"/></svg>
+            <span class="update-dot" id="railUpdateDot" hidden></span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- 设置侧边栏 -->
+      <aside class="settings-nav" aria-label="设置分类">
+        <h2 class="sn-title">设置</h2>
+        <button class="sn-item" type="button" data-other-pane="阅读">
+          <svg viewBox="0 0 24 24"><path d="M4 5h6v14H4zm10 0h6v14h-6z"/></svg>阅读
+        </button>
+        <button class="sn-item" type="button" data-other-pane="常规">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>常规
+        </button>
+        <button class="sn-item" type="button" data-other-pane="云同步">
+          <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>云同步
+        </button>
+        <button class="sn-item" type="button" data-other-pane="导出">
+          <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 17l-5.4-5.6L8 10l3 3zM4 15h2v4h12v-4h2v6H4z"/></svg>导出
+        </button>
+        <button class="sn-item" type="button" data-other-pane="AI 理解">
+          <svg viewBox="0 0 24 24"><path d="M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15.4l-1.6-4.6L6 9.2l4.4-1.6zM18.5 14l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>AI 理解
+        </button>
+        <button class="sn-item" type="button" data-other-pane="词典">
+          <svg viewBox="0 0 24 24"><path d="M4 4h7v16H4zm9 0h7v16h-7zM6 7v2h3V7zm9 0v2h3V7z"/></svg>词典
+        </button>
+        <button class="sn-item" type="button" data-other-pane="听书">
+          <svg class="stroke-ico" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3"/><path d="M2.5 20v-2a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v2zM15 5a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg>听书
+        </button>
+        <button class="sn-item on" type="button" aria-current="page">
+          <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>
+          <span>关于我</span>
+          <span class="sn-badge" id="navUpdateDot" hidden></span>
+        </button>
+      </aside>
+
+      <!-- 主内容区：「关于我」 -->
+      <main class="settings-body">
+        <div class="sp-pane">
+          <div class="sp-head">
+            <h1 class="sp-heading">关于我</h1>
+            <span class="sp-subhead" id="styleCaption">macOS Grouped Inset · 浅色外观</span>
+          </div>
+
+          <!-- 1. 顶部 App 身份卡片 -->
+          <section class="about-card identity-card" aria-label="应用信息">
+            <div class="app-icon-wrap" aria-hidden="true">
+              <!-- 忠实还原 src-tauri/icons/128x128.png 图标 -->
+              <svg viewBox="0 0 128 128">
+                <defs>
+                  <linearGradient id="tvIconBg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#05a89d"/>
+                    <stop offset="100%" stop-color="#008980"/>
+                  </linearGradient>
+                </defs>
+                <rect width="128" height="128" rx="28" fill="url(#tvIconBg)"/>
+                <path d="M21 33.5 60.5 41.2V98L21 89.2Z" fill="#ffffff"/>
+                <path d="M107 33.5 67.5 41.2V98L107 89.2Z" fill="#ffffff"/>
+                <path d="M21 87.2 61.5 96.4v3.4L21 90.4Z" fill="#e6f7f5"/>
+                <path d="M107 87.2 66.5 96.4v3.4L107 90.4Z" fill="#e6f7f5"/>
+              </svg>
+            </div>
+            <div class="identity-body">
+              <div class="identity-top">
+                <h2 class="identity-name">TauriView</h2>
+                <span class="pill pill-version" id="appVersionBadge">v0.1.0</span>
+                <span class="pill pill-meta">MIT 开源</span>
+              </div>
+              <div class="identity-env" id="runtimeEnvRow">
+                <span id="envOsArch">macOS 15.3 · Apple Silicon</span>
+                <span class="env-sep">·</span>
+                <span id="envEngine">WKWebView</span>
+                <span class="env-sep">·</span>
+                <span>Tauri 2 + epub.js / pdf.js</span>
+              </div>
+              <p class="identity-bio">
+                由独立开发者 phoenine 打造与维护的本地优先 EPUB / PDF 阅读器。无广告、无订阅、无书架上限，阅读、批注与离线词典均在本机完成（可选开启 Google Drive 云同步或接入 AI 服务）。
+              </p>
+            </div>
+          </section>
+
+          <!-- 2. 软件更新卡片 -->
+          <div class="about-section-label">软件更新</div>
+          <section class="about-card" aria-label="检查新包与自动更新">
+            <div class="about-row">
+              <div class="row-text">
+                <div class="row-title-line">
+                  <span class="row-label">版本检查与更新</span>
+                  <span class="status-pill is-ok" id="updateStatusPill">已是最新版本</span>
+                </div>
+                <div class="row-desc" id="updateLastChecked">当前版本 v0.1.0 · 上次检查：今天 10:32</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="checkUpdateBtn" type="button">检查更新</button>
+              </div>
+            </div>
+
+            <!-- 动态展开区：正在检查 -->
+            <div class="update-panel" id="panelChecking" hidden>
+              <div class="up-checking-row">
+                <span class="up-checking-spinner" aria-hidden="true"></span>
+                <span>正在连接 GitHub Releases 检查最新版本…</span>
+              </div>
+            </div>
+
+            <!-- 动态展开区：发现新版本 -->
+            <div class="update-panel" id="panelAvailable" hidden>
+              <div class="up-ver-head">
+                <div class="up-ver-title">
+                  <span>TauriView v0.2.0</span>
+                  <span class="pill pill-version">新版本</span>
+                </div>
+                <span class="up-ver-meta" id="newVerMeta">2026-12-28 发布 · 24.2 MB</span>
+              </div>
+
+              <div class="degraded-banner" id="degradedNotice" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2zm0-4h-2V7h2z"/></svg>
+                <span id="degradedText">当前为未签名预览版（或运行在只读挂载卷），暂不支持原地自动替换，点击按钮将前往 GitHub 下载对应平台的最新安装包。</span>
+              </div>
+
+              <div class="notes-wrap">
+                <button class="notes-toggle" id="toggleNotesBtn" type="button" aria-expanded="true">收起更新内容 ▴</button>
+                <ul class="notes-list" id="releaseNotesList">
+                  <li>设置页「关于我们」升级为「关于我」，支持动态读取版本与系统环境。</li>
+                  <li>新增应用内检查更新与 minisign 签名自动更新，重启前自动落盘阅读进度与批注。</li>
+                  <li>优化 EPUB 双栏切换与 WebKit 排版稳定性，修复偶发翻页跳位。</li>
+                  <li>优化 Google Drive 云同步离线重连提示与增量拉取效率。</li>
+                </ul>
+              </div>
+
+              <div class="up-actions">
+                <button class="btn btn-primary" id="installUpdateBtn" type="button">立即下载并更新</button>
+                <button class="btn" id="openReleasePageBtn" type="button">查看完整更新日志 ↗</button>
+              </div>
+            </div>
+
+            <!-- 动态展开区：正在下载 / 校验 -->
+            <div class="update-panel" id="panelDownloading" hidden>
+              <div class="dl-head">
+                <span class="dl-phase" id="dlPhaseText">正在下载 macOS Apple Silicon 更新包…</span>
+                <span class="dl-stats" id="dlStatsText">0.0 MB / 24.2 MB · 0%</span>
+              </div>
+              <div class="dl-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="dlProgressRole">
+                <div class="dl-fill" id="dlFill"></div>
+              </div>
+              <div class="dl-foot">
+                <span id="dlSpeedText">下载速度 4.6 MB/s · 将在完成后校验数字签名</span>
+                <button class="btn" id="cancelDownloadBtn" type="button">取消</button>
+              </div>
+            </div>
+
+            <!-- 动态展开区：下载校验完成，等待重启 -->
+            <div class="update-panel is-ready" id="panelReady" hidden>
+              <div class="ready-head">
+                <span class="ready-icon" aria-hidden="true">✓</span>
+                <div>
+                  <div class="ready-title">更新已就绪，重启应用生效</div>
+                  <div class="ready-desc" id="readyDesc">
+                    TauriView v0.2.0 已通过 minisign 签名校验。重启前将自动停止朗读并执行数据落盘（阅读进度、批注与同步队列零丢失）。
+                  </div>
+                </div>
+              </div>
+              <div class="up-actions">
+                <button class="btn btn-primary" id="restartNowBtn" type="button">立即重启并更新</button>
+                <button class="btn" id="restartLaterBtn" type="button">稍后手动重启</button>
+                <button class="btn btn-ghost" id="replayDownloadBtn" type="button">重播下载进度</button>
+              </div>
+            </div>
+
+            <!-- 动态展开区：检查失败 -->
+            <div class="update-panel is-error" id="panelError" hidden>
+              <div class="err-head">
+                <span class="err-icon" aria-hidden="true">!</span>
+                <div>
+                  <div class="err-title">检查更新失败</div>
+                  <div class="err-desc">
+                    无法连接到 GitHub 更新服务器（网络超时或触发未认证 API 速率限制）。你可以稍后重试，或直接前往 Releases 页面手动下载新版本。
+                  </div>
+                </div>
+              </div>
+              <div class="up-actions">
+                <button class="btn btn-primary" id="retryCheckBtn" type="button">重试检查</button>
+                <button class="btn" id="openReleasesErrBtn" type="button">前往 Releases 页面 ↗</button>
+              </div>
+            </div>
+
+            <!-- 自动检查开关 -->
+            <div class="about-row">
+              <div class="row-text">
+                <div class="row-label">启动时自动检查更新</div>
+                <div class="row-desc">应用启动后在后台静默检查（每 24 小时最多一次），不会弹窗打断阅读</div>
+              </div>
+              <button class="sp-switch" id="autoCheckSwitch" type="button" role="switch" aria-checked="true" aria-label="启动时自动检查更新"><i></i></button>
+            </div>
+          </section>
+
+          <!-- 3. 开源与反馈分组 -->
+          <div class="about-section-label">开源与反馈</div>
+          <section class="about-card" aria-label="GitHub 与问题反馈">
+            <div class="about-row">
+              <div class="row-text">
+                <div class="row-label">GitHub 项目主页</div>
+                <div class="mono-url">https://github.com/phoenine/TauriView</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="copyRepoBtn" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span id="copyRepoLabel">复制链接</span>
+                </button>
+                <button class="btn" id="openRepoBtn" type="button">打开主页 ↗</button>
+              </div>
+            </div>
+
+            <div class="about-row">
+              <div class="row-text">
+                <div class="row-label">上报 Issue / 反馈问题</div>
+                <div class="row-desc">自动预填版本号与系统环境模板，绝不包含书名、本地路径或任何个人数据</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="previewIssueBtn" type="button" aria-expanded="false">预览预填模板</button>
+                <button class="btn" id="openIssueBtn" type="button">上报 Issue ↗</button>
+              </div>
+            </div>
+
+            <!-- 可展开的 Issue 预填内容预览 -->
+            <div class="issue-preview" id="issuePreviewBox" hidden>
+              <div class="issue-preview-head">
+                <span>将通过白名单外链打开并预填以下内容</span>
+                <span class="issue-privacy-tag">已脱敏 · 无个人隐私</span>
+              </div>
+              <div class="issue-url-box" id="issueUrlPreview"></div>
+              <pre class="issue-body-pre" id="issueBodyPreview"></pre>
+            </div>
+
+            <div class="about-row">
+              <div class="row-text">
+                <div class="row-label">开源协议</div>
+                <div class="row-desc">MIT License · Copyright (c) 2026 phoenine · 自由使用、修改与分发</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="openLicenseBtn" type="button">查看 LICENSE ↗</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. 支持点星（Star）卡片 -->
+          <section class="star-card" aria-label="支持作者与点星">
+            <div class="star-left">
+              <div class="star-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
+              </div>
+              <div>
+                <div class="star-title">喜欢 TauriView？</div>
+                <div class="star-desc">
+                  这是一个用业余时间慢慢打磨的个人开源项目。如果它陪你读完了几本好书，欢迎去 GitHub 点一颗 Star 支持作者。
+                </div>
+              </div>
+            </div>
+            <button class="btn btn-star" id="starRepoBtn" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
+              <span>去 GitHub 点亮 Star ↗</span>
+            </button>
+          </section>
+
+          <footer class="about-foot">
+            <span>外链仅放行 github.com/phoenine/TauriView · 更新包强制签名校验</span>
+            <span id="footChannelMeta">更新通道：Tauri 自动更新</span>
+          </footer>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div class="proto-toast" id="protoToast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const REPO_URL = "https://github.com/phoenine/TauriView";
+      const RELEASES_URL = REPO_URL + "/releases";
+      const RELEASE_TAG_URL = REPO_URL + "/releases/tag/v0.2.0";
+      const LICENSE_URL = REPO_URL + "/blob/main/LICENSE";
+      const CURRENT_VER = "0.1.0";
+      const NEW_VER = "0.2.0";
+
+      const PROFILES = {
+        "mac-light": {
+          caption: "macOS Grouped Inset · 浅色外观",
+          osLabel: "macOS 15.3 · Apple Silicon",
+          osIssue: "macOS 15.3 (Apple Silicon / aarch64)",
+          engine: "WKWebView",
+          pkgSizeMb: 24.2,
+          pkgLabel: "macOS Apple Silicon 更新包（.app.tar.gz）",
+          downloadAsset: "TauriView_0.2.0_aarch64.dmg",
+        },
+        "mac-dark": {
+          caption: "macOS Grouped Inset · 深色外观",
+          osLabel: "macOS 15.3 · Apple Silicon",
+          osIssue: "macOS 15.3 (Apple Silicon / aarch64)",
+          engine: "WKWebView",
+          pkgSizeMb: 24.2,
+          pkgLabel: "macOS Apple Silicon 更新包（.app.tar.gz）",
+          downloadAsset: "TauriView_0.2.0_aarch64.dmg",
+        },
+        "win-dark": {
+          caption: "Windows 墨蓝暗色基线 · 现有设置风格",
+          osLabel: "Windows 11 · x64",
+          osIssue: "Windows 11 24H2 (x64 / x86_64)",
+          engine: "WebView2",
+          pkgSizeMb: 26.8,
+          pkgLabel: "Windows x64 安装更新包（NSIS setup.exe）",
+          downloadAsset: "TauriView_0.2.0_x64-setup.exe",
+        },
+      };
+
+      const state = {
+        appearance: "mac-light",
+        updateState: "up_to_date", // up_to_date | checking | available | downloading | ready | error
+        degraded: false,
+        autoCheck: true,
+        lastChecked: "今天 10:32",
+        notesOpen: true,
+        issuePreviewOpen: false,
+        dlTimer: null,
+        checkTimer: null,
+        toastTimer: null,
+        copyTimer: null,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      const els = {
+        stateSeg: $("stateSeg"),
+        themeSeg: $("themeSeg"),
+        degradedToggle: $("degradedToggle"),
+        styleCaption: $("styleCaption"),
+        envOsArch: $("envOsArch"),
+        envEngine: $("envEngine"),
+        railUpdateDot: $("railUpdateDot"),
+        navUpdateDot: $("navUpdateDot"),
+        updateStatusPill: $("updateStatusPill"),
+        updateLastChecked: $("updateLastChecked"),
+        checkUpdateBtn: $("checkUpdateBtn"),
+        panelChecking: $("panelChecking"),
+        panelAvailable: $("panelAvailable"),
+        panelDownloading: $("panelDownloading"),
+        panelReady: $("panelReady"),
+        panelError: $("panelError"),
+        newVerMeta: $("newVerMeta"),
+        degradedNotice: $("degradedNotice"),
+        toggleNotesBtn: $("toggleNotesBtn"),
+        releaseNotesList: $("releaseNotesList"),
+        installUpdateBtn: $("installUpdateBtn"),
+        openReleasePageBtn: $("openReleasePageBtn"),
+        dlPhaseText: $("dlPhaseText"),
+        dlStatsText: $("dlStatsText"),
+        dlProgressRole: $("dlProgressRole"),
+        dlFill: $("dlFill"),
+        dlSpeedText: $("dlSpeedText"),
+        cancelDownloadBtn: $("cancelDownloadBtn"),
+        readyDesc: $("readyDesc"),
+        restartNowBtn: $("restartNowBtn"),
+        restartLaterBtn: $("restartLaterBtn"),
+        replayDownloadBtn: $("replayDownloadBtn"),
+        retryCheckBtn: $("retryCheckBtn"),
+        openReleasesErrBtn: $("openReleasesErrBtn"),
+        autoCheckSwitch: $("autoCheckSwitch"),
+        copyRepoBtn: $("copyRepoBtn"),
+        copyRepoLabel: $("copyRepoLabel"),
+        openRepoBtn: $("openRepoBtn"),
+        previewIssueBtn: $("previewIssueBtn"),
+        openIssueBtn: $("openIssueBtn"),
+        issuePreviewBox: $("issuePreviewBox"),
+        issueUrlPreview: $("issueUrlPreview"),
+        issueBodyPreview: $("issueBodyPreview"),
+        openLicenseBtn: $("openLicenseBtn"),
+        starRepoBtn: $("starRepoBtn"),
+        footChannelMeta: $("footChannelMeta"),
+        protoToast: $("protoToast"),
+      };
+
+      function showToast(msg, duration = 2600) {
+        clearTimeout(state.toastTimer);
+        els.protoToast.textContent = msg;
+        els.protoToast.classList.add("show");
+        state.toastTimer = setTimeout(() => {
+          els.protoToast.classList.remove("show");
+        }, duration);
+      }
+
+      function clearTimers() {
+        if (state.dlTimer) {
+          clearInterval(state.dlTimer);
+          state.dlTimer = null;
+        }
+        if (state.checkTimer) {
+          clearTimeout(state.checkTimer);
+          state.checkTimer = null;
+        }
+      }
+
+      function buildIssuePayload() {
+        const p = PROFILES[state.appearance];
+        const channel = state.degraded ? "手动下载（未启用签名自动更新）" : "自动更新（minisign 签名校验）";
+        const body = [
+          "### 问题描述",
+          "<!-- 请简述你遇到的问题或功能建议 -->",
+          "",
+          "### 复现步骤（如适用）",
+          "1. ",
+          "2. ",
+          "",
+          "### 运行环境（由 TauriView 自动填写）",
+          "- TauriView 版本：v" + CURRENT_VER,
+          "- 操作系统：" + p.osIssue,
+          "- 渲染引擎：" + p.engine,
+          "- 更新通道：" + channel,
+        ].join("\n");
+
+        const params = new URLSearchParams({
+          labels: "feedback",
+          body,
+        });
+        return {
+          url: REPO_URL + "/issues/new?" + params.toString(),
+          body,
+        };
+      }
+
+      function renderProfile() {
+        const p = PROFILES[state.appearance];
+        document.documentElement.dataset.appearance = state.appearance;
+        els.styleCaption.textContent = p.caption;
+        els.envOsArch.textContent = p.osLabel;
+        els.envEngine.textContent = p.engine;
+        els.newVerMeta.textContent = "2026-12-28 发布 · " + p.pkgSizeMb.toFixed(1) + " MB";
+        els.footChannelMeta.textContent = state.degraded
+          ? "更新通道：GitHub Releases API（降级手动下载）"
+          : "更新通道：Tauri 自动更新（latest.json + minisign）";
+
+        els.readyDesc.textContent =
+          state.appearance === "win-dark"
+            ? "TauriView v" + NEW_VER + " 安装包已通过 minisign 签名校验。点击重启前会自动停止听书并刷盘阅读进度与批注，再交由 NSIS 安全覆盖安装。"
+            : "TauriView v" + NEW_VER + " 已通过 minisign 签名校验。重启前将自动停止朗读并执行数据落盘（阅读进度、批注与同步队列零丢失）。";
+
+        const issue = buildIssuePayload();
+        els.issueUrlPreview.textContent = issue.url;
+        els.issueBodyPreview.textContent = issue.body;
+
+        for (const btn of els.themeSeg.querySelectorAll("button")) {
+          btn.classList.toggle("on", btn.dataset.theme === state.appearance);
+        }
+      }
+
+      function syncStateSeg() {
+        const activeSeg = state.updateState === "ready" ? "downloading" : state.updateState;
+        for (const btn of els.stateSeg.querySelectorAll("button")) {
+          btn.classList.toggle("on", btn.dataset.state === activeSeg);
+        }
+      }
+
+      function setPill(cls, text, spinning = false) {
+        els.updateStatusPill.className = "status-pill " + cls;
+        els.updateStatusPill.textContent = "";
+        if (spinning) {
+          const sp = document.createElement("span");
+          sp.className = "mini-spin";
+          sp.setAttribute("aria-hidden", "true");
+          els.updateStatusPill.appendChild(sp);
+        }
+        els.updateStatusPill.appendChild(document.createTextNode(text));
+      }
+
+      function renderUpdateState() {
+        const st = state.updateState;
+        const p = PROFILES[state.appearance];
+        syncStateSeg();
+
+        const hasNotice = st === "available" || st === "ready";
+        els.railUpdateDot.hidden = !hasNotice;
+        els.navUpdateDot.hidden = !hasNotice;
+
+        els.panelChecking.hidden = st !== "checking";
+        els.panelAvailable.hidden = st !== "available";
+        els.panelDownloading.hidden = st !== "downloading";
+        els.panelReady.hidden = st !== "ready";
+        els.panelError.hidden = st !== "error";
+
+        els.degradedNotice.hidden = !state.degraded;
+        els.installUpdateBtn.textContent = state.degraded ? "前往下载新安装包 ↗" : "立即下载并更新";
+
+        els.checkUpdateBtn.disabled = st === "checking" || st === "downloading";
+
+        if (st === "up_to_date") {
+          setPill("is-ok", "已是最新版本");
+          els.updateLastChecked.textContent = "当前版本 v" + CURRENT_VER + " · 上次检查：" + state.lastChecked;
+          els.checkUpdateBtn.textContent = "检查更新";
+        } else if (st === "checking") {
+          setPill("is-info", "正在检查…", true);
+          els.updateLastChecked.textContent = "当前版本 v" + CURRENT_VER + " · 正在向 GitHub 查询最新发行版";
+          els.checkUpdateBtn.textContent = "检查中…";
+        } else if (st === "available") {
+          setPill("is-accent", "发现新版本 v" + NEW_VER);
+          els.updateLastChecked.textContent = "当前版本 v" + CURRENT_VER + " · 上次检查：" + state.lastChecked;
+          els.checkUpdateBtn.textContent = "重新检查";
+        } else if (st === "downloading") {
+          setPill("is-info", "正在下载更新", true);
+          els.updateLastChecked.textContent = "正在获取 v" + NEW_VER + " · " + p.pkgLabel;
+          els.checkUpdateBtn.textContent = "下载中…";
+        } else if (st === "ready") {
+          setPill("is-ok", "更新已就绪");
+          els.updateLastChecked.textContent = "v" + NEW_VER + " 已校验完成，重启 TauriView 即可生效";
+          els.checkUpdateBtn.textContent = "检查更新";
+        } else if (st === "error") {
+          setPill("is-err", "检查失败");
+          els.updateLastChecked.textContent = "当前版本 v" + CURRENT_VER + " · 上次尝试：" + state.lastChecked;
+          els.checkUpdateBtn.textContent = "重试";
+        }
+      }
+
+      function startDownloadSimulation() {
+        clearTimers();
+        state.updateState = "downloading";
+        renderUpdateState();
+
+        const p = PROFILES[state.appearance];
+        const total = p.pkgSizeMb;
+        let pct = 6;
+
+        function paintProgress(percent, phaseText, speedText) {
+          const clamped = Math.min(100, Math.max(0, percent));
+          const doneMb = ((total * clamped) / 100).toFixed(1);
+          els.dlPhaseText.textContent = phaseText;
+          els.dlStatsText.textContent = doneMb + " MB / " + total.toFixed(1) + " MB · " + Math.round(clamped) + "%";
+          els.dlFill.style.width = clamped + "%";
+          els.dlProgressRole.setAttribute("aria-valuenow", String(Math.round(clamped)));
+          els.dlSpeedText.textContent = speedText;
+        }
+
+        paintProgress(pct, "正在下载 " + p.pkgLabel + "…", "下载速度 4.4 MB/s · 将在完成后校验 minisign 签名");
+
+        state.dlTimer = setInterval(() => {
+          pct += 7 + Math.random() * 6;
+          if (pct >= 100) {
+            clearInterval(state.dlTimer);
+            state.dlTimer = null;
+            paintProgress(100, "正在校验 minisign 数字签名与文件完整性…", "使用内置公钥核验 .sig 签名，确保未被篡改");
+            setPill("is-info", "正在校验签名", true);
+            state.checkTimer = setTimeout(() => {
+              state.updateState = "ready";
+              renderUpdateState();
+              showToast("v" + NEW_VER + " 签名校验通过，已就绪等待重启");
+            }, 900);
+            return;
+          }
+          const speed = (3.9 + Math.random() * 1.4).toFixed(1);
+          paintProgress(pct, "正在下载 " + p.pkgLabel + "…", "下载速度 " + speed + " MB/s · 将在完成后校验 minisign 签名");
+        }, 260);
+      }
+
+      function runLiveCheck() {
+        clearTimers();
+        state.updateState = "checking";
+        renderUpdateState();
+        state.checkTimer = setTimeout(() => {
+          state.lastChecked = "刚刚";
+          state.updateState = "available";
+          renderUpdateState();
+          showToast("检测到新版本 TauriView v" + NEW_VER);
+        }, 1050);
+      }
+
+      // 顶部控制台：切换 5 种更新状态
+      els.stateSeg.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-state]");
+        if (!btn) return;
+        const target = btn.dataset.state;
+        clearTimers();
+        if (target === "downloading") {
+          startDownloadSimulation();
+          return;
+        }
+        state.updateState = target;
+        renderUpdateState();
+      });
+
+      // 顶部控制台：切换 3 套外观
+      els.themeSeg.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-theme]");
+        if (!btn) return;
+        state.appearance = btn.dataset.theme;
+        renderProfile();
+        renderUpdateState();
+      });
+
+      // 切换降级模式
+      els.degradedToggle.addEventListener("change", () => {
+        state.degraded = els.degradedToggle.checked;
+        renderProfile();
+        renderUpdateState();
+        showToast(state.degraded ? "已切至降级手动下载模式（GitHub Releases API）" : "已切至 Tauri 自动更新模式");
+      });
+
+      // 页面内交互：检查更新 / 重试
+      els.checkUpdateBtn.addEventListener("click", () => runLiveCheck());
+      els.retryCheckBtn.addEventListener("click", () => runLiveCheck());
+
+      // 展开/收起更新日志
+      els.toggleNotesBtn.addEventListener("click", () => {
+        state.notesOpen = !state.notesOpen;
+        els.releaseNotesList.hidden = !state.notesOpen;
+        els.toggleNotesBtn.setAttribute("aria-expanded", String(state.notesOpen));
+        els.toggleNotesBtn.textContent = state.notesOpen ? "收起更新内容 ▴" : "展开更新内容 ▾";
+      });
+
+      // 立即下载并更新 / 降级前往下载
+      els.installUpdateBtn.addEventListener("click", () => {
+        if (state.degraded) {
+          const p = PROFILES[state.appearance];
+          showToast("经白名单打开系统浏览器下载：" + p.downloadAsset);
+          return;
+        }
+        startDownloadSimulation();
+      });
+
+      els.cancelDownloadBtn.addEventListener("click", () => {
+        clearTimers();
+        state.updateState = "available";
+        renderUpdateState();
+        showToast("已取消下载，未修改当前版本");
+      });
+
+      els.replayDownloadBtn.addEventListener("click", () => startDownloadSimulation());
+
+      // 重启前模拟落盘链路
+      els.restartNowBtn.addEventListener("click", () => {
+        els.restartNowBtn.disabled = true;
+        els.restartNowBtn.textContent = "正在保存数据…";
+        showToast("正在停止朗读并刷盘阅读进度与批注（flushStorage）…", 1800);
+        setTimeout(() => {
+          els.restartNowBtn.disabled = false;
+          els.restartNowBtn.textContent = "立即重启并更新";
+          showToast("落盘完成 ✓ 即将重启并应用 TauriView v" + NEW_VER, 3000);
+        }, 1250);
+      });
+
+      els.restartLaterBtn.addEventListener("click", () => {
+        showToast("更新包已保留在本地缓存，下次点击即可重启生效");
+      });
+
+      // 自动检查开关
+      els.autoCheckSwitch.addEventListener("click", () => {
+        state.autoCheck = !state.autoCheck;
+        els.autoCheckSwitch.setAttribute("aria-checked", String(state.autoCheck));
+        showToast(state.autoCheck ? "已开启启动时静默检查更新（24h 节流）" : "已关闭启动时自动检查更新");
+      });
+
+      // 复制 GitHub 链接（真实 Clipboard + 回退）
+      els.copyRepoBtn.addEventListener("click", async () => {
+        let copied = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(REPO_URL);
+            copied = true;
+          }
+        } catch (_) {
+          copied = false;
+        }
+        if (!copied) {
+          const ta = document.createElement("textarea");
+          ta.value = REPO_URL;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+          } catch (_) {
+            /* ignore */
+          }
+          document.body.removeChild(ta);
+        }
+
+        clearTimeout(state.copyTimer);
+        els.copyRepoBtn.classList.add("btn-copied");
+        els.copyRepoLabel.textContent = "已复制 ✓";
+        showToast("已复制仓库地址：" + REPO_URL);
+        state.copyTimer = setTimeout(() => {
+          els.copyRepoBtn.classList.remove("btn-copied");
+          els.copyRepoLabel.textContent = "复制链接";
+        }, 2000);
+      });
+
+      // 外链操作模拟（真实运行时走 Rust 白名单校验）
+      els.openRepoBtn.addEventListener("click", () => {
+        showToast("经 Rust 白名单打开：" + REPO_URL);
+      });
+      els.openReleasePageBtn.addEventListener("click", () => {
+        showToast("经 Rust 白名单打开：" + RELEASE_TAG_URL);
+      });
+      els.openReleasesErrBtn.addEventListener("click", () => {
+        showToast("经 Rust 白名单打开：" + RELEASES_URL);
+      });
+      els.openLicenseBtn.addEventListener("click", () => {
+        showToast("经 Rust 白名单打开：" + LICENSE_URL);
+      });
+
+      // 预览 / 打开预填 Issue 链接
+      els.previewIssueBtn.addEventListener("click", () => {
+        state.issuePreviewOpen = !state.issuePreviewOpen;
+        els.issuePreviewBox.hidden = !state.issuePreviewOpen;
+        els.previewIssueBtn.setAttribute("aria-expanded", String(state.issuePreviewOpen));
+        els.previewIssueBtn.textContent = state.issuePreviewOpen ? "收起预填模板" : "预览预填模板";
+      });
+
+      els.openIssueBtn.addEventListener("click", () => {
+        const issue = buildIssuePayload();
+        if (!state.issuePreviewOpen) {
+          state.issuePreviewOpen = true;
+          els.issuePreviewBox.hidden = false;
+          els.previewIssueBtn.setAttribute("aria-expanded", "true");
+          els.previewIssueBtn.textContent = "收起预填模板";
+        }
+        showToast("已生成脱敏 Issue 链接（" + issue.url.length + " 字符）并在浏览器打开", 2800);
+      });
+
+      // 点星支持
+      els.starRepoBtn.addEventListener("click", () => {
+        showToast("感谢支持！正在打开 GitHub 主页：" + REPO_URL, 2800);
+      });
+
+      // 其他设置项点击轻提示
+      document.querySelectorAll("[data-other-pane], [data-other-nav]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const name = btn.dataset.otherPane || btn.dataset.otherNav;
+          showToast("当前原型聚焦「设置 → 关于我」（点击了：" + name + "）", 2000);
+        });
+      });
+
+      // 支持通过 URL 参数直达指定状态与外观（便于设计评审与截图核验）
+      const q = new URLSearchParams(window.location.search);
+      if (PROFILES[q.get("theme")]) state.appearance = q.get("theme");
+      if (q.get("degraded") === "1") {
+        state.degraded = true;
+        els.degradedToggle.checked = true;
+      }
+      if (q.get("issue") === "1") {
+        state.issuePreviewOpen = true;
+        els.issuePreviewBox.hidden = false;
+        els.previewIssueBtn.setAttribute("aria-expanded", "true");
+        els.previewIssueBtn.textContent = "收起预填模板";
+      }
+
+      // 初始化
+      renderProfile();
+      const initState = q.get("state");
+      if (initState === "downloading") {
+        startDownloadSimulation();
+      } else if (["up_to_date", "checking", "available", "ready", "error"].includes(initState)) {
+        state.updateState = initState;
+        renderUpdateState();
+      } else {
+        renderUpdateState();
+      }
+    })();
+  </script>
+</body>
+</html>
