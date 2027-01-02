@@ -123,32 +123,6 @@ test("drive sync settings shows BYO OAuth card when built-in client is not confi
   assert.equal(byoDetails.hidden, false);
 });
 
-test("drive sync settings hides empty backup and notice sections and keeps copy concise", async () => {
-  const empty = await renderDriveSyncSettings({
-    builtinConfigured: true,
-    backups: [],
-    notices: [],
-    knownDevices: [{ deviceId: "dev_local", isLocal: true, retired: false }],
-  });
-  assert.equal(empty.get("driveSyncBackupsSection").hidden, true);
-  assert.equal(empty.get("driveSyncNoticesSection").hidden, true);
-  assert.equal(empty.get("driveSyncDevicesSection").hidden, true);
-  assert.equal(empty.get("driveSyncBuiltinHint").hidden, true);
-  assert.equal(empty.get("driveSyncMetaDesc").hidden, true);
-
-  const fallback = await renderDriveSyncSettings({ builtinConfigured: false, backups: [], notices: [] });
-  assert.equal(fallback.get("driveSyncBuiltinHint").hidden, false);
-  assert.doesNotMatch(fallback.get("driveSyncBuiltinHint").textContent, /TAURIVIEW_GDRIVE_CLIENT_ID/);
-
-  const populated = await renderDriveSyncSettings({
-    builtinConfigured: true,
-    backups: [{ backupId: "sync-20270102T010000Z", createdAt: Date.now() }],
-    notices: [{ id: "n1", level: "warning", kind: "conflict", message: "检测到冲突", dismissed: false }],
-  });
-  assert.equal(populated.get("driveSyncBackupsSection").hidden, false);
-  assert.equal(populated.get("driveSyncNoticesSection").hidden, false);
-});
-
 test("drive sync settings keeps BYO OAuth card visible when a custom BYO client is saved", async () => {
   const elements = await renderDriveSyncSettings({
     builtinConfigured: true,

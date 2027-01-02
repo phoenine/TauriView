@@ -257,7 +257,10 @@ window.addEventListener("load", async () => {
       }
       return null;
     };
-    await until(bodyTextNode, "no paragraph text in reopened chapter");
+    await until(() => {
+      const f = bodyTextNode();
+      return Boolean(f) && document.getElementById("readerLoading")?.hidden === true && f.doc.__tvDeselectBound === true;
+    }, "no paragraph text in reopened chapter");
     const found = bodyTextNode();
     const hlRange = found.doc.createRange();
     hlRange.setStart(found.text, 0);
