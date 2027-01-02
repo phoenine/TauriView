@@ -1,0 +1,3938 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="light" data-paper="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TauriView 阅读器界面重设计 · 高保真交互原型</title>
+<style>
+  /* ==========================================================================
+     Design System Tokens — Apple Books / macOS Sequoia × ZhaiZhai Restrained UI
+     ========================================================================== */
+  :root {
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+    --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    --font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "STSong", "Noto Serif SC", serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+    --stage-bg: #e7e9ee;
+    --demo-bar-bg: rgba(255, 255, 255, 0.86);
+    --demo-bar-border: rgba(0, 0, 0, 0.09);
+
+    --win-shadow: 0 32px 72px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.09), 0 0 0 0.5px rgba(0, 0, 0, 0.14);
+
+    /* System UI Tokens (Light) */
+    --text: #1d1d1f;
+    --text-2: #515154;
+    --muted: #6e6e73;
+    --muted-2: #8e8e93;
+    --accent: #007aff;
+    --accent-hover: #0066dc;
+    --accent-bg: rgba(0, 122, 255, 0.11);
+    --accent-ring: rgba(0, 122, 255, 0.22);
+    --green: #34c759;
+    --green-soft: rgba(52, 199, 89, 0.14);
+    --amber: #c97a08;
+    --amber-soft: rgba(245, 158, 11, 0.13);
+    --amber-border: rgba(217, 119, 6, 0.26);
+    --red: #ff3b30;
+    --red-soft: rgba(255, 59, 48, 0.11);
+    --red-border: rgba(255, 59, 48, 0.26);
+
+    --sep: rgba(0, 0, 0, 0.08);
+    --ctrl-border: rgba(0, 0, 0, 0.12);
+    --hover-bg: rgba(0, 0, 0, 0.052);
+    --active-bg: rgba(0, 0, 0, 0.085);
+    --input-bg: rgba(0, 0, 0, 0.055);
+    --seg-bg: rgba(0, 0, 0, 0.06);
+    --seg-thumb: #ffffff;
+
+    --popover-bg: rgba(252, 252, 254, 0.92);
+    --popover-border: rgba(0, 0, 0, 0.09);
+    --popover-shadow: 0 20px 48px rgba(0, 0, 0, 0.15), 0 4px 14px rgba(0, 0, 0, 0.07), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+    --card-bg: rgba(255, 255, 255, 0.88);
+    --card-hover: #ffffff;
+    --card-border: rgba(0, 0, 0, 0.068);
+
+    /* ZhaiZhai × Apple Annotation Tokens (Light) */
+    --note-ink: #a83d2d;
+    --note-strong: #882618;
+    --star-ink: #c65341;
+    --fav-on: #d68b14;
+    --hl-1-bg: rgba(253, 216, 53, 0.36);
+    --hl-2-bg: rgba(126, 217, 87, 0.30);
+    --hl-3-bg: rgba(77, 163, 255, 0.26);
+    --hl-4-bg: rgba(255, 138, 180, 0.28);
+    --hl-5-bg: rgba(192, 139, 255, 0.26);
+    --hl-1-bar: #c6922b;
+    --hl-2-bar: #4a8b57;
+    --hl-3-bar: #4a7eb8;
+    --hl-4-bar: #b85a7a;
+    --hl-5-bar: #7d5fa8;
+
+    /* Reader Paper Default (Warm White Light) */
+    --paper-bg: #fbf9f4;
+    --paper-ink: #1d1d1f;
+    --paper-sub: #746e64;
+    --paper-bar-bg: rgba(251, 249, 244, 0.86);
+    --paper-bar-line: rgba(29, 29, 31, 0.075);
+    --paper-track: rgba(29, 29, 31, 0.08);
+    --mark-bg: rgba(255, 184, 0, 0.36);
+    --listen-para-bg: rgba(0, 122, 255, 0.085);
+
+    --bar-h: 52px;
+    --traffic-safe: 86px;
+    color-scheme: light;
+  }
+
+  html[data-appearance="dark"] {
+    --stage-bg: #0f1014;
+    --demo-bar-bg: rgba(34, 34, 38, 0.88);
+    --demo-bar-border: rgba(255, 255, 255, 0.11);
+
+    --win-shadow: 0 36px 86px rgba(0, 0, 0, 0.62), 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+
+    --text: #f5f5f7;
+    --text-2: #c7c7cc;
+    --muted: #98989d;
+    --muted-2: #76767c;
+    --accent: #0a84ff;
+    --accent-hover: #409cff;
+    --accent-bg: rgba(10, 132, 255, 0.22);
+    --accent-ring: rgba(10, 132, 255, 0.34);
+    --green: #30d158;
+    --green-soft: rgba(48, 209, 88, 0.18);
+    --amber: #ff9f0a;
+    --amber-soft: rgba(255, 159, 10, 0.16);
+    --amber-border: rgba(255, 159, 10, 0.32);
+    --red: #ff453a;
+    --red-soft: rgba(255, 69, 58, 0.18);
+    --red-border: rgba(255, 69, 58, 0.34);
+
+    --sep: rgba(255, 255, 255, 0.10);
+    --ctrl-border: rgba(255, 255, 255, 0.15);
+    --hover-bg: rgba(255, 255, 255, 0.075);
+    --active-bg: rgba(255, 255, 255, 0.12);
+    --input-bg: rgba(255, 255, 255, 0.085);
+    --seg-bg: rgba(255, 255, 255, 0.09);
+    --seg-thumb: #3a3a3f;
+
+    --popover-bg: rgba(36, 36, 40, 0.90);
+    --popover-border: rgba(255, 255, 255, 0.12);
+    --popover-shadow: 0 24px 56px rgba(0, 0, 0, 0.58), 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+    --card-bg: rgba(255, 255, 255, 0.045);
+    --card-hover: rgba(255, 255, 255, 0.075);
+    --card-border: rgba(255, 255, 255, 0.085);
+
+    --note-ink: #ea9487;
+    --note-strong: #f8b3a8;
+    --star-ink: #eb9386;
+    --fav-on: #f0ae3c;
+    --hl-1-bg: rgba(216, 168, 70, 0.27);
+    --hl-2-bg: rgba(99, 170, 113, 0.27);
+    --hl-3-bg: rgba(99, 152, 212, 0.27);
+    --hl-4-bg: rgba(212, 119, 151, 0.27);
+    --hl-5-bg: rgba(159, 130, 200, 0.27);
+    --hl-1-bar: #d8a846;
+    --hl-2-bar: #63aa71;
+    --hl-3-bar: #6398d4;
+    --hl-4-bar: #d47797;
+    --hl-5-bar: #9f82c8;
+
+    --mark-bg: rgba(255, 195, 36, 0.32);
+    --listen-para-bg: rgba(10, 132, 255, 0.16);
+    color-scheme: dark;
+  }
+
+  /* Paper Themes */
+  html[data-paper="sepia"] {
+    --paper-bg: #f4ecd8;
+    --paper-ink: #3f3324;
+    --paper-sub: #7a6b56;
+    --paper-bar-bg: rgba(244, 236, 216, 0.88);
+    --paper-bar-line: rgba(63, 51, 36, 0.09);
+    --paper-track: rgba(63, 51, 36, 0.10);
+  }
+  html[data-paper="sage"] {
+    --paper-bg: #e8f0e6;
+    --paper-ink: #223024;
+    --paper-sub: #5c6e5f;
+    --paper-bar-bg: rgba(232, 240, 230, 0.88);
+    --paper-bar-line: rgba(34, 48, 36, 0.09);
+    --paper-track: rgba(34, 48, 36, 0.10);
+  }
+  html[data-paper="dark"] {
+    --paper-bg: #1b1d22;
+    --paper-ink: #d8dce4;
+    --paper-sub: #888d96;
+    --paper-bar-bg: rgba(27, 29, 34, 0.84);
+    --paper-bar-line: rgba(255, 255, 255, 0.085);
+    --paper-track: rgba(255, 255, 255, 0.10);
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    font-family: var(--font-ui);
+    background: var(--stage-bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    transition: background 200ms ease, color 180ms ease;
+  }
+
+  button, input, textarea {
+    font-family: inherit;
+  }
+
+  /* Focus Discipline: zero mouse-click blue rings; crisp keyboard rings */
+  button:focus, input:focus, textarea:focus {
+    outline: none;
+  }
+  button:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* ==========================================================================
+     Top Demo Workbench Bar (Outside Simulated App Window)
+     ========================================================================== */
+  .demo-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 20px 28px;
+    gap: 14px;
+  }
+
+  .demo-bar {
+    width: min(1220px, 100%);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 8px 14px;
+    border-radius: 12px;
+    background: var(--demo-bar-bg);
+    border: 0.5px solid var(--demo-bar-border);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    font-size: 12px;
+  }
+  .demo-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.01em;
+    margin-right: 4px;
+  }
+  .demo-brand-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .demo-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .demo-label {
+    font-size: 11px;
+    color: var(--muted);
+    margin-right: 2px;
+  }
+  .demo-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--seg-bg);
+    gap: 1px;
+  }
+  .demo-seg button {
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 5.5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms var(--ease-out), color 140ms ease;
+  }
+  .demo-seg button:hover { color: var(--text); }
+  .demo-seg button.on {
+    background: var(--seg-thumb);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14);
+  }
+  .demo-swatches {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .demo-swatch {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid var(--ctrl-border);
+    cursor: pointer;
+    padding: 0;
+    transition: transform 120ms var(--ease-out), box-shadow 120ms ease;
+  }
+  .demo-swatch.on {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-bg);
+    transform: scale(1.08);
+  }
+  .demo-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--sep);
+  }
+  .demo-pill-btn {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 0.5px solid var(--ctrl-border);
+    background: var(--card-bg);
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+  }
+  .demo-pill-btn:hover { background: var(--hover-bg); color: var(--text); }
+  .demo-pill-btn:active { transform: scale(0.97); }
+  .demo-pill-btn.on {
+    background: var(--accent-bg);
+    border-color: transparent;
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* ==========================================================================
+     Simulated macOS Application Window
+     ========================================================================== */
+  .mac-window {
+    position: relative;
+    width: min(1220px, 100%);
+    height: 770px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--paper-bg);
+    box-shadow: var(--win-shadow);
+    display: flex;
+    flex-direction: column;
+    transition: width 280ms var(--ease-drawer), background 200ms ease;
+  }
+  .mac-window.is-narrow {
+    width: min(720px, 100%);
+  }
+  .mac-window.is-fullscreen {
+    --traffic-safe: 16px;
+  }
+  .mac-window.is-fullscreen .traffic-lights {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Traffic Lights */
+  .traffic-lights {
+    position: absolute;
+    top: 20px;
+    left: 18px;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: opacity 180ms ease;
+  }
+  .tl {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 0.5px solid rgba(0, 0, 0, 0.14);
+  }
+  .tl.red { background: #ff5f57; }
+  .tl.yellow { background: #febc2e; }
+  .tl.green { background: #28c840; }
+
+  /* ==========================================================================
+     1. Redesigned Reader Unified Toolbar (#readerBar)
+     ========================================================================== */
+  .reader-bar {
+    position: relative;
+    z-index: 30;
+    height: var(--bar-h);
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px 0 var(--traffic-safe);
+    background: var(--paper-bar-bg);
+    border-bottom: 0.5px solid var(--paper-bar-line);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    color: var(--paper-ink);
+    user-select: none;
+    transition: padding-left 200ms var(--ease-drawer), background 200ms ease, border-color 200ms ease;
+  }
+
+  .mac-window.is-narrow .reader-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-right: 10px;
+    gap: 6px;
+  }
+
+  .rb-group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+  }
+  .rb-left { justify-content: flex-start; }
+  .rb-right { justify-content: flex-end; }
+
+  .rb-sep {
+    width: 1px;
+    height: 16px;
+    margin: 0 7px;
+    background: var(--paper-bar-line);
+    flex: 0 0 auto;
+  }
+  .mac-window.is-narrow .rb-sep {
+    margin: 0 4px;
+  }
+
+  .rb-btn {
+    position: relative;
+    height: 28px;
+    min-width: 30px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--paper-sub);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease-out);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .rb-btn:hover {
+      background: var(--hover-bg);
+      color: var(--paper-ink);
+    }
+  }
+  .rb-btn:active {
+    transform: scale(0.96);
+  }
+  .rb-btn.is-active {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .rb-btn.is-active .rb-count {
+    color: var(--accent);
+    opacity: 0.92;
+  }
+
+  .rb-btn svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.55;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: 0 0 auto;
+  }
+
+  /* Back button */
+  .rb-btn.rb-back {
+    padding: 0 9px 0 5px;
+    gap: 3px;
+    color: var(--paper-ink);
+  }
+  .rb-btn.rb-back svg {
+    width: 16px;
+    height: 16px;
+    transition: transform 140ms var(--ease-out);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .rb-btn.rb-back:hover svg {
+      transform: translateX(-1.5px);
+    }
+  }
+  .mac-window.is-narrow .rb-back-label {
+    display: none;
+  }
+  .mac-window.is-narrow .rb-btn.rb-back {
+    padding: 0 6px;
+  }
+
+  /* Inline Quiet Counter (replaces jarring overlapping blue badge) */
+  .rb-btn.has-count {
+    padding: 0 8px 0 7px;
+  }
+  .rb-count {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--paper-sub);
+    opacity: 0.82;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+  .mac-window.is-narrow .rb-count {
+    font-size: 10.5px;
+  }
+
+  /* Typography "Aa" button */
+  .rb-btn.rb-aa {
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    padding: 0 8px;
+  }
+
+  /* Live listening dot on toolbar button */
+  .rb-live-dot {
+    position: absolute;
+    top: 5px;
+    right: 4px;
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--paper-bg);
+  }
+  .rb-live-dot.is-warn {
+    background: var(--amber);
+  }
+
+  /* Truly Centered Book Title */
+  .doc-title {
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    color: var(--paper-ink);
+    opacity: 0.88;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: min(340px, 34vw);
+    padding: 3px 10px;
+    border-radius: 6px;
+  }
+  .mac-window.is-narrow .doc-title {
+    max-width: 100%;
+    font-size: 13px;
+  }
+
+  /* ==========================================================================
+     Reading Stage (Two-Column Book Spread / Narrow Single Column)
+     ========================================================================== */
+  .reader-stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper-bg);
+    color: var(--paper-ink);
+    transition: background 200ms ease, color 200ms ease;
+  }
+
+  .book-spread {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 64px;
+    padding: 38px 72px 54px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .book-spread::-webkit-scrollbar { display: none; }
+  .mac-window.is-narrow .book-spread {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 28px 42px 54px;
+  }
+  .mac-window.is-narrow .book-col.col-right {
+    display: none;
+  }
+
+  .book-col {
+    font-family: var(--font-serif);
+    font-size: 16px;
+    line-height: 1.85;
+    color: var(--paper-ink);
+  }
+  .book-col h2 {
+    margin: 0 0 18px;
+    font-family: var(--font-display);
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .book-col p {
+    margin: 0 0 16px;
+    text-align: justify;
+  }
+  .book-col p.is-listening {
+    background: var(--listen-para-bg);
+    border-radius: 6px;
+    padding: 4px 8px;
+    margin-left: -8px;
+    margin-right: -8px;
+    transition: background 180ms ease;
+  }
+
+  /* Pure Highlight & Annotated Highlight (Yellowtail v1.1 compatible) */
+  .hl {
+    padding: 1px 0;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: filter 120ms ease;
+  }
+  .hl-1 { background: var(--hl-1-bg); }
+  .hl-2 { background: var(--hl-2-bg); }
+  .hl-3 { background: var(--hl-3-bg); }
+  .hl.has-note {
+    border-bottom: 1.85px solid var(--hl-line, var(--hl-1-bar));
+    border-bottom-left-radius: 1px;
+    border-bottom-right-radius: 1px;
+  }
+  .hl-1.has-note { --hl-line: var(--hl-1-bar); }
+  .hl-2.has-note { --hl-line: var(--hl-2-bar); }
+  .hl-3.has-note { --hl-line: var(--hl-3-bar); }
+  .hl.has-note:hover {
+    border-bottom-width: 2.3px;
+    filter: brightness(0.97);
+  }
+
+  /* Reader Footer */
+  .reader-foot {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 3px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    font-size: 11.5px;
+    color: var(--paper-sub);
+    opacity: 0.72;
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .foot-center {
+    position: absolute;
+    left: 110px;
+    right: 110px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .foot-right { margin-left: auto; }
+  .foot-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2.5px;
+    background: var(--paper-track);
+  }
+  .foot-line i {
+    display: block;
+    height: 100%;
+    width: 27.4%;
+    background: var(--accent);
+    border-radius: 0 2px 2px 0;
+    opacity: 0.86;
+  }
+
+  /* ==========================================================================
+     Shared Floating Inspector Card Base (Never Stuck to Window Bottom!)
+     ========================================================================== */
+  .float-card {
+    position: absolute;
+    top: calc(var(--bar-h) + 10px);
+    z-index: 34;
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    max-height: calc(100% - var(--bar-h) - 36px);
+    border-radius: 14px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    color: var(--text);
+    overflow: hidden;
+    animation: cardIn 180ms var(--ease-out);
+  }
+  @keyframes cardIn {
+    from { opacity: 0; transform: scale(0.965) translateY(-4px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 44px;
+    padding: 0 10px 0 15px;
+    border-bottom: 0.5px solid var(--sep);
+    flex: 0 0 auto;
+  }
+  .card-head-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .card-title {
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .card-pill-count {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--seg-bg);
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .card-tools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .mini-tool {
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .mini-tool:hover { background: var(--hover-bg); color: var(--text); }
+  }
+  .mini-tool:active { transform: scale(0.94); }
+  .mini-tool.on {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .mini-tool.star-on {
+    background: rgba(214, 139, 20, 0.14);
+    color: var(--fav-on);
+  }
+  .mini-tool.danger:hover {
+    background: var(--red-soft);
+    color: var(--red);
+  }
+  .mini-tool svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .card-substrip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    border-bottom: 0.5px solid var(--sep);
+    background: rgba(128, 128, 136, 0.035);
+    flex: 0 0 auto;
+  }
+  .card-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px 12px;
+    scrollbar-width: thin;
+  }
+
+  /* ==========================================================================
+     2A. Floating TOC Panel (#tocPanel)
+     ========================================================================== */
+  .toc-card {
+    left: 12px;
+    width: min(324px, calc(100% - 24px));
+    transform-origin: top left;
+  }
+
+  .toc-tree, .toc-tree ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .toc-tree ul {
+    margin-left: 14px;
+    padding-left: 8px;
+    border-left: 0.5px solid var(--sep);
+  }
+
+  .toc-row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 7px 10px 7px 6px;
+    margin: 1px 0;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text);
+    cursor: pointer;
+    transition: background 110ms ease, color 110ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .toc-row:hover { background: var(--hover-bg); }
+  }
+  .toc-row.is-current {
+    background: var(--accent-bg);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .toc-row.is-current::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .toc-caret {
+    width: 18px;
+    height: 19px;
+    flex: 0 0 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted-2);
+    border-radius: 4px;
+    transition: transform 160ms var(--ease-out), color 120ms ease;
+  }
+  .toc-caret.is-open { transform: rotate(90deg); }
+  .toc-caret svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .toc-caret.is-leaf {
+    pointer-events: none;
+  }
+  .toc-caret.is-leaf::after {
+    content: "";
+    width: 3.5px;
+    height: 3.5px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.35;
+  }
+  .toc-row.is-current .toc-caret.is-leaf::after {
+    background: var(--accent);
+    opacity: 0.85;
+  }
+  /* Full chapter name wrapping — zero ellipsis */
+  .toc-label {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  /* ==========================================================================
+     2B. Floating Bookmarks Panel (#bmPanel)
+     ========================================================================== */
+  .bm-card {
+    left: 12px;
+    width: min(340px, calc(100% - 24px));
+    transform-origin: top left;
+  }
+  .bm-add-btn {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 0;
+    background: var(--accent-bg);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+  }
+  .bm-add-btn:hover { background: var(--accent); color: #ffffff; }
+  .bm-add-btn:active { transform: scale(0.96); }
+  .bm-add-btn.is-saved {
+    background: var(--green-soft);
+    color: var(--green);
+  }
+  .bm-add-btn.is-saved:hover {
+    background: var(--red-soft);
+    color: var(--red);
+  }
+
+  .bm-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .bm-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 11px 12px 10px;
+    border-radius: 10px;
+    border: 0.5px solid var(--card-border);
+    background: var(--card-bg);
+    cursor: pointer;
+    transition: background 130ms ease, border-color 130ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .bm-item:hover {
+      background: var(--card-hover);
+      border-color: var(--ctrl-border);
+    }
+  }
+  .bm-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bm-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .bm-ico {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--accent-bg);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+  }
+  .bm-ico svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .bm-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text);
+    white-space: normal;
+    word-break: break-word;
+  }
+  .bm-excerpt {
+    font-size: 12px;
+    line-height: 1.52;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .bm-foot {
+    padding-top: 6px;
+    border-top: 0.5px solid var(--sep);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .bm-del {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    opacity: 0.68;
+    cursor: pointer;
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    transition: opacity 120ms ease, background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+  }
+  .bm-item:hover .bm-del, .bm-item:focus-within .bm-del { opacity: 1; }
+  .bm-del:hover { background: var(--red-soft); color: var(--red); }
+  .bm-del:active { transform: scale(0.93); }
+  .bm-del svg {
+    width: 13.5px;
+    height: 13.5px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* ==========================================================================
+     2C. Floating Annotations Inspector (#annPanel) — Yellowtail v1.1 Compatible
+     ========================================================================== */
+  .ann-card {
+    right: 12px;
+    width: min(376px, calc(100% - 24px));
+    transform-origin: top right;
+  }
+  .ann-seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--seg-bg);
+    gap: 2px;
+    flex: 1;
+  }
+  .ann-seg button {
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms var(--ease-out), color 140ms ease;
+  }
+  .ann-seg button.on {
+    background: var(--seg-thumb);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.13);
+  }
+
+  .ann-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mark-card {
+    --bar-c: var(--hl-1-bar);
+    display: grid;
+    grid-template-columns: 3px minmax(0, 1fr);
+    column-gap: 11px;
+    padding: 10px 13px 10px;
+    border-radius: 11px;
+    border: 0.5px solid var(--card-border);
+    background: var(--card-bg);
+    cursor: pointer;
+    transition: background 130ms ease, border-color 130ms ease, box-shadow 140ms ease;
+  }
+  .mark-card[data-color="1"] { --bar-c: var(--hl-1-bar); }
+  .mark-card[data-color="2"] { --bar-c: var(--hl-2-bar); }
+  .mark-card[data-color="3"] { --bar-c: var(--hl-3-bar); }
+  .mark-card[data-color="4"] { --bar-c: var(--hl-4-bar); }
+  .mark-card[data-color="5"] { --bar-c: var(--hl-5-bar); }
+  @media (hover: hover) and (pointer: fine) {
+    .mark-card:hover {
+      background: var(--card-hover);
+      border-color: var(--ctrl-border);
+    }
+  }
+  .mark-card.is-editing {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-bg);
+    cursor: default;
+  }
+
+  /* Prominent Top Header Row: Short Chapter Left | Clear Action Cluster Right (zero quote squeeze) */
+  .mark-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .mark-head-chap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .mark-head-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--bar-c);
+    flex: 0 0 auto;
+  }
+  .mark-chap {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mark-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--seg-bg);
+    flex: 0 0 auto;
+    transition: background 120ms ease;
+  }
+  .mark-act {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-2);
+    opacity: 0.78;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: opacity 120ms ease, background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+  }
+  .mark-card:hover .mark-act, .mark-card:focus-within .mark-act, .mark-act.is-fav {
+    opacity: 1;
+  }
+  .mark-act:active { transform: scale(0.93); }
+  .mark-act.edit:hover { background: var(--accent-bg); color: var(--accent); }
+  .mark-act.star:hover { background: rgba(214, 139, 20, 0.16); color: var(--fav-on); }
+  .mark-act.is-fav { color: var(--fav-on); background: rgba(214, 139, 20, 0.12); }
+  .mark-act.danger:hover { background: var(--red-soft); color: var(--red); }
+  .mark-act svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .mark-act.is-fav svg { fill: currentColor; }
+
+  .mark-bar {
+    grid-column: 1;
+    grid-row: 2;
+    width: 3px;
+    margin: 3px 0;
+    border-radius: 999px;
+    background: var(--bar-c);
+  }
+  /* Full quote — ZERO line-clamp, ZERO right padding waste */
+  .mark-quote {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.62;
+    color: var(--text);
+    white-space: normal;
+    word-break: break-word;
+  }
+  /* Full ZhaiZhai note — ZERO truncation */
+  .mark-note {
+    grid-column: 1 / -1;
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 0.5px solid var(--sep);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 7px;
+    font-size: 13px;
+    line-height: 1.66;
+    color: var(--note-ink);
+    word-break: break-word;
+  }
+  .mark-note::before {
+    content: "✦";
+    color: var(--star-ink);
+    font-size: 12px;
+    line-height: 1.66;
+  }
+  .mark-note strong { color: var(--note-strong); font-weight: 600; }
+  .mark-note ul { margin: 4px 0 0; padding-left: 16px; }
+
+  .mark-conflict {
+    grid-column: 1 / -1;
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: var(--amber-soft);
+    border: 0.5px solid var(--amber-border);
+    border-left: 2.5px solid var(--amber);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .mark-conflict-title {
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+  .mark-conflict-ver {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    margin-top: 5px;
+    border-radius: 6px;
+    background: var(--card-bg);
+    border: 0.5px solid var(--sep);
+    color: var(--text-2);
+  }
+  .mark-conflict-ver button {
+    height: 23px;
+    padding: 0 8px;
+    border-radius: 5.5px;
+    border: 0;
+    background: var(--accent);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex: 0 0 auto;
+  }
+
+  /* Inline Editor inside Annotation Card */
+  .mark-editor {
+    grid-column: 1 / -1;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 0.5px solid var(--sep);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mark-editor textarea {
+    width: 100%;
+    min-height: 74px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 0.5px solid var(--ctrl-border);
+    background: var(--input-bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.6;
+    resize: vertical;
+  }
+  .mark-editor textarea:focus {
+    background: var(--card-hover);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-bg);
+  }
+  .mark-editor-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .color-dots {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .color-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+  .color-dot.on {
+    border-color: var(--text);
+    transform: scale(1.1);
+  }
+
+  /* Ultra-Quiet Metadata Footer (No Action Buttons Cluttering Bottom) */
+  .mark-foot {
+    grid-column: 1 / -1;
+    margin-top: 9px;
+    padding-top: 7px;
+    border-top: 0.5px solid var(--sep);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Shared Quiet Empty State */
+  .quiet-empty {
+    padding: 34px 20px 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+  }
+  .quiet-empty-ico {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: var(--seg-bg);
+    color: var(--muted);
+    display: grid;
+    place-items: center;
+    margin-bottom: 2px;
+  }
+  .quiet-empty-ico svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.55;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .quiet-empty strong {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .quiet-empty p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted);
+    max-width: 240px;
+  }
+
+  /* ==========================================================================
+     3. Redesigned Search Popover (#searchPanel)
+     ========================================================================== */
+  .search-card {
+    right: 16px;
+    left: auto;
+    width: min(376px, calc(100% - 24px));
+    transform-origin: top right;
+  }
+  .search-card.side-left {
+    left: 16px;
+    right: auto;
+    transform-origin: top left;
+  }
+
+  .search-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 10px 8px;
+  }
+  .search-well {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 10px;
+    border-radius: 9px;
+    background: var(--input-bg);
+    border: 0.5px solid transparent;
+    transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .search-well:focus-within {
+    background: var(--card-hover);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-bg);
+  }
+  .search-well-ico {
+    width: 15px;
+    height: 15px;
+    color: var(--muted);
+    flex: 0 0 auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .search-well input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 13.5px;
+  }
+  .search-well input::placeholder { color: var(--muted-2); }
+
+  .search-clear {
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--muted-2);
+    color: #fff;
+    font-size: 10px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex: 0 0 auto;
+    opacity: 0.75;
+    transition: opacity 120ms ease;
+  }
+  .search-clear:hover { opacity: 1; }
+
+  .opt-chip {
+    height: 22px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 5.5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .opt-chip:hover { background: var(--hover-bg); color: var(--text); }
+  .opt-chip.on { background: var(--accent-bg); color: var(--accent); }
+
+  .search-bar2 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px 9px;
+  }
+  .scope-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--seg-bg);
+    gap: 1px;
+  }
+  .scope-seg button {
+    height: 22px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 5.5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 130ms var(--ease-out), color 130ms ease;
+  }
+  .scope-seg button.on {
+    background: var(--seg-thumb);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .search-meta {
+    flex: 1;
+    text-align: right;
+    font-size: 11.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .search-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .search-progress {
+    height: 2px;
+    background: var(--seg-bg);
+    overflow: hidden;
+  }
+  .search-progress i {
+    display: block;
+    height: 100%;
+    width: 58%;
+    background: var(--accent);
+    border-radius: 2px;
+    transition: width 220ms ease;
+  }
+
+  .search-results {
+    margin: 0;
+    padding: 6px 8px 8px;
+    list-style: none;
+    border-top: 0.5px solid var(--sep);
+    overflow-y: auto;
+    max-height: 320px;
+  }
+  .search-hit {
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text);
+    cursor: pointer;
+    border: 0.5px solid transparent;
+    transition: background 110ms ease, border-color 110ms ease;
+  }
+  .search-hit:hover { background: var(--hover-bg); }
+  .search-hit.is-current {
+    background: var(--accent-bg);
+    border-color: rgba(0, 122, 255, 0.22);
+  }
+  .search-hit mark {
+    background: var(--mark-bg);
+    color: inherit;
+    font-weight: 600;
+    border-radius: 3px;
+    padding: 0 2px;
+  }
+  .search-hit-where {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .search-hint-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 12px;
+    border-top: 0.5px solid var(--sep);
+    font-size: 11px;
+    color: var(--muted-2);
+    background: rgba(128, 128, 136, 0.03);
+  }
+  .kbd {
+    display: inline-block;
+    padding: 0.5px 5px;
+    border-radius: 4px;
+    border: 0.5px solid var(--ctrl-border);
+    background: var(--card-bg);
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    color: var(--text-2);
+  }
+
+  /* ==========================================================================
+     4. Redesigned Listening Mini Player (#listenPlayer) — Draggable + Clean States
+     ========================================================================== */
+  .listen-card {
+    position: absolute;
+    right: 20px;
+    bottom: 42px;
+    z-index: 36;
+    width: min(376px, calc(100% - 24px));
+    border-radius: 16px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    color: var(--text);
+    padding: 6px 14px 12px;
+    animation: cardIn 180ms var(--ease-out);
+  }
+  .listen-grab {
+    width: 30px;
+    height: 3.5px;
+    border-radius: 999px;
+    background: var(--ctrl-border);
+    margin: 0 auto 5px;
+    cursor: grab;
+    opacity: 0.7;
+  }
+  .listen-grab:active { cursor: grabbing; }
+
+  .listen-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: grab;
+    user-select: none;
+  }
+  .listen-head:active { cursor: grabbing; }
+
+  .listen-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted-2);
+    flex: 0 0 auto;
+  }
+  .listen-dot.is-playing {
+    background: var(--green);
+    box-shadow: 0 0 0 3px var(--green-soft);
+    animation: pulseDot 1.8s ease-in-out infinite;
+  }
+  .listen-dot.is-warn {
+    background: var(--amber);
+    box-shadow: 0 0 0 3px var(--amber-soft);
+  }
+  @keyframes pulseDot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.18); opacity: 0.78; }
+  }
+
+  .listen-title-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .listen-title {
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .listen-engine-tag {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1.5px 6px;
+    border-radius: 5px;
+    background: var(--seg-bg);
+    color: var(--muted);
+    flex: 0 0 auto;
+  }
+
+  .listen-head-tools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+  }
+
+  /* Distinct System Guidance / Missing Engine Callout (Separated from Book Quote!) */
+  .listen-banner {
+    margin-top: 9px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: var(--amber-soft);
+    border: 0.5px solid var(--amber-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .listen-banner-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text);
+  }
+  .listen-banner-ico {
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+    color: var(--amber);
+    flex: 0 0 auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .listen-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 23px;
+  }
+
+  /* Optional Fixed-Height Caption (Default Off — Zero Glass Reflow/Jitter) */
+  .listen-caption {
+    margin-top: 8px;
+    height: 36px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Sleek Progress Row */
+  .listen-progress-wrap {
+    margin-top: 11px;
+  }
+  .listen-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--pct, 38%), var(--seg-bg) var(--pct, 38%), var(--seg-bg) 100%);
+    cursor: pointer;
+    display: block;
+  }
+  .listen-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 0.5px solid rgba(0, 0, 0, 0.16);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+    transition: transform 120ms var(--ease-out);
+  }
+  .listen-range:hover::-webkit-slider-thumb { transform: scale(1.12); }
+
+  .listen-progress-meta {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Symmetric Transport Bar */
+  .listen-transport {
+    margin-top: 8px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+  }
+  .listen-speed-wrap {
+    position: relative;
+    justify-self: start;
+  }
+  .speed-pill {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 0.5px solid var(--ctrl-border);
+    background: var(--card-bg);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background 120ms ease, transform 110ms var(--ease-out);
+  }
+  .speed-pill:hover { background: var(--hover-bg); }
+  .speed-pill:active { transform: scale(0.96); }
+
+  .listen-main-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .listen-skip {
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
+  }
+  .listen-skip:hover { background: var(--hover-bg); color: var(--text); }
+  .listen-skip:active { transform: scale(0.94); }
+  .listen-skip svg { width: 16px; height: 16px; fill: currentColor; }
+
+  .listen-play-btn {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #ffffff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28);
+    transition: background 120ms ease, transform 120ms var(--ease-out), opacity 140ms ease;
+  }
+  .listen-play-btn:hover { background: var(--accent-hover); }
+  .listen-play-btn:active { transform: scale(0.94); }
+  .listen-play-btn.is-disabled {
+    opacity: 0.45;
+    box-shadow: none;
+  }
+  .listen-play-btn svg { width: 16px; height: 16px; fill: currentColor; }
+
+  .listen-locate-btn {
+    justify-self: end;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .listen-locate-btn:hover { background: var(--hover-bg); color: var(--text); }
+  .listen-locate-btn svg {
+    width: 13.5px;
+    height: 13.5px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* Minimized Listening Pill */
+  .listen-pill {
+    position: absolute;
+    right: 20px;
+    bottom: 42px;
+    z-index: 36;
+    height: 38px;
+    padding: 0 6px 0 12px;
+    border-radius: 999px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    backdrop-filter: blur(26px) saturate(185%);
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    animation: cardIn 160ms var(--ease-out);
+  }
+  .listen-pill-play {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .listen-pill-play svg { width: 12px; height: 12px; fill: currentColor; }
+
+  /* ==========================================================================
+     Shared Native Popover Menu (NSMenu Vibrancy) & Buttons
+     ========================================================================== */
+  .ns-menu {
+    position: absolute;
+    z-index: 50;
+    min-width: 184px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    animation: cardIn 140ms var(--ease-out);
+  }
+  .ns-menu-item {
+    width: 100%;
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 90ms ease, color 90ms ease;
+  }
+  .ns-menu-item:hover {
+    background: var(--accent);
+    color: #ffffff;
+  }
+  .ns-menu-item:hover .ns-shortcut { color: rgba(255, 255, 255, 0.85); }
+  .ns-menu-item.danger { color: var(--red); }
+  .ns-menu-item.danger:hover {
+    background: var(--red);
+    color: #ffffff;
+  }
+  .ns-shortcut {
+    font-size: 11px;
+    color: var(--muted-2);
+  }
+  .ns-sep {
+    height: 0.5px;
+    margin: 4px 8px;
+    background: var(--sep);
+  }
+
+  /* Buttons */
+  .btn-sm {
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 6.5px;
+    border: 0.5px solid var(--ctrl-border);
+    background: var(--card-bg);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms ease, transform 110ms var(--ease-out);
+  }
+  .btn-sm:hover { background: var(--hover-bg); }
+  .btn-sm:active { transform: scale(0.96); }
+  .btn-sm.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .btn-sm.primary:hover { background: var(--accent-hover); }
+
+  /* Typography Popover */
+  .typo-pop {
+    position: absolute;
+    top: calc(var(--bar-h) + 10px);
+    right: 68px;
+    z-index: 42;
+    width: 260px;
+    padding: 13px 14px;
+    border-radius: 13px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    backdrop-filter: blur(26px) saturate(185%);
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    transform-origin: top right;
+    animation: cardIn 160ms var(--ease-out);
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .typo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .typo-label { color: var(--muted); font-weight: 500; }
+
+  /* Hover Note Preview (Yellowtail v1.1 compatible) */
+  .note-preview {
+    position: absolute;
+    z-index: 44;
+    width: 320px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    backdrop-filter: blur(24px) saturate(185%);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    cursor: pointer;
+    animation: cardIn 140ms var(--ease-out);
+  }
+  .note-preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .note-preview-body {
+    font-size: 12.5px;
+    line-height: 1.62;
+    color: var(--note-ink);
+  }
+
+  /* ==========================================================================
+     5. Book Shelf Context Menu Verification Overlay (Item 5)
+     ========================================================================== */
+  .shelf-overlay {
+    position: absolute;
+    inset: var(--bar-h) 0 0 0;
+    z-index: 46;
+    background: rgba(18, 20, 26, 0.28);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    animation: fadeOnly 160ms ease;
+  }
+  @keyframes fadeOnly { from { opacity: 0; } to { opacity: 1; } }
+
+  .shelf-modal {
+    width: min(680px, 100%);
+    border-radius: 16px;
+    background: var(--popover-bg);
+    border: 0.5px solid var(--popover-border);
+    box-shadow: var(--popover-shadow);
+    padding: 18px 20px 20px;
+    color: var(--text);
+  }
+  .shelf-modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 0.5px solid var(--sep);
+  }
+  .shelf-modal-head h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .shelf-modal-head p {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .shelf-compare {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: 160px 1fr 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  .mac-window.is-narrow .shelf-compare {
+    grid-template-columns: 1fr;
+  }
+  .mock-book-cover {
+    width: 140px;
+    aspect-ratio: 2/3;
+    border-radius: 8px;
+    background: linear-gradient(155deg, #243b55 0%, #141e30 100%);
+    color: #f5f5f7;
+    padding: 18px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+    position: relative;
+  }
+  .mock-book-cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 8px;
+    background: linear-gradient(90deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,.03) 5%, rgba(0,0,0,.18) 8%, transparent 15%);
+  }
+  .menu-showcase-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .menu-showcase-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .badge-removed {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1.5px 7px;
+    border-radius: 999px;
+    background: var(--green-soft);
+    color: var(--green);
+  }
+  .static-ns-menu {
+    position: static;
+    width: 100%;
+    animation: none;
+  }
+
+  /* Subtle Toast */
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 44px;
+    transform: translateX(-50%);
+    z-index: 60;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: rgba(28, 28, 32, 0.90);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+    pointer-events: none;
+    animation: cardIn 150ms var(--ease-out);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <!-- External Prototype Bar (Outside Simulated App Window) -->
+  <div class="demo-bar" role="region" aria-label="原型控制栏">
+    <span class="demo-brand"><span class="demo-brand-dot"></span>TauriView</span>
+
+    <div class="demo-group">
+      <div class="demo-seg" id="appearanceSeg">
+        <button type="button" data-appearance="light" class="on">浅色</button>
+        <button type="button" data-appearance="dark">深色</button>
+      </div>
+    </div>
+
+    <div class="demo-group">
+      <div class="demo-swatches" id="paperSwatches">
+        <button type="button" class="demo-swatch on" data-paper="light" style="background:#fbf9f4" title="暖白纸面"></button>
+        <button type="button" class="demo-swatch" data-paper="sepia" style="background:#f4ecd8" title="羊皮纸"></button>
+        <button type="button" class="demo-swatch" data-paper="sage" style="background:#e8f0e6" title="护眼绿"></button>
+        <button type="button" class="demo-swatch" data-paper="dark" style="background:#1b1d22" title="深夜石墨"></button>
+      </div>
+    </div>
+
+    <div class="demo-group">
+      <div class="demo-seg" id="widthSeg">
+        <button type="button" data-width="wide" class="on">宽窗</button>
+        <button type="button" data-width="narrow">窄窗</button>
+      </div>
+    </div>
+
+    <span class="demo-sep"></span>
+
+    <div class="demo-group">
+      <button type="button" class="demo-pill-btn" data-quick="toc">目录</button>
+      <button type="button" class="demo-pill-btn" data-quick="bm">书签</button>
+      <button type="button" class="demo-pill-btn" data-quick="ann">标注</button>
+      <button type="button" class="demo-pill-btn" data-quick="search">查找</button>
+      <button type="button" class="demo-pill-btn" data-quick="listen">听书</button>
+      <button type="button" class="demo-pill-btn" data-quick="menu">书籍右键</button>
+    </div>
+
+    <span class="demo-sep" id="stateSep" hidden></span>
+    <div class="demo-group" id="stateBar" hidden></div>
+  </div>
+
+  <!-- Simulated macOS Window -->
+  <div class="mac-window" id="macWindow">
+    <div class="traffic-lights" aria-hidden="true">
+      <span class="tl red"></span>
+      <span class="tl yellow"></span>
+      <span class="tl green"></span>
+    </div>
+
+    <!-- ================================================================
+         1. Redesigned Reader Unified Toolbar
+         ================================================================ -->
+    <header class="reader-bar" id="readerBar">
+      <div class="rb-group rb-left">
+        <button type="button" class="rb-btn rb-back" id="backBtn" title="返回书架（Esc）">
+          <svg viewBox="0 0 24 24"><path d="M15 5.5 8.5 12 15 18.5"/></svg>
+          <span class="rb-back-label">书架</span>
+        </button>
+        <span class="rb-sep" aria-hidden="true"></span>
+        <button type="button" class="rb-btn" id="tocBtn" title="目录（⌘⇧T）" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M4.5 6.5h1.5M9 6.5h10.5M4.5 12h1.5M9 12h10.5M4.5 17.5h1.5M9 17.5h7.5"/></svg>
+        </button>
+        <button type="button" class="rb-btn has-count" id="bmBtn" title="书签（⌘D）" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-3.8L5.5 20V5.5a1 1 0 0 1 1-1z"/></svg>
+          <span class="rb-count" id="bmCountEl">3</span>
+        </button>
+        <button type="button" class="rb-btn has-count" id="annBtn" title="标注与笔记（⌘⇧A）" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M5.5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.2V17A1.5 1.5 0 0 1 4 15.5V6a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8.5 9.2h7M8.5 12.6h4.8"/></svg>
+          <span class="rb-count" id="annCountEl">36</span>
+        </button>
+      </div>
+
+      <div class="doc-title" id="docTitle" title="纳瓦尔宝典：财富与幸福指南">纳瓦尔宝典</div>
+
+      <div class="rb-group rb-right">
+        <button type="button" class="rb-btn" id="searchBtn" title="全文查找（⌘F）" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.2 4.2"/></svg>
+        </button>
+        <button type="button" class="rb-btn" id="listenBtn" title="听书（⌘⇧L）" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><circle cx="8.5" cy="7.5" r="2.8"/><path d="M3.5 19.5v-1.6a3.8 3.8 0 0 1 3.8-3.8h2.4a3.8 3.8 0 0 1 3.8 3.8v1.6"/><path d="M15.8 6.5a4.5 4.5 0 0 1 0 7.2M18.4 4.2a7.8 7.8 0 0 1 0 11.8"/></svg>
+          <span class="rb-live-dot is-warn" id="listenLiveDot" hidden></span>
+        </button>
+        <button type="button" class="rb-btn rb-aa" id="typoBtn" title="排版与纸张主题（⌘T）" aria-expanded="false">Aa</button>
+        <span class="rb-sep" aria-hidden="true"></span>
+        <button type="button" class="rb-btn" id="fullBtn" title="进入/退出全屏（⌃⌘F）">
+          <svg viewBox="0 0 24 24"><path d="M5 9.5V5h4.5M19 9.5V5h-4.5M5 14.5V19h4.5M19 14.5V19h-4.5"/></svg>
+        </button>
+        <button type="button" class="rb-btn" id="moreBtn" title="更多操作" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><circle cx="6.2" cy="12" r="1.15" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.15" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Reader More Menu -->
+    <div class="ns-menu" id="moreMenu" style="top:58px; right:14px;" hidden>
+      <button type="button" class="ns-menu-item" data-act="rename"><span>编辑书名…</span></button>
+      <button type="button" class="ns-menu-item" data-act="export"><span>导出本书批注到 Obsidian</span><span class="ns-shortcut">⌘⇧E</span></button>
+      <div class="ns-sep"></div>
+      <button type="button" class="ns-menu-item" data-act="shortcuts"><span>键盘快捷键</span><span class="ns-shortcut">?</span></button>
+    </div>
+
+    <!-- Typography Popover -->
+    <div class="typo-pop" id="typoPop" hidden>
+      <div class="typo-row">
+        <span class="typo-label">字号</span>
+        <div class="demo-seg">
+          <button type="button" id="fsDec">A−</button>
+          <button type="button" class="on" id="fsVal" style="pointer-events:none">100%</button>
+          <button type="button" id="fsInc">A+</button>
+        </div>
+      </div>
+      <div class="typo-row">
+        <span class="typo-label">纸张主题</span>
+        <div class="demo-swatches" id="typoSwatches">
+          <button type="button" class="demo-swatch on" data-paper="light" style="background:#fbf9f4" title="暖白"></button>
+          <button type="button" class="demo-swatch" data-paper="sepia" style="background:#f4ecd8" title="羊皮纸"></button>
+          <button type="button" class="demo-swatch" data-paper="sage" style="background:#e8f0e6" title="护眼绿"></button>
+          <button type="button" class="demo-swatch" data-paper="dark" style="background:#1b1d22" title="深色"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         Reading Stage Content
+         ================================================================ -->
+    <main class="reader-stage" id="readerStage">
+      <div class="book-spread" id="bookSpread">
+        <article class="book-col col-left">
+          <h2>认识财富创造的原理</h2>
+          <p>追求财富，而不是金钱或地位。财富是指在你睡觉时仍能为你赚钱的资产。金钱是我们转换时间和财富的方式。地位是你在社会等级体系中所处的位置。</p>
+          <p><span class="hl hl-1 has-note" data-ann-id="a1">体育竞赛就是零和博弈。</span>玩地位游戏的人，只有把别人拉下来，自己才能爬上去。财富创造则是正和游戏：通过为社会提供它想要但还不知道如何获得的东西，并规模化地交付，每个人都可以变得更富有。</p>
+          <p id="listenPara"><span class="hl hl-2 has-note" data-ann-id="a2">专长往往具有高度的技术性或创造性，不能被外包或自动化。</span>专长是无法通过培训获得的知识。如果社会可以培训你，那么社会也可以培训他人来取代你。</p>
+          <p>寻找专长的方法是追求你真正的兴趣和热爱，而不是盲目追逐当下的热门。积累专长的过程，对你来说就像玩耍，但对别人来说却像工作。</p>
+        </article>
+        <article class="book-col col-right">
+          <p>你需要借助杠杆来放大判断力的影响力。商业杠杆来自资本、劳动力，以及复制边际成本为零的产品——也就是代码和媒体。</p>
+          <p><span class="hl hl-3 has-note" data-ann-id="a3">代码和媒体是不需要许可的杠杆。</span>它们是新富阶层背后的杠杆。你可以创建软件和媒体，在你睡觉时为你工作。哪怕你不会写代码，你也可以写书、写博客、录视频、做播客。</p>
+          <p>杠杆是一种判断力的放大器。判断力需要经验，但可以通过学习基础技能更快地建立起来。不存在所谓的「商业」技能，不要把时间浪费在商业杂志和商业课程上，去学习微观经济学、博弈论、心理学、说服术、伦理学、数学和计算机。</p>
+          <p><span class="hl hl-1">阅读比听更高效，做比看更高效。</span>给自己设定一个充满雄心的个人时薪，并严格执行。如果解决一个问题节省的费用低于你的时薪，那就忽略它。</p>
+        </article>
+      </div>
+
+      <footer class="reader-foot">
+        <span class="foot-left">第 68 / 248 页</span>
+        <span class="foot-center" id="footCenter">第一章 积累财富 · 认识财富创造的原理</span>
+        <span class="foot-right">27.4%</span>
+      </footer>
+      <div class="foot-line"><i></i></div>
+
+      <!-- Hover Note Preview (Yellowtail v1.1 compatible) -->
+      <aside class="note-preview" id="notePreview" hidden>
+        <div class="note-preview-head">
+          <span>✦ 批注预览</span>
+          <span>点击进边栏编辑 →</span>
+        </div>
+        <div class="note-preview-body" id="notePreviewBody"></div>
+      </aside>
+    </main>
+
+    <!-- ================================================================
+         2A. Floating TOC Panel (Adaptive Height, Never Stuck to Bottom)
+         ================================================================ -->
+    <aside class="float-card toc-card" id="tocPanel" aria-label="目录" hidden>
+      <header class="card-head">
+        <div class="card-head-left">
+          <span class="card-title">目录</span>
+          <span class="card-pill-count" id="tocCountPill">15 节</span>
+        </div>
+        <div class="card-tools">
+          <button type="button" class="mini-tool" id="tocExpandAll" title="展开/收起全部章节">
+            <svg viewBox="0 0 24 24"><path d="m7 9 5-4 5 4M7 15l5 4 5-4"/></svg>
+          </button>
+          <button type="button" class="mini-tool" id="tocClose" title="关闭目录" aria-label="关闭目录">
+            <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="card-scroll" id="tocScroll">
+        <ul class="toc-tree" id="tocList"></ul>
+        <div class="quiet-empty" id="tocEmpty" hidden>
+          <div class="quiet-empty-ico">
+            <svg viewBox="0 0 24 24"><path d="M4.5 6.5h1.5M9 6.5h10.5M4.5 12h1.5M9 12h10.5M4.5 17.5h1.5M9 17.5h7.5"/></svg>
+          </div>
+          <strong>这本书没有目录</strong>
+          <p>当前文件未包含可解析的章节目录结构。</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ================================================================
+         2B. Floating Bookmarks Panel (Adaptive Height, Never Stuck to Bottom)
+         ================================================================ -->
+    <aside class="float-card bm-card" id="bmPanel" aria-label="书签" hidden>
+      <header class="card-head">
+        <div class="card-head-left">
+          <span class="card-title">书签</span>
+          <span class="card-pill-count" id="bmCountPill">3</span>
+        </div>
+        <div class="card-tools">
+          <button type="button" class="bm-add-btn" id="bmAddHere">+ 记书签</button>
+          <button type="button" class="mini-tool" id="bmSortBtn" title="切换排序（时间 / 进度）">
+            <svg viewBox="0 0 24 24"><path d="M8 5v14m0 0-3-3m3 3 3-3M16 19V5m0 0-3 3m3-3 3 3"/></svg>
+          </button>
+          <button type="button" class="mini-tool" id="bmClose" title="关闭书签" aria-label="关闭书签">
+            <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="card-scroll">
+        <ul class="bm-list" id="bmList"></ul>
+        <div class="quiet-empty" id="bmEmpty" hidden>
+          <div class="quiet-empty-ico">
+            <svg viewBox="0 0 24 24"><path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-3.8L5.5 20V5.5a1 1 0 0 1 1-1z"/></svg>
+          </div>
+          <strong>还没有书签</strong>
+          <p>按 ⌘D 或点击下方按钮，随时标记当前阅读位置。</p>
+          <button type="button" class="btn-sm primary" id="bmEmptyAdd" style="margin-top:4px;">在当前页添加书签</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ================================================================
+         2C. Floating Annotations Inspector (Right Card, Full Display, Inline Edit)
+         ================================================================ -->
+    <aside class="float-card ann-card" id="annPanel" aria-label="标注与笔记" hidden>
+      <header class="card-head">
+        <div class="card-head-left">
+          <span class="card-title">标注与笔记</span>
+          <span class="card-pill-count" id="annCountPill">36</span>
+        </div>
+        <div class="card-tools">
+          <button type="button" class="mini-tool" id="annFavFilter" title="只看收藏的标注">
+            <svg viewBox="0 0 24 24"><path d="m12 4 2.4 5 5.5.8-4 3.8.9 5.5L12 16.5l-4.8 2.6.9-5.5-4-3.8 5.5-.8z"/></svg>
+          </button>
+          <button type="button" class="mini-tool" id="annClose" title="关闭标注面板" aria-label="关闭标注面板">
+            <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="card-substrip">
+        <div class="ann-seg" id="annSeg">
+          <button type="button" data-filter="all" class="on">全部</button>
+          <button type="button" data-filter="hl">高亮</button>
+          <button type="button" data-filter="note">笔记</button>
+        </div>
+      </div>
+      <div class="card-scroll">
+        <ul class="ann-list" id="annList"></ul>
+        <div class="quiet-empty" id="annEmpty" hidden>
+          <div class="quiet-empty-ico">
+            <svg viewBox="0 0 24 24"><path d="M5.5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.2V17A1.5 1.5 0 0 1 4 15.5V6a1.5 1.5 0 0 1 1.5-1.5z"/></svg>
+          </div>
+          <strong id="annEmptyTitle">还没有标注</strong>
+          <p id="annEmptyDesc">在正文中选中文字，即可添加多色高亮或写下你的想法。</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ================================================================
+         3. Redesigned Search Popover (Apple Native Search Well)
+         ================================================================ -->
+    <aside class="float-card search-card" id="searchPanel" aria-label="全文查找" hidden>
+      <div class="search-top">
+        <div class="search-well">
+          <svg class="search-well-ico" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.2 4.2"/></svg>
+          <input id="searchInput" type="text" placeholder="在书中查找…" autocomplete="off" spellcheck="false" />
+          <button type="button" class="search-clear" id="searchClear" title="清除" aria-label="清除" hidden>✕</button>
+          <button type="button" class="opt-chip" id="caseToggle" title="区分大小写">Aa</button>
+          <button type="button" class="opt-chip" id="wordToggle" title="整词匹配">Ab</button>
+        </div>
+        <button type="button" class="mini-tool" id="searchClose" title="关闭（Esc）" aria-label="关闭查找">
+          <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+        </button>
+      </div>
+
+      <div class="search-bar2">
+        <div class="scope-seg" id="scopeSeg" role="radiogroup" aria-label="查找范围">
+          <button type="button" data-scope="book" class="on">整本书</button>
+          <button type="button" data-scope="chapter">本章</button>
+        </div>
+        <span class="search-meta" id="searchStatus"></span>
+        <div class="search-nav">
+          <button type="button" class="mini-tool" id="searchPrev" title="上一处（⇧↩）" aria-label="上一处">
+            <svg viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></svg>
+          </button>
+          <button type="button" class="mini-tool" id="searchNext" title="下一处（↩）" aria-label="下一处">
+            <svg viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="mini-tool" id="searchDock" title="切换停靠左侧 / 右侧" aria-label="切换停靠侧">
+            <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="search-progress" id="searchProgress" hidden><i id="searchProgressFill"></i></div>
+
+      <ul class="search-results" id="searchList" hidden></ul>
+
+      <div class="quiet-empty" id="searchEmpty" hidden style="padding:24px 16px;">
+        <div class="quiet-empty-ico">
+          <svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.2 4.2"/></svg>
+        </div>
+        <strong id="searchEmptyTitle">未找到匹配内容</strong>
+        <p id="searchEmptyDesc">试试更换关键词或扩大查找范围。</p>
+        <button type="button" class="btn-sm primary" id="searchFallbackBtn" hidden style="margin-top:4px;">在整本书中查找</button>
+      </div>
+
+      <div class="search-hint-bar" id="searchHintBar">
+        <span><span class="kbd">↩</span> 下一处 · <span class="kbd">⇧↩</span> 上一处</span>
+        <span><span class="kbd">Esc</span> 关闭</span>
+      </div>
+    </aside>
+
+    <!-- ================================================================
+         4. Redesigned Listening Mini Player (Draggable, Stratified Banner vs Quote)
+         ================================================================ -->
+    <aside class="listen-card" id="listenPlayer" aria-label="听书播放器" hidden>
+      <div class="listen-grab" id="listenGrab" title="拖动调整位置"></div>
+      <header class="listen-head" id="listenDragHead">
+        <span class="listen-dot is-warn" id="listenDot"></span>
+        <div class="listen-title-wrap">
+          <span class="listen-title" id="listenTitle">认识财富创造的原理</span>
+          <span class="listen-engine-tag" id="listenEngineTag">CosyVoice3</span>
+        </div>
+        <div class="listen-head-tools">
+          <button type="button" class="mini-tool" id="listenMore" title="听书选项" aria-label="听书选项">
+            <svg viewBox="0 0 24 24"><circle cx="6.2" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button type="button" class="mini-tool" id="listenMin" title="最小化为胶囊" aria-label="最小化">
+            <svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+          </button>
+          <button type="button" class="mini-tool danger" id="listenClose" title="关闭听书" aria-label="关闭听书">
+            <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Independent System Guidance Banner (Missing Engine / Error) -->
+      <div class="listen-banner" id="listenBanner">
+        <div class="listen-banner-row">
+          <svg class="listen-banner-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>
+          <span id="listenBannerText">本机语音服务未就绪：请在听书设置中选择可信的 <strong>mlx-audio-plus</strong> 工程目录，或手动启动服务。</span>
+        </div>
+        <div class="listen-banner-actions">
+          <button type="button" class="btn-sm primary" id="listenOpenSettings">打开听书设置</button>
+          <button type="button" class="btn-sm" id="listenUseSystem">改用系统朗读</button>
+        </div>
+      </div>
+
+      <!-- Optional Fixed-Height Caption (Default Off via More Menu) -->
+      <div class="listen-caption" id="listenCaption" hidden></div>
+
+      <!-- Sleek Progress Bar + Aligned Metadata -->
+      <div class="listen-progress-wrap">
+        <input type="range" class="listen-range" id="listenSeek" min="0" max="66" value="25" style="--pct:38%" aria-label="当前段落进度" />
+        <div class="listen-progress-meta">
+          <span id="listenStatusLabel">等待本机引擎就绪</span>
+          <span id="listenCountLabel">26 / 67 段</span>
+        </div>
+      </div>
+
+      <!-- Symmetric Bottom Controls -->
+      <div class="listen-transport">
+        <div class="listen-speed-wrap">
+          <button type="button" class="speed-pill" id="speedPill" title="调整语速">1×</button>
+          <div class="ns-menu" id="speedMenu" style="bottom:34px; left:0; min-width:96px;" hidden>
+            <button type="button" class="ns-menu-item" data-speed="0.8"><span>0.8×</span></button>
+            <button type="button" class="ns-menu-item" data-speed="1"><span>1×</span><span class="ns-shortcut">✓</span></button>
+            <button type="button" class="ns-menu-item" data-speed="1.25"><span>1.25×</span></button>
+            <button type="button" class="ns-menu-item" data-speed="1.5"><span>1.5×</span></button>
+          </div>
+        </div>
+
+        <div class="listen-main-btns">
+          <button type="button" class="listen-skip" id="listenPrev" title="上一段" aria-label="上一段">
+            <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm12 0L9.5 12 18 18z"/></svg>
+          </button>
+          <button type="button" class="listen-play-btn is-disabled" id="listenPlayBtn" title="播放朗读" aria-label="播放朗读">
+            <svg viewBox="0 0 24 24" id="listenPlaySvg"><path d="m8.5 5.5 10.5 6.5-10.5 6.5z"/></svg>
+          </button>
+          <button type="button" class="listen-skip" id="listenNext" title="下一段" aria-label="下一段">
+            <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 6l8.5 6L6 18z"/></svg>
+          </button>
+        </div>
+
+        <button type="button" class="listen-locate-btn" id="listenLocate" title="回到正在朗读的段落">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+          <span>定位</span>
+        </button>
+      </div>
+
+      <!-- Listening More Menu -->
+      <div class="ns-menu" id="listenMenu" style="bottom: calc(100% - 34px); right: 14px;" hidden>
+        <button type="button" class="ns-menu-item" data-lm="here"><span>从当前段开始</span></button>
+        <button type="button" class="ns-menu-item" data-lm="chapter"><span>从本章开头听</span></button>
+        <button type="button" class="ns-menu-item" data-lm="caption" id="listenCaptionToggle"><span>显示当前句</span></button>
+        <div class="ns-sep"></div>
+        <button type="button" class="ns-menu-item" data-lm="settings"><span>朗读设置…</span></button>
+      </div>
+    </aside>
+
+    <!-- Minimized Listening Pill -->
+    <div class="listen-pill" id="listenPill" hidden>
+      <span class="listen-dot is-playing" id="pillDot"></span>
+      <span id="pillLabel">26 / 67 段</span>
+      <button type="button" class="listen-pill-play" id="pillPlay" title="播放/暂停" aria-label="播放或暂停">
+        <svg viewBox="0 0 24 24" id="pillPlaySvg"><path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>
+      </button>
+      <button type="button" class="mini-tool" id="pillExpand" title="展开听书播放器" aria-label="展开">
+        <svg viewBox="0 0 24 24"><path d="M15 5h4v4M9 19H5v-4M19 5l-5.5 5.5M5 19l5.5-5.5"/></svg>
+      </button>
+      <button type="button" class="mini-tool danger" id="pillClose" title="关闭听书" aria-label="关闭">
+        <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+      </button>
+    </div>
+
+    <!-- ================================================================
+         5. Shelf Book Context Menu View
+         ================================================================ -->
+    <div class="shelf-overlay" id="shelfOverlay" hidden>
+      <div class="shelf-modal" role="dialog" aria-label="书籍右键菜单" style="width: min(460px, 100%);">
+        <div class="shelf-modal-head">
+          <div>
+            <h3>书架 · 书籍右键菜单</h3>
+            <p>已移除「添加为本书另一版本」，保留同书合并与本机管理项。</p>
+          </div>
+          <button type="button" class="mini-tool" id="shelfOverlayClose" aria-label="关闭">
+            <svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>
+          </button>
+        </div>
+
+        <div class="shelf-compare" style="grid-template-columns: 146px 1fr;">
+          <div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
+            <div class="mock-book-cover">
+              <div style="font-size:10px; opacity:.72;">EPUB · 27%</div>
+              <div>
+                <div style="font-family:var(--font-display); font-size:16px; font-weight:700; line-height:1.3;">纳瓦尔宝典</div>
+                <div style="font-size:11px; opacity:.72; margin-top:4px;">埃里克·乔根森</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ns-menu static-ns-menu">
+            <button type="button" class="ns-menu-item" data-demo-msg="打开《纳瓦尔宝典》"><span>打开阅读</span></button>
+            <button type="button" class="ns-menu-item" data-demo-msg="打开编辑书名弹窗"><span>编辑书名…</span></button>
+            <button type="button" class="ns-menu-item" data-demo-msg="已切换收藏状态"><span>收藏</span></button>
+            <div class="ns-sep"></div>
+            <button type="button" class="ns-menu-item" data-demo-msg="打开同书合并选择器"><span>与其他书视为同一本…</span></button>
+            <button type="button" class="ns-menu-item" data-demo-msg="解除当前同书链接"><span>取消视为同一本</span></button>
+            <div class="ns-sep"></div>
+            <button type="button" class="ns-menu-item" data-demo-msg="移除本机副本"><span>移除本机副本</span></button>
+            <button type="button" class="ns-menu-item danger" data-demo-msg="从所有设备删除（保留批注）"><span>从所有设备删除（保留批注）</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+  const html = document.documentElement;
+  const win = $("#macWindow");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 2100);
+  }
+
+  /* ================= Demo Bar Controls ================= */
+  function setAppearance(mode) {
+    html.dataset.appearance = mode;
+    $$("#appearanceSeg button").forEach((b) => b.classList.toggle("on", b.dataset.appearance === mode));
+    if (mode === "dark" && html.dataset.paper !== "dark") setPaper("dark", false);
+    if (mode === "light" && html.dataset.paper === "dark") setPaper("light", false);
+  }
+  function setPaper(paper, syncAppearance = true) {
+    html.dataset.paper = paper;
+    $$(".demo-swatch").forEach((s) => s.classList.toggle("on", s.dataset.paper === paper));
+    if (syncAppearance) {
+      const target = paper === "dark" ? "dark" : "light";
+      html.dataset.appearance = target;
+      $$("#appearanceSeg button").forEach((b) => b.classList.toggle("on", b.dataset.appearance === target));
+    }
+  }
+  $("#appearanceSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (btn) setAppearance(btn.dataset.appearance);
+  });
+  $$("#paperSwatches, #typoSwatches").forEach((wrap) => {
+    wrap.addEventListener("click", (e) => {
+      const sw = e.target.closest(".demo-swatch");
+      if (sw) setPaper(sw.dataset.paper);
+    });
+  });
+  $("#widthSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const narrow = btn.dataset.width === "narrow";
+    win.classList.toggle("is-narrow", narrow);
+    $$("#widthSeg button").forEach((b) => b.classList.toggle("on", b === btn));
+    listenPlayer.style.left = "";
+    listenPlayer.style.top = "";
+    listenPlayer.style.right = "";
+    listenPlayer.style.bottom = "";
+  });
+
+  /* ================= Panel Orchestration ================= */
+  const tocPanel = $("#tocPanel");
+  const bmPanel = $("#bmPanel");
+  const annPanel = $("#annPanel");
+  const searchPanel = $("#searchPanel");
+  const typoPop = $("#typoPop");
+  const moreMenu = $("#moreMenu");
+  const listenPlayer = $("#listenPlayer");
+  const listenPill = $("#listenPill");
+  const shelfOverlay = $("#shelfOverlay");
+
+  let activeContext = "listen";
+
+  function syncToolbarActive() {
+    $("#tocBtn").classList.toggle("is-active", !tocPanel.hidden);
+    $("#bmBtn").classList.toggle("is-active", !bmPanel.hidden);
+    $("#annBtn").classList.toggle("is-active", !annPanel.hidden);
+    $("#searchBtn").classList.toggle("is-active", !searchPanel.hidden);
+    $("#typoBtn").classList.toggle("is-active", !typoPop.hidden);
+    $("#moreBtn").classList.toggle("is-active", !moreMenu.hidden);
+    $("#listenBtn").classList.toggle("is-active", !listenPlayer.hidden || !listenPill.hidden);
+    $$(".demo-pill-btn").forEach((b) => {
+      const q = b.dataset.quick;
+      const active =
+        (q === "toc" && !tocPanel.hidden) ||
+        (q === "bm" && !bmPanel.hidden) ||
+        (q === "ann" && !annPanel.hidden) ||
+        (q === "search" && !searchPanel.hidden) ||
+        (q === "listen" && (!listenPlayer.hidden || !listenPill.hidden)) ||
+        (q === "menu" && !shelfOverlay.hidden);
+      b.classList.toggle("on", active);
+    });
+    renderStateBar();
+  }
+
+  function closeFloatPanels(except = null) {
+    [tocPanel, bmPanel, annPanel, searchPanel, typoPop, moreMenu].forEach((p) => {
+      if (p !== except) p.hidden = true;
+    });
+    if (except !== shelfOverlay) shelfOverlay.hidden = true;
+    syncToolbarActive();
+  }
+
+  $("#tocBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = tocPanel.hidden;
+    closeFloatPanels(open ? tocPanel : null);
+    tocPanel.hidden = !open;
+    if (open) activeContext = "toc";
+    syncToolbarActive();
+  });
+  $("#bmBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = bmPanel.hidden;
+    closeFloatPanels(open ? bmPanel : null);
+    bmPanel.hidden = !open;
+    if (open) activeContext = "bm";
+    syncToolbarActive();
+  });
+  $("#annBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = annPanel.hidden;
+    closeFloatPanels(open ? annPanel : null);
+    annPanel.hidden = !open;
+    if (open) activeContext = "ann";
+    syncToolbarActive();
+  });
+  $("#searchBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = searchPanel.hidden;
+    closeFloatPanels(open ? searchPanel : null);
+    searchPanel.hidden = !open;
+    if (open) { activeContext = "search"; $("#searchInput").focus(); $("#searchInput").select(); }
+    syncToolbarActive();
+  });
+  $("#typoBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = typoPop.hidden;
+    closeFloatPanels(open ? typoPop : null);
+    typoPop.hidden = !open;
+    syncToolbarActive();
+  });
+  $("#moreBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = moreMenu.hidden;
+    closeFloatPanels(open ? moreMenu : null);
+    moreMenu.hidden = !open;
+    syncToolbarActive();
+  });
+  $("#fullBtn").addEventListener("click", () => {
+    const fs = win.classList.toggle("is-fullscreen");
+    $("#fullBtn").classList.toggle("is-active", fs);
+    showToast(fs ? "已进入沉浸全屏（交通灯安全区自动回收）" : "已退出全屏");
+  });
+  $("#backBtn").addEventListener("click", () => {
+    closeFloatPanels();
+    shelfOverlay.hidden = false;
+    syncToolbarActive();
+  });
+
+  // Quick demo buttons
+  $$(".demo-pill-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const q = b.dataset.quick;
+      if (q === "toc") $("#tocBtn").click();
+      else if (q === "bm") $("#bmBtn").click();
+      else if (q === "ann") $("#annBtn").click();
+      else if (q === "search") $("#searchBtn").click();
+      else if (q === "listen") {
+        if (listenPlayer.hidden && listenPill.hidden) {
+          activeContext = "listen";
+          listenPlayer.hidden = false;
+          setListenState(listenState);
+        } else {
+          listenPlayer.hidden = true;
+          listenPill.hidden = true;
+          $("#listenPara").classList.remove("is-listening");
+        }
+        syncToolbarActive();
+      } else if (q === "menu") {
+        const open = shelfOverlay.hidden;
+        closeFloatPanels();
+        shelfOverlay.hidden = !open;
+        syncToolbarActive();
+      }
+    });
+  });
+
+  // Close panels on clicking reading canvas
+  $("#readerStage").addEventListener("mousedown", (e) => {
+    if (e.target.closest(".hl, .note-preview")) return;
+    closeFloatPanels();
+  });
+
+  // More menu actions
+  moreMenu.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    moreMenu.hidden = true;
+    syncToolbarActive();
+    if (btn.dataset.act === "rename") {
+      showToast("打开「编辑书名」对话框");
+    } else if (btn.dataset.act === "export") {
+      showToast("已导出本书 36 条批注至 Obsidian");
+    } else {
+      showToast("快捷键：⌘F 查找 · ⌘⇧T 目录 · ⌘D 书签 · ⌘⇧A 标注 · ⌘⇧L 听书");
+    }
+  });
+
+  // Typography font size
+  let fsPct = 100;
+  function applyFs() {
+    $("#fsVal").textContent = fsPct + "%";
+    $$(".book-col").forEach((c) => { c.style.fontSize = (16 * fsPct / 100).toFixed(1) + "px"; });
+  }
+  $("#fsDec").addEventListener("click", () => { fsPct = Math.max(85, fsPct - 5); applyFs(); });
+  $("#fsInc").addEventListener("click", () => { fsPct = Math.min(130, fsPct + 5); applyFs(); });
+
+  /* ================= 2A. TOC Panel Data & Render ================= */
+  const tocShortData = [
+    { id: "c1", label: "书名页" },
+    { id: "c2", label: "版权信息" },
+    { id: "c3", label: "关于本书的重要说明 DISCLAIMER" },
+    { id: "c4", label: "推荐序一 财富与幸福源自选择" },
+    { id: "c5", label: "推荐序二 一场反直觉的精神瑜伽" },
+    { id: "c6", label: "纳瓦尔亲述" },
+    {
+      id: "p1", label: "第一部分 财富 PART ONE WEALTH", open: true,
+      children: [
+        { id: "p1-1", label: "第一章 积累财富 · 认识财富创造的原理", current: true },
+        { id: "p1-2", label: "第二章 增强判断力 · 如何清晰地思考" },
+      ]
+    },
+    {
+      id: "p2", label: "第二部分 幸福 PART TWO HAPPINESS", open: false,
+      children: [
+        { id: "p2-1", label: "第三章 学习幸福 · 幸福是一种技能" },
+        { id: "p2-2", label: "第四章 自我救赎 · 选择成为你自己" },
+      ]
+    },
+    { id: "c7", label: "致谢与附录" },
+  ];
+
+  const tocFullData = [
+    ...tocShortData.slice(0, 6),
+    {
+      id: "p1", label: "第一部分 财富 PART ONE WEALTH", open: true,
+      children: [
+        { id: "p1-1", label: "第一章 积累财富 · 认识财富创造的原理", current: true },
+        { id: "p1-2", label: "发现并建立专长（Specific Knowledge）" },
+        { id: "p1-3", label: "参加长期游戏，与长期主义者为伍" },
+        { id: "p1-4", label: "承担责任并借助无许可杠杆" },
+        { id: "p1-5", label: "第二章 增强判断力 · 如何清晰地思考" },
+        { id: "p1-6", label: "心智模型与热爱阅读" },
+      ]
+    },
+    {
+      id: "p2", label: "第二部分 幸福 PART TWO HAPPINESS", open: true,
+      children: [
+        { id: "p2-1", label: "第三章 学习幸福 · 幸福是一种可以习得的技能" },
+        { id: "p2-2", label: "欲望是你与自己签下的一份不快乐的契约" },
+        { id: "p2-3", label: "第四章 自我救赎 · 选择成为你自己" },
+        { id: "p2-4", label: "冥想与心智平静的日常练习" },
+      ]
+    },
+    {
+      id: "p3", label: "额外推荐 BONUS", open: false,
+      children: [
+        { id: "p3-1", label: "纳瓦尔推荐书单与延伸阅读" },
+        { id: "p3-2", label: "纳瓦尔个人原则清单" },
+      ]
+    },
+    { id: "c8", label: "致谢" },
+    { id: "c9", label: "附录与译后记" },
+  ];
+
+  let tocMode = "short";
+  let currentTocId = "p1-1";
+  let tocAllExpanded = false;
+
+  function renderToc() {
+    const list = $("#tocList");
+    const empty = $("#tocEmpty");
+    list.innerHTML = "";
+    if (tocMode === "empty") {
+      list.hidden = true;
+      empty.hidden = false;
+      $("#tocCountPill").textContent = "0 节";
+      return;
+    }
+    list.hidden = false;
+    empty.hidden = true;
+    const source = tocMode === "short" ? tocShortData : tocFullData;
+    let total = 0;
+
+    function build(nodes, container) {
+      nodes.forEach((node) => {
+        total++;
+        const li = document.createElement("li");
+        const row = document.createElement("div");
+        const hasKids = Array.isArray(node.children) && node.children.length > 0;
+        row.className = "toc-row" + (node.id === currentTocId ? " is-current" : "");
+
+        const caret = document.createElement("span");
+        caret.className = "toc-caret" + (hasKids ? (node.open ? " is-open" : "") : " is-leaf");
+        if (hasKids) {
+          caret.innerHTML = '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>';
+          caret.addEventListener("click", (e) => {
+            e.stopPropagation();
+            node.open = !node.open;
+            renderToc();
+          });
+        }
+
+        const lbl = document.createElement("span");
+        lbl.className = "toc-label";
+        lbl.textContent = node.label;
+
+        row.append(caret, lbl);
+        row.addEventListener("click", () => {
+          currentTocId = node.id;
+          $("#footCenter").textContent = node.label;
+          renderToc();
+          showToast("已跳转至：" + node.label);
+        });
+        li.appendChild(row);
+
+        if (hasKids && node.open) {
+          const ul = document.createElement("ul");
+          build(node.children, ul);
+          li.appendChild(ul);
+        }
+        container.appendChild(li);
+      });
+    }
+    build(source, list);
+    $("#tocCountPill").textContent = total + " 节";
+  }
+
+  $("#tocExpandAll").addEventListener("click", () => {
+    tocAllExpanded = !tocAllExpanded;
+    const toggleNodes = (arr) => arr.forEach((n) => { if (n.children) { n.open = tocAllExpanded; toggleNodes(n.children); } });
+    toggleNodes(tocShortData);
+    toggleNodes(tocFullData);
+    renderToc();
+  });
+  $("#tocClose").addEventListener("click", () => { tocPanel.hidden = true; syncToolbarActive(); });
+
+  /* ================= 2B. Bookmarks Panel Data & Render ================= */
+  let bookmarks = [
+    {
+      id: "b1",
+      chapter: "第一章 积累财富 · 认识财富创造的原理",
+      excerpt: "专长往往具有高度的技术性或创造性，不能被外包或自动化。专长是无法通过培训获得的知识。",
+      pct: 27,
+      date: "2026/12/28",
+      ts: 3
+    },
+    {
+      id: "b2",
+      chapter: "第二章 增强判断力 · 热爱阅读",
+      excerpt: "阅读基础学科的经典原著，而不是追逐碎片化资讯。理解底层原理才能在复杂决策中保持清晰。",
+      pct: 46,
+      date: "2026/12/24",
+      ts: 2
+    },
+    {
+      id: "b3",
+      chapter: "第三章 学习幸福 · 幸福是一种技能",
+      excerpt: "平静的头脑、健康的身体和充满爱的家庭，这些东西是买不到的，必须靠自己去赢得。",
+      pct: 68,
+      date: "2026/12/19",
+      ts: 1
+    }
+  ];
+  let bmMode = "filled";
+  let bmSortByPct = false;
+  let currentPageBookmarked = true;
+
+  function renderBookmarks() {
+    const list = $("#bmList");
+    const empty = $("#bmEmpty");
+    const addBtn = $("#bmAddHere");
+    const activeItems = bmMode === "empty" ? [] : [...bookmarks];
+    if (bmSortByPct) activeItems.sort((a, b) => a.pct - b.pct);
+    else activeItems.sort((a, b) => b.ts - a.ts);
+
+    $("#bmCountPill").textContent = String(activeItems.length);
+    $("#bmCountEl").textContent = String(activeItems.length);
+    $("#bmCountEl").hidden = activeItems.length === 0;
+
+    addBtn.classList.toggle("is-saved", currentPageBookmarked && bmMode !== "empty");
+    addBtn.textContent = (currentPageBookmarked && bmMode !== "empty") ? "✓ 已记书签" : "+ 记书签";
+
+    list.innerHTML = "";
+    if (!activeItems.length) {
+      list.hidden = true;
+      empty.hidden = false;
+      return;
+    }
+    list.hidden = false;
+    empty.hidden = true;
+
+    activeItems.forEach((b) => {
+      const li = document.createElement("li");
+      li.className = "bm-item";
+      li.innerHTML = `
+        <div class="bm-head">
+          <div class="bm-head-left">
+            <span class="bm-ico"><svg viewBox="0 0 24 24"><path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-3.8L5.5 20V5.5a1 1 0 0 1 1-1z"/></svg></span>
+            <div class="bm-title"></div>
+          </div>
+          <button type="button" class="bm-del" title="删除书签" aria-label="删除书签"><svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg></button>
+        </div>
+        <div class="bm-excerpt"></div>
+        <div class="bm-foot">
+          <span>${b.date}</span>
+          <span>读到 ${b.pct}%</span>
+        </div>
+      `;
+      li.querySelector(".bm-title").textContent = b.chapter;
+      li.querySelector(".bm-excerpt").textContent = b.excerpt;
+      li.querySelector(".bm-del").addEventListener("click", (e) => {
+        e.stopPropagation();
+        bookmarks = bookmarks.filter((x) => x.id !== b.id);
+        if (b.id === "b1") currentPageBookmarked = false;
+        renderBookmarks();
+        showToast("已删除书签");
+      });
+      li.addEventListener("click", () => {
+        showToast("已定位至书签：" + b.chapter + "（" + b.pct + "%）");
+      });
+      list.appendChild(li);
+    });
+  }
+
+  function addCurrentBookmark() {
+    bmMode = "filled";
+    if (currentPageBookmarked) {
+      bookmarks = bookmarks.filter((x) => x.id !== "b1");
+      currentPageBookmarked = false;
+      showToast("已取消当前页书签");
+    } else {
+      bookmarks.unshift({
+        id: "b1",
+        chapter: "第一章 积累财富 · 认识财富创造的原理",
+        excerpt: "专长往往具有高度的技术性或创造性，不能被外包或自动化。专长是无法通过培训获得的知识。",
+        pct: 27,
+        date: "今天",
+        ts: Date.now()
+      });
+      currentPageBookmarked = true;
+      showToast("已在当前页添加书签");
+    }
+    renderBookmarks();
+    renderStateBar();
+  }
+  $("#bmAddHere").addEventListener("click", addCurrentBookmark);
+  $("#bmEmptyAdd").addEventListener("click", addCurrentBookmark);
+  $("#bmSortBtn").addEventListener("click", () => {
+    bmSortByPct = !bmSortByPct;
+    $("#bmSortBtn").classList.toggle("on", bmSortByPct);
+    renderBookmarks();
+    showToast(bmSortByPct ? "已按阅读进度排序" : "已按添加时间排序");
+  });
+  $("#bmClose").addEventListener("click", () => { bmPanel.hidden = true; syncToolbarActive(); });
+
+  /* ================= 2C. Annotations Inspector (Full Display + Inline Edit) ================= */
+  let annotations = [
+    {
+      id: "a1",
+      color: "1",
+      quote: "体育竞赛就是零和博弈。",
+      note: "区分**地位游戏（零和）**与**财富游戏（正和）**是全书第一把钥匙。尽量远离只有踩低别人才能赢的零和赛道。",
+      chapter: "第一章 积累财富",
+      fullPath: "第一部分 财富 PART ONE WEALTH › 第一章 积累财富 › 认识财富创造的原理",
+      date: "2026/12/28",
+      pct: 27,
+      fav: true,
+    },
+    {
+      id: "a2",
+      color: "2",
+      quote: "专长往往具有高度的技术性或创造性，不能被外包或自动化。专长是无法通过培训获得的知识。如果社会可以培训你，那么社会也可以培训他人来取代你。",
+      note: "检验自己是否在积累专长的三个信号：\n- 对自己像玩耍，对别人像工作\n- 往往位于两个学科的交叉地带\n- 通过长期真实实践而非标准课程习得",
+      chapter: "第一章 积累财富",
+      fullPath: "第一部分 财富 PART ONE WEALTH › 第一章 积累财富 › 认识财富创造的原理",
+      date: "2026/12/27",
+      pct: 27,
+      fav: false,
+    },
+    {
+      id: "a3",
+      color: "3",
+      quote: "代码和媒体是不需要许可的杠杆。它们是新富阶层背后的杠杆。你可以创建软件和媒体，在你睡觉时为你工作。",
+      note: "无许可杠杆把个人判断力与复制成本解耦，写一篇文章或做一个工具软件，边际复制成本趋近于零。",
+      chapter: "第一章 积累财富",
+      fullPath: "第一部分 财富 PART ONE WEALTH › 第一章 积累财富 › 杠杆与判断力",
+      date: "2026/12/25",
+      pct: 29,
+      fav: true,
+      conflict: {
+        versions: [
+          "无许可杠杆把个人判断力与复制成本解耦，边际复制成本趋近于零。",
+          "独立开发者最有力的杠杆：软件 + 内容，无需任何人批准。"
+        ]
+      }
+    },
+    {
+      id: "a4",
+      color: "4",
+      quote: "阅读比听更高效，做比看更高效。给自己设定一个充满雄心的个人时薪，并严格执行。",
+      note: "",
+      chapter: "第一章 积累财富",
+      fullPath: "第一部分 财富 PART ONE WEALTH › 第一章 积累财富 › 重视时间",
+      date: "2026/12/22",
+      pct: 31,
+      fav: false,
+    }
+  ];
+
+  let annFilter = "all";
+  let annFavOnly = false;
+  let annForceEmpty = false;
+  let editingAnnId = null;
+
+  function renderSimpleMd(text) {
+    const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const lines = esc.split("\n");
+    let htmlStr = "";
+    let inUl = false;
+    lines.forEach((line) => {
+      const formatted = line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+      if (formatted.startsWith("- ")) {
+        if (!inUl) { htmlStr += "<ul>"; inUl = true; }
+        htmlStr += "<li>" + formatted.slice(2) + "</li>";
+      } else {
+        if (inUl) { htmlStr += "</ul>"; inUl = false; }
+        if (formatted.trim()) htmlStr += "<div>" + formatted + "</div>";
+      }
+    });
+    if (inUl) htmlStr += "</ul>";
+    return htmlStr;
+  }
+
+  function renderAnnotations() {
+    const list = $("#annList");
+    const empty = $("#annEmpty");
+    list.innerHTML = "";
+
+    const items = annForceEmpty ? [] : annotations.filter((a) => {
+      const hasNote = Boolean(a.note && a.note.trim());
+      if (annFilter === "hl" && hasNote) return false;
+      if (annFilter === "note" && !hasNote) return false;
+      if (annFavOnly && !a.fav) return false;
+      return true;
+    });
+
+    $("#annFavFilter").classList.toggle("star-on", annFavOnly);
+
+    if (!items.length) {
+      list.hidden = true;
+      empty.hidden = false;
+      $("#annEmptyTitle").textContent = annFavOnly ? "还没有收藏的标注" : annFilter === "note" ? "还没有笔记" : annFilter === "hl" ? "还没有纯高亮" : "还没有标注";
+      return;
+    }
+    list.hidden = false;
+    empty.hidden = true;
+
+    items.forEach((a) => {
+      const li = document.createElement("li");
+      li.className = "mark-card" + (editingAnnId === a.id ? " is-editing" : "");
+      li.dataset.color = a.color;
+
+      // Prominent Top Header Row: Short Chapter Left | Edit / Star / Delete Right
+      const head = document.createElement("div");
+      head.className = "mark-head";
+
+      const headChap = document.createElement("span");
+      headChap.className = "mark-head-chap";
+      headChap.title = a.fullPath;
+      const dot = document.createElement("span");
+      dot.className = "mark-head-dot";
+      const chap = document.createElement("span");
+      chap.className = "mark-chap";
+      chap.textContent = a.chapter;
+      headChap.append(dot, chap);
+
+      const actions = document.createElement("div");
+      actions.className = "mark-actions";
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "mark-act edit";
+      editBtn.title = "编辑批注";
+      editBtn.setAttribute("aria-label", "编辑批注");
+      editBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2 2 0 0 0-2.8-2.8L5.2 17.2z"/></svg>';
+      editBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        editingAnnId = editingAnnId === a.id ? null : a.id;
+        renderAnnotations();
+      });
+
+      const starBtn = document.createElement("button");
+      starBtn.type = "button";
+      starBtn.className = "mark-act star" + (a.fav ? " is-fav" : "");
+      starBtn.title = a.fav ? "取消收藏" : "收藏";
+      starBtn.setAttribute("aria-label", a.fav ? "取消收藏" : "收藏");
+      starBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="m12 4 2.4 5 5.5.8-4 3.8.9 5.5L12 16.5l-4.8 2.6.9-5.5-4-3.8 5.5-.8z"/></svg>';
+      starBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        a.fav = !a.fav;
+        renderAnnotations();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "mark-act danger";
+      delBtn.title = "删除";
+      delBtn.setAttribute("aria-label", "删除标注");
+      delBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>';
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        annotations = annotations.filter((x) => x.id !== a.id);
+        renderAnnotations();
+        showToast("已删除标注");
+      });
+
+      actions.append(editBtn, starBtn, delBtn);
+      head.append(headChap, actions);
+
+      const bar = document.createElement("span");
+      bar.className = "mark-bar";
+
+      const quote = document.createElement("div");
+      quote.className = "mark-quote";
+      quote.textContent = a.quote;
+
+      li.append(head, bar, quote);
+
+      if (editingAnnId === a.id) {
+        const ed = document.createElement("div");
+        ed.className = "mark-editor";
+        const ta = document.createElement("textarea");
+        ta.value = a.note || "";
+        ta.placeholder = "写下批注（支持 **加粗** 与 - 列表，⌘↩ 保存）…";
+
+        const edBar = document.createElement("div");
+        edBar.className = "mark-editor-bar";
+        const dots = document.createElement("div");
+        dots.className = "color-dots";
+        const colors = { "1": "#c6922b", "2": "#4a8b57", "3": "#4a7eb8", "4": "#b85a7a", "5": "#7d5fa8" };
+        let pickedColor = a.color;
+        Object.entries(colors).forEach(([k, hex]) => {
+          const d = document.createElement("button");
+          d.type = "button";
+          d.className = "color-dot" + (pickedColor === k ? " on" : "");
+          d.style.background = hex;
+          d.addEventListener("click", (e) => {
+            e.stopPropagation();
+            pickedColor = k;
+            li.dataset.color = k;
+            dots.querySelectorAll(".color-dot").forEach((x) => x.classList.toggle("on", x === d));
+          });
+          dots.appendChild(d);
+        });
+
+        const acts = document.createElement("div");
+        acts.style.display = "flex";
+        acts.style.gap = "6px";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn-sm";
+        cancelBtn.textContent = "取消";
+        cancelBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          editingAnnId = null;
+          renderAnnotations();
+        });
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "btn-sm primary";
+        saveBtn.textContent = "保存";
+        const doSave = () => {
+          a.note = ta.value.trim();
+          a.color = pickedColor;
+          editingAnnId = null;
+          renderAnnotations();
+          showToast("已保存批注（正文保持无遮挡）");
+        };
+        saveBtn.addEventListener("click", (e) => { e.stopPropagation(); doSave(); });
+        ta.addEventListener("keydown", (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); doSave(); }
+          if (e.key === "Escape") { e.stopPropagation(); editingAnnId = null; renderAnnotations(); }
+        });
+
+        acts.append(cancelBtn, saveBtn);
+        edBar.append(dots, acts);
+        ed.append(ta, edBar);
+        li.appendChild(ed);
+        setTimeout(() => ta.focus(), 10);
+      } else if (a.note) {
+        const noteEl = document.createElement("div");
+        noteEl.className = "mark-note";
+        const inner = document.createElement("div");
+        inner.innerHTML = renderSimpleMd(a.note);
+        noteEl.appendChild(inner);
+        noteEl.title = "点击原地编辑批注";
+        noteEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          editingAnnId = a.id;
+          renderAnnotations();
+        });
+        li.appendChild(noteEl);
+      }
+
+      if (a.conflict && editingAnnId !== a.id) {
+        const cf = document.createElement("div");
+        cf.className = "mark-conflict";
+        cf.innerHTML = '<div class="mark-conflict-title">跨设备笔记分歧 · 请选择保留版本</div>';
+        a.conflict.versions.forEach((v) => {
+          const row = document.createElement("div");
+          row.className = "mark-conflict-ver";
+          const span = document.createElement("span");
+          span.textContent = v;
+          const pick = document.createElement("button");
+          pick.type = "button";
+          pick.textContent = "选用";
+          pick.addEventListener("click", (e) => {
+            e.stopPropagation();
+            a.note = v;
+            delete a.conflict;
+            renderAnnotations();
+            showToast("已解决跨设备批注分歧");
+          });
+          row.append(span, pick);
+          cf.appendChild(row);
+        });
+        li.appendChild(cf);
+      }
+
+      const foot = document.createElement("div");
+      foot.className = "mark-foot";
+      const dateEl = document.createElement("span");
+      dateEl.textContent = a.date;
+      const pctEl = document.createElement("span");
+      pctEl.textContent = `读到 ${a.pct}%`;
+      foot.append(dateEl, pctEl);
+      li.appendChild(foot);
+
+      li.addEventListener("click", () => {
+        if (editingAnnId === a.id) return;
+        showToast("已定位至正文高亮：" + a.chapter);
+      });
+      list.appendChild(li);
+    });
+  }
+
+  $("#annSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    annFilter = b.dataset.filter;
+    $$("#annSeg button").forEach((x) => x.classList.toggle("on", x === b));
+    renderAnnotations();
+  });
+  $("#annFavFilter").addEventListener("click", () => { annFavOnly = !annFavOnly; renderAnnotations(); });
+  $("#annClose").addEventListener("click", () => { annPanel.hidden = true; editingAnnId = null; syncToolbarActive(); });
+
+  // Hover Note Preview on book highlights (Yellowtail v1.1)
+  const notePreview = $("#notePreview");
+  let hoverAnnId = null;
+  let previewTimer = null;
+  $$(".hl.has-note").forEach((el) => {
+    el.addEventListener("mouseenter", () => {
+      const id = el.dataset.annId;
+      const ann = annotations.find((x) => x.id === id);
+      if (!ann || !ann.note) return;
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => {
+        hoverAnnId = id;
+        $("#notePreviewBody").innerHTML = renderSimpleMd(ann.note);
+        const r = el.getBoundingClientRect();
+        const wr = $("#readerStage").getBoundingClientRect();
+        notePreview.style.left = Math.max(16, Math.min(r.left - wr.left, wr.width - 336)) + "px";
+        notePreview.style.top = Math.min(r.bottom - wr.top + 8, wr.height - 130) + "px";
+        notePreview.hidden = false;
+      }, 220);
+    });
+    el.addEventListener("mouseleave", () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => {
+        if (!notePreview.matches(":hover")) notePreview.hidden = true;
+      }, 180);
+    });
+    el.addEventListener("click", () => {
+      notePreview.hidden = true;
+      closeFloatPanels(annPanel);
+      annPanel.hidden = false;
+      editingAnnId = el.dataset.annId;
+      renderAnnotations();
+      syncToolbarActive();
+    });
+  });
+  notePreview.addEventListener("mouseleave", () => { notePreview.hidden = true; });
+  notePreview.addEventListener("click", () => {
+    notePreview.hidden = true;
+    closeFloatPanels(annPanel);
+    annPanel.hidden = false;
+    editingAnnId = hoverAnnId;
+    renderAnnotations();
+    syncToolbarActive();
+  });
+
+  /* ================= 3. Search Panel Logic ================= */
+  const searchCorpus = [
+    { scope: "chapter", chap: "第一章 积累财富", page: 68, text: "追求财富，而不是金钱或地位。财富是指在你睡觉时仍能为你赚钱的资产。" },
+    { scope: "chapter", chap: "第一章 积累财富", page: 68, text: "财富创造则是正和游戏：通过为社会提供它想要但还不知道如何获得的东西。" },
+    { scope: "book", chap: "推荐序一 财富与幸福源自选择", page: 12, text: "本书围绕两个永恒的主题展开：如何创造财富，以及如何获得持久的幸福。" },
+    { scope: "book", chap: "第二章 增强判断力", page: 112, text: "在杠杆时代，一个正确的判断带来的财富回报可能胜过千倍盲目努力。" },
+    { scope: "book", chap: "第三章 学习幸福", page: 164, text: "当你把注意力从追逐外部财富转向内在平静时，幸福才会自然浮现。" }
+  ];
+
+  let searchScope = "book";
+  let searchCase = false;
+  let searchWord = false;
+  let searchHits = [];
+  let searchIdx = -1;
+  let searchSimulated = null; // null | "indexing" | "error"
+
+  function renderSearch() {
+    const q = $("#searchInput").value.trim();
+    const list = $("#searchList");
+    const empty = $("#searchEmpty");
+    const prog = $("#searchProgress");
+    const hint = $("#searchHintBar");
+    const status = $("#searchStatus");
+    const clearBtn = $("#searchClear");
+    clearBtn.hidden = !q;
+
+    prog.hidden = true;
+    list.hidden = true;
+    empty.hidden = true;
+    $("#searchFallbackBtn").hidden = true;
+
+    if (searchSimulated === "indexing") {
+      status.textContent = "建索引 14 / 28 章…";
+      prog.hidden = false;
+      hint.hidden = false;
+      return;
+    }
+    if (searchSimulated === "error") {
+      status.textContent = "搜索失败";
+      empty.hidden = false;
+      $("#searchEmptyTitle").textContent = "检索索引异常";
+      $("#searchEmptyDesc").textContent = "读取章节文本时发生中断，请点击重试。";
+      const fb = $("#searchFallbackBtn");
+      fb.textContent = "重试查找";
+      fb.hidden = false;
+      fb.onclick = () => { searchSimulated = null; renderSearch(); };
+      hint.hidden = true;
+      return;
+    }
+    if (!q) {
+      status.textContent = "";
+      hint.hidden = false;
+      searchHits = [];
+      searchIdx = -1;
+      return;
+    }
+
+    const pool = searchScope === "chapter" ? searchCorpus.filter((x) => x.scope === "chapter") : searchCorpus;
+    const needle = searchCase ? q : q.toLowerCase();
+    searchHits = pool.filter((item) => {
+      const hay = searchCase ? item.text : item.text.toLowerCase();
+      return hay.includes(needle);
+    });
+
+    if (!searchHits.length) {
+      status.textContent = "0 处";
+      empty.hidden = false;
+      $("#searchEmptyTitle").textContent = `未找到「${q}」`;
+      $("#searchEmptyDesc").textContent = searchScope === "chapter" ? "当前章节中无匹配结果。" : "全书中未找到包含该关键词的段落。";
+      if (searchScope === "chapter") {
+        const fb = $("#searchFallbackBtn");
+        fb.textContent = "改为在整本书中查找";
+        fb.hidden = false;
+        fb.onclick = () => {
+          searchScope = "book";
+          $$("#scopeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.scope === "book"));
+          renderSearch();
+        };
+      }
+      hint.hidden = true;
+      return;
+    }
+
+    if (searchIdx < 0 || searchIdx >= searchHits.length) searchIdx = 0;
+    status.textContent = `${searchIdx + 1} / ${searchHits.length} 处`;
+    hint.hidden = true;
+    list.hidden = false;
+    list.innerHTML = "";
+
+    const re = new RegExp("(" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", searchCase ? "g" : "gi");
+    searchHits.forEach((hit, idx) => {
+      const li = document.createElement("li");
+      li.className = "search-hit" + (idx === searchIdx ? " is-current" : "");
+      const safe = hit.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(re, "<mark>$1</mark>");
+      li.innerHTML = `<div>${safe}</div><div class="search-hit-where"><span>${hit.chap}</span><span>第 ${hit.page} 页</span></div>`;
+      li.addEventListener("click", () => {
+        searchIdx = idx;
+        renderSearch();
+        showToast(`定位到第 ${idx + 1} 处匹配（${hit.chap}）`);
+      });
+      list.appendChild(li);
+    });
+  }
+
+  $("#searchInput").addEventListener("input", () => { searchSimulated = null; searchIdx = 0; renderSearch(); });
+  $("#searchInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && searchHits.length) {
+      e.preventDefault();
+      searchIdx = e.shiftKey ? (searchIdx - 1 + searchHits.length) % searchHits.length : (searchIdx + 1) % searchHits.length;
+      renderSearch();
+    } else if (e.key === "Escape") {
+      searchPanel.hidden = true;
+      syncToolbarActive();
+    }
+  });
+  $("#searchClear").addEventListener("click", () => {
+    $("#searchInput").value = "";
+    searchSimulated = null;
+    renderSearch();
+    $("#searchInput").focus();
+  });
+  $("#caseToggle").addEventListener("click", () => {
+    searchCase = !searchCase;
+    $("#caseToggle").classList.toggle("on", searchCase);
+    renderSearch();
+  });
+  $("#wordToggle").addEventListener("click", () => {
+    searchWord = !searchWord;
+    $("#wordToggle").classList.toggle("on", searchWord);
+    renderSearch();
+  });
+  $("#scopeSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    searchScope = b.dataset.scope;
+    searchSimulated = null;
+    $$("#scopeSeg button").forEach((x) => x.classList.toggle("on", x === b));
+    renderSearch();
+  });
+  $("#searchPrev").addEventListener("click", () => {
+    if (!searchHits.length) return;
+    searchIdx = (searchIdx - 1 + searchHits.length) % searchHits.length;
+    renderSearch();
+  });
+  $("#searchNext").addEventListener("click", () => {
+    if (!searchHits.length) return;
+    searchIdx = (searchIdx + 1) % searchHits.length;
+    renderSearch();
+  });
+  $("#searchDock").addEventListener("click", () => {
+    const left = searchPanel.classList.toggle("side-left");
+    $("#searchDock").classList.toggle("on", left);
+    showToast(left ? "查找面板已停靠至左侧" : "查找面板已停靠至右侧");
+  });
+  $("#searchClose").addEventListener("click", () => { searchPanel.hidden = true; syncToolbarActive(); });
+
+  /* ================= 4. Listening Mini Player Logic + Drag ================= */
+  let listenState = "missing"; // missing | playing | paused | min
+  let listenShowCaption = false; // Default OFF (zero reflow / zero glass re-rasterization)
+  let listenSegIdx = 25;
+  const totalSegs = 67;
+  const sampleQuotes = [
+    "专长往往具有高度的技术性或创造性，不能被外包或自动化。专长是无法通过培训获得的知识。",
+    "如果社会可以培训你，那么社会也可以培训他人来取代你。寻找专长的方法是追求你真正的兴趣与热爱。",
+    "商业杠杆来自资本、劳动力，以及复制边际成本为零的产品——也就是代码和媒体。"
+  ];
+
+  function syncCaptionVisibility() {
+    const cap = $("#listenCaption");
+    const show = listenShowCaption && listenState !== "missing";
+    cap.hidden = !show;
+    const item = $("#listenCaptionToggle");
+    const prev = item.querySelector(".ns-shortcut");
+    if (prev) prev.remove();
+    if (listenShowCaption) item.insertAdjacentHTML("beforeend", '<span class="ns-shortcut">✓</span>');
+  }
+
+  function setListenState(next) {
+    listenState = next;
+    const banner = $("#listenBanner");
+    const dot = $("#listenDot");
+    const playBtn = $("#listenPlayBtn");
+    const playSvg = $("#listenPlaySvg");
+    const statusLbl = $("#listenStatusLabel");
+    const engTag = $("#listenEngineTag");
+    const liveDot = $("#listenLiveDot");
+
+    if (next === "min") {
+      listenPlayer.hidden = true;
+      listenPill.hidden = false;
+      $("#pillLabel").textContent = `${listenSegIdx + 1} / ${totalSegs} 段`;
+      liveDot.hidden = false;
+      liveDot.classList.remove("is-warn");
+      $("#listenPara").classList.add("is-listening");
+      syncToolbarActive();
+      return;
+    }
+
+    listenPill.hidden = true;
+    listenPlayer.hidden = false;
+
+    if (next === "missing") {
+      banner.hidden = false;
+      dot.className = "listen-dot is-warn";
+      engTag.textContent = "CosyVoice3 · 未连接";
+      statusLbl.textContent = "等待本机引擎就绪";
+      playBtn.classList.add("is-disabled");
+      playSvg.innerHTML = '<path d="m8.5 5.5 10.5 6.5-10.5 6.5z"/>';
+      liveDot.hidden = false;
+      liveDot.classList.add("is-warn");
+      $("#listenPara").classList.remove("is-listening");
+    } else if (next === "playing") {
+      banner.hidden = true;
+      dot.className = "listen-dot is-playing";
+      engTag.textContent = "系统朗读";
+      statusLbl.textContent = "正在朗读";
+      playBtn.classList.remove("is-disabled");
+      playSvg.innerHTML = '<path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/>';
+      liveDot.hidden = false;
+      liveDot.classList.remove("is-warn");
+      $("#listenPara").classList.add("is-listening");
+    } else {
+      banner.hidden = true;
+      dot.className = "listen-dot";
+      engTag.textContent = "系统朗读";
+      statusLbl.textContent = "已暂停";
+      playBtn.classList.remove("is-disabled");
+      playSvg.innerHTML = '<path d="m8.5 5.5 10.5 6.5-10.5 6.5z"/>';
+      liveDot.hidden = true;
+      $("#listenPara").classList.remove("is-listening");
+    }
+    syncCaptionVisibility();
+    syncToolbarActive();
+  }
+
+  function syncListenProgress() {
+    const pct = Math.round((listenSegIdx / (totalSegs - 1)) * 100);
+    $("#listenSeek").value = String(listenSegIdx);
+    $("#listenSeek").style.setProperty("--pct", pct + "%");
+    $("#listenCountLabel").textContent = `${listenSegIdx + 1} / ${totalSegs} 段`;
+    $("#pillLabel").textContent = `${listenSegIdx + 1} / ${totalSegs} 段`;
+    $("#listenCaption").textContent = sampleQuotes[listenSegIdx % sampleQuotes.length];
+  }
+
+  $("#listenBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (listenPlayer.hidden && listenPill.hidden) {
+      activeContext = "listen";
+      setListenState(listenState === "min" ? "playing" : listenState);
+    } else {
+      listenPlayer.hidden = true;
+      listenPill.hidden = true;
+      $("#listenLiveDot").hidden = true;
+      $("#listenPara").classList.remove("is-listening");
+      syncToolbarActive();
+    }
+  });
+  listenPlayer.addEventListener("pointerdown", () => {
+    if (activeContext !== "listen") { activeContext = "listen"; renderStateBar(); }
+  });
+  $("#listenPlayBtn").addEventListener("click", () => {
+    if (listenState === "missing") { showToast("请先选择 mlx-audio-plus 工程目录或改用系统朗读"); return; }
+    setListenState(listenState === "playing" ? "paused" : "playing");
+  });
+  $("#listenUseSystem").addEventListener("click", () => {
+    setListenState("playing");
+    showToast("已切换至系统朗读并开始播放");
+  });
+  $("#listenOpenSettings").addEventListener("click", () => {
+    showToast("跳转至：设置 → 听书（配置 mlx-audio-plus 工程目录）");
+  });
+  $("#listenPrev").addEventListener("click", () => {
+    listenSegIdx = Math.max(0, listenSegIdx - 1);
+    syncListenProgress();
+  });
+  $("#listenNext").addEventListener("click", () => {
+    listenSegIdx = Math.min(totalSegs - 1, listenSegIdx + 1);
+    syncListenProgress();
+  });
+  $("#listenSeek").addEventListener("input", (e) => {
+    listenSegIdx = Number(e.target.value);
+    syncListenProgress();
+  });
+  $("#listenLocate").addEventListener("click", () => {
+    $("#listenPara").scrollIntoView({ behavior: "smooth", block: "center" });
+    showToast("已定位至第 " + (listenSegIdx + 1) + " 段正文");
+  });
+  $("#listenMore").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("#listenMenu").hidden = !$("#listenMenu").hidden;
+  });
+  $("#listenMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    $("#listenMenu").hidden = true;
+    if (b.dataset.lm === "caption") {
+      listenShowCaption = !listenShowCaption;
+      syncCaptionVisibility();
+      return;
+    }
+    showToast("执行：" + b.textContent.trim());
+  });
+  $("#listenMin").addEventListener("click", () => setListenState("min"));
+  $("#listenClose").addEventListener("click", () => {
+    listenPlayer.hidden = true;
+    listenPill.hidden = true;
+    $("#listenLiveDot").hidden = true;
+    $("#listenPara").classList.remove("is-listening");
+    syncToolbarActive();
+  });
+
+  // Minimized pill controls
+  let pillPlaying = true;
+  $("#pillPlay").addEventListener("click", () => {
+    pillPlaying = !pillPlaying;
+    $("#pillPlaySvg").innerHTML = pillPlaying
+      ? '<path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/>'
+      : '<path d="m8.5 5.5 10.5 6.5-10.5 6.5z"/>';
+    $("#pillDot").className = pillPlaying ? "listen-dot is-playing" : "listen-dot";
+  });
+  $("#pillExpand").addEventListener("click", () => setListenState(pillPlaying ? "playing" : "paused"));
+  $("#pillClose").addEventListener("click", () => {
+    listenPill.hidden = true;
+    $("#listenLiveDot").hidden = true;
+    $("#listenPara").classList.remove("is-listening");
+    syncToolbarActive();
+  });
+
+  // Speed selector popover
+  $("#speedPill").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("#speedMenu").hidden = !$("#speedMenu").hidden;
+  });
+  $("#speedMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const sp = b.dataset.speed;
+    $("#speedPill").textContent = sp + "×";
+    $$("#speedMenu button").forEach((x) => {
+      const s = x.querySelector(".ns-shortcut");
+      if (s) s.remove();
+      if (x === b) x.insertAdjacentHTML("beforeend", '<span class="ns-shortcut">✓</span>');
+    });
+    $("#speedMenu").hidden = true;
+  });
+
+  /* ================= External Contextual State Controls (Outside App Window) ================= */
+  function renderStateBar() {
+    const bar = $("#stateBar");
+    const sep = $("#stateSep");
+    bar.innerHTML = "";
+    let options = [];
+
+    const listenOpen = !listenPlayer.hidden || !listenPill.hidden;
+    const isCtx = (k, open) => open && activeContext === k;
+    const target =
+      isCtx("listen", listenOpen) ? "listen" :
+      isCtx("toc", !tocPanel.hidden) ? "toc" :
+      isCtx("bm", !bmPanel.hidden) ? "bm" :
+      isCtx("ann", !annPanel.hidden) ? "ann" :
+      isCtx("search", !searchPanel.hidden) ? "search" :
+      !tocPanel.hidden ? "toc" :
+      !bmPanel.hidden ? "bm" :
+      !annPanel.hidden ? "ann" :
+      !searchPanel.hidden ? "search" :
+      listenOpen ? "listen" : null;
+
+    if (target === "toc") {
+      options = [
+        { label: "常规", on: tocMode === "short", run: () => { tocMode = "short"; renderToc(); } },
+        { label: "长目录", on: tocMode === "full", run: () => { tocMode = "full"; renderToc(); } },
+        { label: "空", on: tocMode === "empty", run: () => { tocMode = "empty"; renderToc(); } },
+      ];
+    } else if (target === "bm") {
+      options = [
+        { label: "有书签", on: bmMode === "filled", run: () => { bmMode = "filled"; renderBookmarks(); } },
+        { label: "空", on: bmMode === "empty", run: () => { bmMode = "empty"; renderBookmarks(); } },
+      ];
+    } else if (target === "ann") {
+      options = [
+        { label: "有标注", on: !annForceEmpty, run: () => { annForceEmpty = false; renderAnnotations(); } },
+        { label: "空", on: annForceEmpty, run: () => { annForceEmpty = true; renderAnnotations(); } },
+      ];
+    } else if (target === "search") {
+      const q = $("#searchInput").value.trim();
+      options = [
+        { label: "结果", on: !searchSimulated && q === "财富", run: () => {
+          searchSimulated = null; searchScope = "book";
+          $$("#scopeSeg button").forEach((x) => x.classList.toggle("on", x.dataset.scope === "book"));
+          $("#searchInput").value = "财富"; searchIdx = 0; renderSearch();
+        }},
+        { label: "索引中", on: searchSimulated === "indexing", run: () => {
+          $("#searchInput").value = "杠杆"; searchSimulated = "indexing"; renderSearch();
+        }},
+        { label: "无结果", on: !searchSimulated && q === "冥想", run: () => {
+          searchSimulated = null; searchScope = "chapter";
+          $$("#scopeSeg button").forEach((x) => x.classList.toggle("on", x.dataset.scope === "chapter"));
+          $("#searchInput").value = "冥想"; renderSearch();
+        }},
+        { label: "异常", on: searchSimulated === "error", run: () => {
+          $("#searchInput").value = "幸福"; searchSimulated = "error"; renderSearch();
+        }},
+        { label: "空", on: !searchSimulated && !q, run: () => {
+          searchSimulated = null; $("#searchInput").value = ""; renderSearch();
+        }},
+      ];
+    } else if (target === "listen") {
+      options = [
+        { label: "未就绪", on: listenState === "missing", run: () => setListenState("missing") },
+        { label: "朗读中", on: listenState === "playing", run: () => setListenState("playing") },
+        { label: "已暂停", on: listenState === "paused", run: () => setListenState("paused") },
+        { label: "最小化", on: listenState === "min", run: () => setListenState("min") },
+      ];
+    }
+
+    if (!options.length) {
+      bar.hidden = true;
+      sep.hidden = true;
+      return;
+    }
+    const seg = document.createElement("div");
+    seg.className = "demo-seg";
+    options.forEach((opt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = opt.label;
+      if (opt.on) btn.classList.add("on");
+      btn.addEventListener("click", () => { opt.run(); renderStateBar(); });
+      seg.appendChild(btn);
+    });
+    bar.appendChild(seg);
+    bar.hidden = false;
+    sep.hidden = false;
+  }
+
+  // Draggable Listening Mini Player (1:1 pointer tracking within window bounds)
+  let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+  function startDrag(e) {
+    if (e.target.closest("button")) return;
+    dragging = true;
+    const wr = win.getBoundingClientRect();
+    const pr = listenPlayer.getBoundingClientRect();
+    origLeft = pr.left - wr.left;
+    origTop = pr.top - wr.top;
+    listenPlayer.style.left = origLeft + "px";
+    listenPlayer.style.top = origTop + "px";
+    listenPlayer.style.right = "auto";
+    listenPlayer.style.bottom = "auto";
+    startX = e.clientX;
+    startY = e.clientY;
+    e.preventDefault();
+  }
+  $("#listenDragHead").addEventListener("pointerdown", startDrag);
+  $("#listenGrab").addEventListener("pointerdown", startDrag);
+  window.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const wr = win.getBoundingClientRect();
+    const pr = listenPlayer.getBoundingClientRect();
+    const nextL = Math.max(12, Math.min(origLeft + (e.clientX - startX), wr.width - pr.width - 12));
+    const nextT = Math.max(62, Math.min(origTop + (e.clientY - startY), wr.height - pr.height - 16));
+    listenPlayer.style.left = nextL + "px";
+    listenPlayer.style.top = nextT + "px";
+  });
+  window.addEventListener("pointerup", () => { dragging = false; });
+
+  /* ================= 5. Shelf Menu Overlay ================= */
+  $("#shelfOverlayClose").addEventListener("click", () => { shelfOverlay.hidden = true; syncToolbarActive(); });
+  shelfOverlay.addEventListener("click", (e) => {
+    if (e.target === shelfOverlay) { shelfOverlay.hidden = true; syncToolbarActive(); }
+    const item = e.target.closest("[data-demo-msg]");
+    if (item) showToast(item.dataset.demoMsg);
+  });
+
+  // Global dismiss sub-menus & Esc
+  document.addEventListener("click", () => {
+    $("#listenMenu").hidden = true;
+    $("#speedMenu").hidden = true;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeFloatPanels();
+      $("#listenMenu").hidden = true;
+      $("#speedMenu").hidden = true;
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      if (searchPanel.hidden) $("#searchBtn").click();
+      else $("#searchInput").focus();
+    }
+  });
+
+  /* ================= Initial State: Showcase Adaptive TOC + Missing-Engine Listening ================= */
+  renderToc();
+  renderBookmarks();
+  renderAnnotations();
+  renderSearch();
+  syncListenProgress();
+
+  // Open TOC (adaptive height, not touching bottom) + Listening Player (missing engine state) by default
+  tocPanel.hidden = false;
+  setListenState("missing");
+  syncToolbarActive();
+})();
+</script>
+</body>
+</html>
