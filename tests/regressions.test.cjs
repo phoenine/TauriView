@@ -572,6 +572,24 @@ test("Windows installer keeps all voice assets and Mac package only shares dicti
   assert.deepEqual(mac.bundle.targets, ["app", "dmg"]);
   assert.ok(mac.bundle.icon.includes("icons/icon.icns"));
   assert.equal(mac.app.windows[0].decorations, true);
+  assert.equal(mac.app.windows[0].titleBarStyle, "Overlay");
+  assert.equal(mac.app.windows[0].hiddenTitle, true);
+  assert.deepEqual(mac.app.windows[0].trafficLightPosition, { x: 18, y: 20 });
+  assert.ok(mac.app.windows[0].windowEffects.effects.includes("sidebar"));
   assert.equal(base.app.windows[0].decorations, false);
   assert.deepEqual(Object.values({ ...base.bundle.resources, ...mac.bundle.resources }), ["dictionaries/"]);
+});
+
+test("macOS appearance resolver and sage reader theme stay consistent", () => {
+  const themeCtx = vm.createContext({ exports: {} });
+  run(read("src/shared/reader/theme.ts"), themeCtx);
+  assert.ok(themeCtx.exports.READER_THEMES.sage);
+  assert.equal(themeCtx.exports.READER_THEMES.sage.bg, "#e8f0e6");
+
+  const chromeCtx = vm.createContext({});
+  run(functions("src/macos/chrome.ts", ["resolveAppearance"]), chromeCtx);
+  assert.equal(chromeCtx.resolveAppearance("system", true), "dark");
+  assert.equal(chromeCtx.resolveAppearance("system", false), "light");
+  assert.equal(chromeCtx.resolveAppearance("light", true), "light");
+  assert.equal(chromeCtx.resolveAppearance("dark", false), "dark");
 });

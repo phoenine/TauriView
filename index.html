@@ -281,6 +281,7 @@
         <div class="sp-pane" data-pane="reading">
           <h3 class="sp-heading">阅读器设置</h3>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">字号</div>
@@ -317,7 +318,9 @@
               <option value="dark">深色</option>
             </select>
           </div>
+          </div>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">页面过渡样式</div>
@@ -348,10 +351,24 @@
             </div>
             <button class="sp-switch" id="setMargin" data-pref="unifiedMargin" type="button"><i></i></button>
           </div>
+          </div>
         </div>
 
         <div class="sp-pane" data-pane="general" hidden>
           <h3 class="sp-heading">常规</h3>
+
+          <div class="sp-group">
+          <div class="sp-row" id="setAppearanceRow" hidden>
+            <div class="sp-text">
+              <label class="sp-label" for="setAppearance">应用外观</label>
+              <div class="sp-desc">默认跟随系统浅色或深色外观，也可在此手动锁定</div>
+            </div>
+            <select id="setAppearance" class="sp-select">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
 
           <div class="sp-row">
             <div class="sp-text">
@@ -386,13 +403,16 @@
             </div>
             <button class="sp-switch" id="setConfirmRemove" data-pref="confirmRemove" type="button"><i></i></button>
           </div>
+          </div>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">设备标识</div>
               <div class="sp-desc" id="setDeviceIdValue">同步分片按设备标识分区；整机拷贝到另一台机器后可在此重置</div>
             </div>
             <button class="sp-btn" id="setResetDevice" type="button">重置设备标识</button>
+          </div>
           </div>
         </div>
 
@@ -409,6 +429,13 @@
               <span class="drive-sync-badge" id="driveSyncStateBadge" data-state="signed_out">未连接账号</span>
             </div>
             <div class="sp-desc" id="driveSyncMetaDesc">上次同步：尚未同步 · 待上传队列：0 项</div>
+            <div class="drive-sync-quota" id="driveSyncQuotaWrap" hidden>
+              <div class="drive-sync-quota-head">
+                <span>Google Drive 存储空间</span>
+                <span id="driveSyncQuotaText"></span>
+              </div>
+              <div class="drive-sync-quota-bar"><i id="driveSyncQuotaFill"></i></div>
+            </div>
             <div class="sp-desc" id="driveSyncBuiltinHint"></div>
             <div class="drive-sync-transfer" id="driveSyncTransferWrap" hidden>
               <div class="sp-desc" id="driveSyncTransferText"></div>
@@ -423,6 +450,7 @@
             </div>
           </div>
 
+          <div class="sp-group">
           <div class="sp-row">
             <div class="sp-text">
               <div class="sp-label">启用云同步</div>
@@ -443,6 +471,7 @@
               <option value="100">100 MB</option>
               <option value="200">200 MB</option>
             </select>
+          </div>
           </div>
 
           <div class="drive-sync-section">

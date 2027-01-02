@@ -1,4 +1,5 @@
 import { platform, isTauri } from "../platform";
+import type { AppearanceMode } from "../contracts";
 import { initAiSettings } from "./ai/settings";
 import { initDictionarySettings, refreshDictionarySettings } from "./dictionary/settings";
 import { initDriveSyncSettings, refreshDriveSyncSettings } from "./drive-sync/ui";
@@ -319,6 +320,19 @@ export function initSettingsUI(context: SettingsCtx): void {
 
   for (const item of Array.from(settingsView.querySelectorAll<HTMLElement>(".sn-item"))) {
     item.addEventListener("click", () => selectSettingsPane(item.dataset.pane ?? "reading"));
+  }
+
+  const appearanceRow = document.getElementById("setAppearanceRow");
+  const appearanceSel = document.getElementById("setAppearance") as HTMLSelectElement | null;
+  if (platform.appearance && appearanceRow && appearanceSel) {
+    appearanceRow.hidden = false;
+    appearanceSel.value = platform.appearance.get();
+    appearanceSel.addEventListener("change", () => {
+      platform.appearance?.set(appearanceSel.value as AppearanceMode);
+    });
+    window.addEventListener("tauriview-appearance-change", () => {
+      if (platform.appearance) appearanceSel.value = platform.appearance.get();
+    });
   }
 
   setFontSize.addEventListener("change", () => applyTypo({ ...typo, fontSize: Number(setFontSize.value) }));

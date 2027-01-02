@@ -2812,6 +2812,36 @@ svg.listen-icon { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-l
   flex-direction: column;
   gap: 6px;
 }
+.drive-sync-quota {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+}
+.drive-sync-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.drive-sync-quota-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .1);
+  overflow: hidden;
+}
+.drive-sync-quota-bar > i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width .2s ease-out;
+}
 .drive-sync-progress {
   height: 5px;
   border-radius: 999px;

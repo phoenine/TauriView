@@ -44,7 +44,7 @@ test("desktop builds remove the unselected platform's menu, window and speech co
       for (const marker of ["winMin", "tts_request", "NVIDIA CUDA"]) {
         assert.equal(code.includes(marker), target === "windows", `${target}: ${marker}`);
       }
-      for (const marker of ["reader-menu", "speechSynthesis", "tauriview.mac.voice"]) {
+      for (const marker of ["reader-menu", "speechSynthesis", "tauriview.mac.voice", "tauriview.mac.appearance", "desktopChrome"]) {
         assert.equal(code.includes(marker), target === "macos", `${target}: ${marker}`);
       }
     }

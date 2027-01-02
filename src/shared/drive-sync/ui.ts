@@ -53,6 +53,9 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
   const statusEl = el<HTMLElement>("driveSyncStateBadge");
   const accountEl = el<HTMLElement>("driveSyncAccountDesc");
   const metaEl = el<HTMLElement>("driveSyncMetaDesc");
+  const quotaWrap = el<HTMLElement>("driveSyncQuotaWrap");
+  const quotaText = el<HTMLElement>("driveSyncQuotaText");
+  const quotaFill = el<HTMLElement>("driveSyncQuotaFill");
   const transferWrap = el<HTMLElement>("driveSyncTransferWrap");
   const transferText = el<HTMLElement>("driveSyncTransferText");
   const transferBar = el<HTMLElement>("driveSyncTransferBar");
@@ -99,6 +102,17 @@ function renderSnapshot(snap: SyncStatusSnapshot): void {
     ];
     if (snap.lastError) parts.push(`错误：${snap.lastError.message}`);
     metaEl.textContent = parts.join(" · ");
+  }
+
+  if (quotaWrap && quotaText && quotaFill) {
+    if (snap.auth.connected && snap.auth.quotaUsageBytes !== undefined && snap.auth.quotaLimitBytes) {
+      const pct = Math.min(100, Math.max(1, (snap.auth.quotaUsageBytes / snap.auth.quotaLimitBytes) * 100));
+      quotaWrap.hidden = false;
+      quotaText.textContent = `已用 ${fmtBytes(snap.auth.quotaUsageBytes)} / ${fmtBytes(snap.auth.quotaLimitBytes)} (${pct.toFixed(pct < 10 ? 1 : 0)}%)`;
+      quotaFill.style.width = `${pct.toFixed(1)}%`;
+    } else {
+      quotaWrap.hidden = true;
+    }
   }
 
   if (transferWrap && transferText && transferBar) {
