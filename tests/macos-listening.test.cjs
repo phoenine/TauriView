@@ -46,8 +46,6 @@ test("engine defaults and legacy config migration preserve old settings", () => 
     model: "",
     voice: "",
     cosyVoice: "",
-    cosyModelDir: "",
-    apiKeyFallback: "",
     speed: "1",
     preload: "3",
     persist: true,
@@ -63,9 +61,8 @@ test("engine defaults and legacy config migration preserve old settings", () => 
       "tauriview.mac.tts.speed": "1.25",
       "tauriview.mac.tts.preload": "2",
       "tauriview.mac.tts.persist": "false",
-      "tauriview.mac.tts.apiKey": "sk-legacy",
+      "tauriview.mac.tts.apiKey": "sk-legacy-ignored",
       "tauriview.mac.tts.cosyVoice": "soft",
-      "tauriview.mac.tts.cosyModelDir": "/tmp/models",
       "tauriview.mac.voice": "com.apple.voice.compact.zh-CN.Tingting",
     }),
   );
@@ -76,10 +73,10 @@ test("engine defaults and legacy config migration preserve old settings", () => 
   assert.equal(legacy.speed, "1.25");
   assert.equal(legacy.preload, "2");
   assert.equal(legacy.persist, false);
-  assert.equal(legacy.apiKeyFallback, "sk-legacy");
   assert.equal(legacy.cosyVoice, "soft");
-  assert.equal(legacy.cosyModelDir, "/tmp/models");
   assert.equal(legacy.systemVoice, "com.apple.voice.compact.zh-CN.Tingting");
+  assert.equal("apiKeyFallback" in legacy, false);
+  assert.equal(JSON.stringify(legacy).includes("sk-legacy-ignored"), false);
 
   const invalid = config.readTtsConfig(
     memoryStorage({
@@ -93,13 +90,14 @@ test("engine defaults and legacy config migration preserve old settings", () => 
   assert.equal(invalid.preload, "3");
 });
 
-test("custom TTS endpoint validation allows loopback/HTTPS and rejects unsafe addresses", () => {
+test("custom TTS endpoint validation allows loopback/public HTTPS and rejects unsafe hosts", () => {
   for (const [address, remote] of [
     ["http://127.0.0.1:7861/v1/", false],
     ["http://localhost:9000/v1", false],
     ["http://[::1]:8001/v1", false],
     ["https://api.openai.com/v1", true],
     ["https://tts.example.com/custom/v1/", true],
+    ["https://8.8.8.8/v1", true],
   ]) {
     const check = config.validateEndpoint(address);
     assert.equal(check.ok, true, address);
@@ -115,11 +113,29 @@ test("custom TTS endpoint validation allows loopback/HTTPS and rejects unsafe ad
     ["https://example.com/v1#x", "凭据"],
     ["http://localhost:7861/v1/audio/speech", "/audio/speech"],
     ["not a url", "格式无效"],
+    // SSRF protections: private, link-local, metadata and local network hosts.
+    ["https://10.0.0.1/v1", "公网"],
+    ["https://172.16.0.1/v1", "公网"],
+    ["https://192.168.1.10/v1", "公网"],
+    ["https://169.254.169.254/latest", "公网"],
+    ["https://100.64.0.1/v1", "公网"],
+    ["https://0.0.0.0/v1", "公网"],
+    ["https://224.0.0.1/v1", "公网"],
+    ["https://[fc00::1]/v1", "公网"],
+    ["https://[fe80::1]/v1", "公网"],
+    ["https://[::ffff:192.168.1.1]/v1", "公网"],
+    ["https://metadata.google.internal/computeMetadata/v1", "公网"],
+    ["https://instance-data/latest", "公网"],
+    ["https://tts/v1", "公网"],
   ]) {
     const check = config.validateEndpoint(address);
     assert.equal(check.ok, false, address);
     assert.ok(check.msg.includes(message), `${address} -> ${check.msg}`);
   }
+  assert.equal(config.isForbiddenPrivateHost("127.0.0.1"), true);
+  assert.equal(config.isForbiddenPrivateHost("api.openai.com"), false);
+  assert.equal(config.isForbiddenPrivateHost("8.8.8.8"), false);
+  assert.equal(config.isForbiddenPrivateHost("[2001:4860:4860::8888]"), false);
 
   const remote = config.validateEndpoint("https://tts.example.com/v1");
   assert.deepEqual(config.baseHint(remote, ""), {
@@ -220,78 +236,48 @@ test("custom TTS probe fallback keeps manual entry and reports auth/offline erro
   }
 });
 
-test("API Key prefers Keychain and falls back to localStorage on read/write failure", async () => {
-  const fallbackKey = "tauriview.mac.tts.apiKey";
+test("API Key status never reads the secret back and reports Keychain/fallback state", async () => {
   const calls = [];
-  const storage = memoryStorage({ [fallbackKey]: "sk-fallback" });
-  const keychain = {
-    invoke: async (command, args) => {
-      calls.push({ command, args });
-      if (command === "speech_api_key_get") return "sk-keychain";
-      if (command === "speech_api_key_set") return null;
-      if (command === "speech_api_key_delete") return null;
-      throw new Error("unexpected " + command);
-    },
+  const invoke = async (command, args) => {
+    calls.push({ command, args });
+    if (command === "speech_api_key_status") return { configured: true, storage: "keychain" };
+    if (command === "speech_api_key_set") {
+      if (args.value.includes("fail")) throw new Error("keychain denied");
+      return { configured: true, storage: "fallback" };
+    }
+    if (command === "speech_api_key_delete") return { configured: false, storage: "none" };
+    throw new Error("unexpected " + command);
   };
-  const loaded = await config.loadApiKey(storage, keychain.invoke);
-  assert.deepEqual(loaded, { value: "sk-keychain", source: "keychain" });
-  assert.equal(storage.data.has(fallbackKey), false);
 
-  const denied = memoryStorage({ [fallbackKey]: "sk-fallback" });
-  const readFailed = await config.loadApiKey(denied, async () => {
+  const status = await config.loadApiKeyStatus(invoke);
+  assert.deepEqual(status, { configured: true, storage: "keychain" });
+  assert.equal(config.apiKeyHint(status), "云端服务填写密钥；已保存在钥匙串。");
+
+  const fallback = await config.loadApiKeyStatus(async () => ({
+    configured: true,
+    storage: "fallback",
+  }));
+  assert.equal(fallback.storage, "fallback");
+  assert.match(config.apiKeyHint(fallback), /仅保存在本机/);
+  assert.equal(config.apiKeyHint({ configured: false, storage: "none" }), "云端服务填写密钥，本机服务留空。");
+
+  const denied = await config.loadApiKeyStatus(async () => {
     throw new Error("keychain locked");
   });
-  assert.deepEqual(readFailed, { value: "sk-fallback", source: "fallback" });
+  assert.deepEqual(denied, { configured: false, storage: "none" });
 
-  const emptyKeychain = memoryStorage({ [fallbackKey]: "sk-fallback" });
-  const nullKeychain = await config.loadApiKey(emptyKeychain, async () => null);
-  assert.deepEqual(nullKeychain, { value: "sk-fallback", source: "fallback" });
-
-  const none = await config.loadApiKey(memoryStorage(), async () => null);
-  assert.deepEqual(none, { value: "", source: "none" });
-
-  const writeStorage = memoryStorage();
-  const saved = await config.saveApiKey(writeStorage, keychain.invoke, "  sk-new  ");
-  assert.deepEqual(saved, { stored: "keychain" });
-  assert.equal(writeStorage.data.has(fallbackKey), false);
+  const saved = await config.saveApiKey(invoke, "  sk-new  ");
+  assert.deepEqual(saved, { ok: true, status: { configured: true, storage: "fallback" } });
   assert.ok(calls.some((call) => call.command === "speech_api_key_set" && call.args.value === "sk-new"));
+  assert.ok(calls.every((call) => call.command !== "speech_api_key_get"));
 
-  const failStorage = memoryStorage();
-  const fallback = await config.saveApiKey(
-    failStorage,
-    async () => {
-      throw new Error("keychain denied");
-    },
-    "sk-offline",
-  );
-  assert.deepEqual(fallback, { stored: "fallback" });
-  assert.equal(failStorage.data.get(fallbackKey), "sk-offline");
+  const failed = await config.saveApiKey(invoke, "sk-fail");
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /keychain denied/);
 
-  const clearStorage = memoryStorage({ [fallbackKey]: "sk-old" });
-  const clearedCalls = [];
-  const cleared = await config.saveApiKey(
-    clearStorage,
-    async (command) => {
-      clearedCalls.push(command);
-      if (command === "speech_api_key_delete") return null;
-      throw new Error("unexpected");
-    },
-    "   ",
-  );
-  assert.deepEqual(cleared, { stored: "none" });
-  assert.deepEqual(clearedCalls, ["speech_api_key_delete"]);
-  assert.equal(clearStorage.data.has(fallbackKey), false);
-
-  const deniedClear = memoryStorage({ [fallbackKey]: "sk-old" });
-  const clearedDenied = await config.saveApiKey(
-    deniedClear,
-    async () => {
-      throw new Error("denied");
-    },
-    "",
-  );
-  assert.deepEqual(clearedDenied, { stored: "none" });
-  assert.equal(deniedClear.data.has(fallbackKey), false);
+  const cleared = await config.saveApiKey(invoke, "   ");
+  assert.deepEqual(cleared, { ok: true, status: { configured: false, storage: "none" } });
+  assert.equal(calls.at(-1).command, "speech_api_key_delete");
 });
 
 test("CosyVoice status states, progress/cache text and speech profiles are deterministic", () => {
@@ -312,9 +298,10 @@ test("CosyVoice status states, progress/cache text and speech profiles are deter
     ),
     "download-error",
   );
-  assert.equal(config.cosyViewState(cosyStatus({ ready: true, model_dir: "/models" })), "ready");
-  assert.equal(config.cosyViewState(cosyStatus({ model_dir: "/models", project_dir: null })), "missing-env");
+  assert.equal(config.cosyViewState(cosyStatus({ ready: true, model_dir: "/models", project_dir: "/project" })), "ready");
+  assert.equal(config.cosyViewState(cosyStatus({ model_dir: "/models", project_dir: null })), "missing-project");
   assert.equal(config.cosyViewState(cosyStatus({ model_dir: null, project_dir: "/project" })), "missing-model");
+  assert.equal(config.cosyViewState(cosyStatus({ model_dir: null, project_dir: null })), "missing-all");
 
   const stats = config.downloadStats({ status: "downloading", done: 1331439862, total: 2365044611, percent: 56, phase: "", error: "" });
   assert.match(stats, /^56% · 1\.24 \/ 2\.20 GB$/);
@@ -326,38 +313,64 @@ test("CosyVoice status states, progress/cache text and speech profiles are deter
 
   const cosy = config.buildSpeechProfile({
     engine: "cosy",
+    serviceMode: "multi",
     cosyModel: "cosyvoice3",
     cosyVoice: "grimm",
     cosyRevision: "fingerprint-1",
-    custom: { base: "https://api.example.com/v1", model: "m", voice: "v", apiKey: "sk-secret" },
+    custom: { base: "https://api.example.com/v1", model: "m", voice: "v" },
   });
   assert.deepEqual(cosy, {
     base: "http://127.0.0.1:7861/v1",
     model: "cosyvoice3",
     voice: "grimm",
-    api_key: "",
     revision: "fingerprint-1",
+  });
+  const legacy = config.buildSpeechProfile({
+    engine: "cosy",
+    serviceMode: "legacy",
+    cosyModel: "cosyvoice3",
+    cosyVoice: "grimm",
+    cosyRevision: "",
+    custom: { base: "https://api.example.com/v1", model: "m", voice: "v" },
+  });
+  assert.deepEqual(legacy, {
+    base: "http://127.0.0.1:7861/v1",
+    model: "cosyvoice3-soft",
+    voice: "soft",
+    revision: "legacy-try-soft-voice",
   });
   const custom = config.buildSpeechProfile({
     engine: "custom",
     cosyModel: "cosyvoice3",
     cosyVoice: "grimm",
     cosyRevision: "fingerprint-1",
-    custom: { base: " https://api.example.com/v1 ", model: " tts-1 ", voice: " nova ", apiKey: " sk-secret " },
+    custom: { base: " https://api.example.com/v1 ", model: " tts-1 ", voice: " nova " },
   });
   assert.deepEqual(custom, {
     base: "https://api.example.com/v1",
     model: "tts-1",
     voice: "nova",
-    api_key: "sk-secret",
     revision: "",
   });
+  assert.equal("api_key" in custom, false);
+
+  const scanned = [
+    { id: "soft", name: "轻声女声 · soft", mode: "Zero-Shot", source: "runtime/soft-voice", ref_path: "", ref_text: "", tempo: 1.15, fingerprint: "fp-soft" },
+    { id: "grimm", name: "格林童话", mode: "Zero-Shot", source: "runtime/grimm/voice.json", ref_path: "", ref_text: "", tempo: 1, fingerprint: "fp-grimm" },
+  ];
+  assert.equal(config.visibleCosyVoices(scanned, "multi").length, 2);
+  assert.deepEqual(config.visibleCosyVoices(scanned, "legacy").map((voice) => voice.id), ["soft"]);
+  const synthetic = config.visibleCosyVoices([], "legacy");
+  assert.equal(synthetic.length, 1);
+  assert.equal(synthetic[0].id, "soft");
+  assert.equal(synthetic[0].fingerprint, "legacy-try-soft-voice");
 
   const base = {
     engine: "cosy",
     previewing: false,
     cosyReady: true,
     cosyVoices: 2,
+    cosyServiceMode: "multi",
     customCheck: config.validateEndpoint("https://api.example.com/v1"),
     customModel: "tts-1",
     customVoice: "nova",
@@ -367,6 +380,7 @@ test("CosyVoice status states, progress/cache text and speech profiles are deter
   assert.equal(config.previewDisabled({ ...base, cosyVoices: 0 }), true);
   assert.equal(config.previewDisabled({ ...base, previewing: true }), false);
   assert.equal(config.previewDisabled({ ...base, engine: "system", cosyReady: false }), false);
+  assert.equal(config.previewDisabled({ ...base, cosyServiceMode: "foreign" }), true);
   assert.equal(config.previewDisabled({ ...base, engine: "custom", customModel: "" }), true);
   assert.equal(config.previewDisabled({ ...base, engine: "custom", customVoice: "" }), true);
   assert.equal(
@@ -443,7 +457,7 @@ test("audio MIME sniffing supports WAV/MP3/OGG/FLAC/MP4 and defaults safely", ()
   assert.equal(voices.audioMimeType(bytes(0x00, 0x01)), "audio/wav");
 });
 
-test("macOS listening settings markup matches the compact prototype contract", () => {
+test("macOS listening settings markup matches the bf66578 compact prototype contract", () => {
   const html = read("src/macos/listening-settings.html");
   assert.match(html, /<p class="sp-note">从当前段落或选中文字开始听，按书保存位置。<\/p>/);
   assert.match(html, /<option value="cosy">CosyVoice 3（默认）<\/option>/);
@@ -456,10 +470,15 @@ test("macOS listening settings markup matches the compact prototype contract", (
     "macCosySetupRow",
     "macCosyVoice",
     "macCosyImport",
-    "macCosyChangeFolder",
+    "macCosyProjectRow",
+    "macCosyProjectDesc",
+    "macCosyAudit",
+    "macCosyForget",
+    "macCosyChangeProject",
     "macCustomCard",
     "macSpeechBase",
     "macSpeechKey",
+    "macSpeechKeyHint",
     "macSpeechModel",
     "macSpeechVoice",
     "macSpeechRate",
@@ -472,8 +491,37 @@ test("macOS listening settings markup matches the compact prototype contract", (
   ]) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
-  for (const copy of ["正文只发往本机所选的语音引擎", "规格", "选择工程并启动"]) {
-    assert.equal(html.includes(copy), false, `unexpected legacy copy: ${copy}`);
+  for (const copy of [
+    "本地工程",
+    "音色详情",
+    "取消授权",
+    "更换工程",
+    "导入音色…",
+  ]) {
+    assert.ok(html.includes(copy), `missing prototype copy: ${copy}`);
+  }
+  for (const legacy of [
+    "正文只发往本机所选的语音引擎",
+    "选择工程并启动",
+    "模型位置",
+    "更换文件夹…",
+    "清除模型路径",
+    "规格",
+  ]) {
+    assert.equal(html.includes(legacy), false, `unexpected legacy copy: ${legacy}`);
+  }
+  const script = read("src/macos/speech-settings.ts");
+  for (const copy of [
+    "尚未配置 CosyVoice 3",
+    "选择本机 mlx-audio-plus 工程，或先下载模型权重。",
+    "已检测到 CosyVoice 3 模型",
+    "选择本机 mlx-audio-plus 工程即可启用。",
+    "缺少 CosyVoice 3 模型权重",
+    "模型与分词器约 2.2 GB，下载后离线使用。",
+    "已授权按需启动",
+    "旧版单音色 try-soft-voice.py 服务",
+  ]) {
+    assert.ok(script.includes(copy), `missing prototype state copy: ${copy}`);
   }
   const css = read("src/macos/settings-mac.css");
   assert.match(css, /html\[data-platform="macos"\] #settingsBody \.sp-pane\[data-pane="listening"\] \.sp-text/);

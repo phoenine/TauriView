@@ -268,6 +268,8 @@ html[data-platform="macos"] #settingsBody #macQueueSettings {
 html[data-platform="macos"] #settingsBody .mac-speech-actions {
   gap: 8px;
   color: var(--mac-text-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 html[data-platform="macos"] #settingsBody .mac-cache-toggle-label {
   font-size: 12px;
@@ -290,6 +292,12 @@ html[data-platform="macos"] #settingsBody #macSpeechBaseHint.is-warn {
 }
 html[data-platform="macos"] #settingsBody #macCosyModelDesc {
   overflow-wrap: anywhere;
+}
+html[data-platform="macos"] #settingsBody #macCosyProjectDesc {
+  overflow-wrap: anywhere;
+}
+html[data-platform="macos"] #settingsBody #macSpeechKeyHint.is-warn {
+  color: var(--mac-warn-fg);
 }
 html[data-platform="macos"] #settingsBody #macSpeechBase {
   width: 214px;

@@ -99,6 +99,47 @@ def encode_wav(signal, sample_rate: int, tempo: float = 1.0) -> bytes:
     return raw_wav
 
 
+def _safe_ref_path(ref_raw: str, ref_dir_raw: str):
+    """Return a canonical reference path confined to ref_dir, rejecting links/traversal."""
+    if not ref_raw or not ref_dir_raw:
+        return None
+    try:
+        ref = Path(ref_raw)
+        ref_dir = Path(ref_dir_raw)
+        if not ref.is_absolute() or not ref_dir.is_absolute():
+            return None
+        if ".." in ref.parts or ".." in ref_dir.parts:
+            return None
+        if ref_dir.is_symlink() or not ref_dir.is_dir():
+            return None
+        try:
+            relative = ref.relative_to(ref_dir)
+        except ValueError:
+            return None
+        if not relative.parts:
+            return None
+        current = ref_dir
+        for part in relative.parts:
+            if part in ("", ".", ".."):
+                return None
+            current = current / part
+            if current.is_symlink():
+                return None
+        if not current.is_file():
+            return None
+        canonical_dir = ref_dir.resolve(strict=True)
+        canonical_ref = current.resolve(strict=True)
+        if canonical_ref == canonical_dir:
+            return None
+        try:
+            canonical_ref.relative_to(canonical_dir)
+        except ValueError:
+            return None
+        return canonical_ref
+    except (OSError, ValueError):
+        return None
+
+
 def load_manifest(path: Path) -> dict:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -111,7 +152,9 @@ def load_manifest(path: Path) -> dict:
             continue
         vid = str(item.get("id", "")).strip()
         ref = str(item.get("ref_path", "")).strip()
-        if not vid or not ref or not Path(ref).is_file():
+        ref_dir = str(item.get("ref_dir", "")).strip()
+        resolved = _safe_ref_path(ref, ref_dir)
+        if not vid or resolved is None:
             continue
         try:
             tempo = float(item.get("tempo") or 1.0)
@@ -120,7 +163,7 @@ def load_manifest(path: Path) -> dict:
         voices[vid] = {
             "id": vid,
             "name": str(item.get("name") or vid),
-            "ref_path": ref,
+            "ref_path": str(resolved),
             "ref_text": str(item.get("ref_text") or "").strip(),
             "tempo": tempo if 0.25 <= tempo <= 4.0 else 1.0,
         }

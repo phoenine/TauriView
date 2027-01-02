@@ -1,5 +1,5 @@
 // Pure macOS listening settings logic: config migration, endpoint validation,
-// custom TTS probe outcome, Keychain fallback and preview gating.
+// custom TTS probe outcome, Keychain status, CosyVoice service gating.
 
 export const TTS_PREFIX = "tauriview.mac.tts.";
 export const VOICE_KEY = "tauriview.mac.voice";
@@ -12,6 +12,7 @@ export const SPEED_VALUES = ["0.8", "0.9", "1", "1.15", "1.25", "1.5", "1.75", "
 export const PRELOAD_VALUES = ["0", "1", "2", "3"] as const;
 export const ENGINES = ["cosy", "custom", "system"] as const;
 export type Engine = (typeof ENGINES)[number];
+export type CosyServiceMode = "unknown" | "multi" | "legacy" | "offline" | "foreign";
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -29,8 +30,6 @@ export interface TtsConfig {
   model: string;
   voice: string;
   cosyVoice: string;
-  cosyModelDir: string;
-  apiKeyFallback: string;
   speed: string;
   preload: string;
   persist: boolean;
@@ -49,6 +48,11 @@ export interface SpeechVoice {
   id: string;
   label: string;
   lang?: string;
+}
+
+export interface ApiKeyStatus {
+  configured: boolean;
+  storage: "keychain" | "fallback" | "none";
 }
 
 export interface CosyDownloadState {
@@ -86,19 +90,24 @@ export interface CosyStatus {
   download: CosyDownloadState;
 }
 
+export interface CosyServiceStatus {
+  mode: CosyServiceMode;
+  message: string;
+}
+
 export type CosyViewState =
   | "intel"
   | "downloading"
   | "download-error"
+  | "missing-all"
+  | "missing-project"
   | "missing-model"
-  | "missing-env"
   | "ready";
 
 export interface SpeechProfile {
   base: string;
   model: string;
   voice: string;
-  api_key: string;
   revision: string;
 }
 
@@ -122,6 +131,17 @@ export interface ProbeOutcome {
   error: boolean;
 }
 
+const LEGACY_SOFT_VOICE: CosyVoiceInfo = {
+  id: "soft",
+  name: "轻声女声 · soft",
+  mode: "旧版单音色服务",
+  source: "try-soft-voice.py",
+  ref_path: "",
+  ref_text: "",
+  tempo: 1.0,
+  fingerprint: "legacy-try-soft-voice",
+};
+
 function isEngine(value: string | null | undefined): value is Engine {
   return value === "cosy" || value === "custom" || value === "system";
 }
@@ -142,8 +162,6 @@ export function readTtsConfig(storage: StorageLike): TtsConfig {
     model: saved("model") ?? "",
     voice: saved("voice") ?? "",
     cosyVoice: saved("cosyVoice") ?? "",
-    cosyModelDir: saved("cosyModelDir") ?? "",
-    apiKeyFallback: saved("apiKey") ?? "",
     speed: speed && (SPEED_VALUES as readonly string[]).includes(speed) ? speed : DEFAULT_SPEED,
     preload: preload && (PRELOAD_VALUES as readonly string[]).includes(preload) ? preload : DEFAULT_PRELOAD,
     persist: saved("persist") !== "false",
@@ -153,6 +171,65 @@ export function readTtsConfig(storage: StorageLike): TtsConfig {
 
 export function formatSpeedLabel(value: string): string {
   return value === "1" || value === "2" ? `${value}.0×` : `${value}×`;
+}
+
+function isForbiddenIpv4(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  const octets = parts.map((part) => Number(part));
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [a, b, c] = octets;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a >= 224
+  );
+}
+
+function ipv4FromHex(hi: string, lo: string): string {
+  const high = parseInt(hi, 16);
+  const low = parseInt(lo, 16);
+  return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+}
+
+export function isForbiddenPrivateHost(hostname: string): boolean {
+  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+    const raw = hostname.slice(1, -1).toLowerCase();
+    if (raw === "::" || raw === "::1") return true;
+    const mappedHex = raw.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mappedHex) return isForbiddenIpv4(ipv4FromHex(mappedHex[1], mappedHex[2]));
+    const mappedDotted = raw.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mappedDotted) return isForbiddenIpv4(mappedDotted[1]);
+    const first = parseInt(raw.split(":")[0] || "0", 16);
+    if (
+      (first & 0xfe00) === 0xfc00 ||
+      (first & 0xffc0) === 0xfe80 ||
+      (first & 0xff00) === 0xff00
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return isForbiddenIpv4(hostname);
+  const lower = hostname.replace(/\.$/, "").toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower === "metadata" ||
+    lower === "metadata.google.internal" ||
+    lower === "instance-data" ||
+    lower.endsWith(".internal") ||
+    !lower.includes(".")
+  );
 }
 
 export function validateEndpoint(raw: string): EndpointCheck {
@@ -169,6 +246,13 @@ export function validateEndpoint(raw: string): EndpointCheck {
     }
     if (url.username || url.password || url.search || url.hash) {
       return { ok: false, isRemote: !loopback, msg: "地址不能包含凭据或查询参数。" };
+    }
+    if (!loopback && isForbiddenPrivateHost(url.hostname)) {
+      return {
+        ok: false,
+        isRemote: true,
+        msg: "云端服务请使用公网 https:// 地址，不能指向私网或元数据地址。",
+      };
     }
     if (url.pathname.replace(/\/+$/, "").endsWith("/audio/speech")) {
       return { ok: false, isRemote: !loopback, msg: "请填写基础地址，去掉 /audio/speech。" };
@@ -302,8 +386,17 @@ export function cosyViewState(status: CosyStatus): CosyViewState {
     return "download-error";
   }
   if (status.ready) return "ready";
-  if (status.model_dir) return "missing-env";
-  return "missing-model";
+  if (status.model_dir && !status.project_dir) return "missing-project";
+  if (status.project_dir && !status.model_dir) return "missing-model";
+  return "missing-all";
+}
+
+export function visibleCosyVoices(
+  voices: CosyVoiceInfo[],
+  serviceMode: CosyServiceMode,
+): CosyVoiceInfo[] {
+  if (serviceMode !== "legacy") return voices;
+  return [voices.find((voice) => voice.id === "soft") ?? { ...LEGACY_SOFT_VOICE }];
 }
 
 export function formatGb(bytes: number): string {
@@ -324,25 +417,27 @@ export function cacheDescription(bytes: number, persist: boolean): string {
 
 export function buildSpeechProfile(input: {
   engine: Engine;
+  serviceMode?: CosyServiceMode;
   cosyModel: string;
   cosyVoice: string;
   cosyRevision: string;
-  custom: { base: string; model: string; voice: string; apiKey: string };
+  custom: { base: string; model: string; voice: string };
 }): SpeechProfile {
   if (input.engine === "cosy") {
+    const legacy = input.serviceMode === "legacy";
     return {
       base: COSY_BASE,
-      model: input.cosyModel || COSY_DEFAULT_MODEL,
-      voice: input.cosyVoice || "soft",
-      api_key: "",
-      revision: input.cosyRevision || "",
+      model: legacy ? COSY_LEGACY_MODEL : input.cosyModel || COSY_DEFAULT_MODEL,
+      voice: legacy ? "soft" : input.cosyVoice || "soft",
+      revision: legacy
+        ? input.cosyRevision || "legacy-try-soft-voice"
+        : input.cosyRevision || "",
     };
   }
   return {
     base: input.custom.base.trim(),
     model: input.custom.model.trim(),
     voice: input.custom.voice.trim(),
-    api_key: input.custom.apiKey.trim(),
     revision: "",
   };
 }
@@ -352,13 +447,17 @@ export function previewDisabled(input: {
   previewing: boolean;
   cosyReady: boolean;
   cosyVoices: number;
+  cosyServiceMode?: CosyServiceMode;
   customCheck: EndpointCheck;
   customModel: string;
   customVoice: string;
 }): boolean {
   if (input.previewing) return false;
   if (input.engine === "system") return false;
-  if (input.engine === "cosy") return !(input.cosyReady && input.cosyVoices > 0);
+  if (input.engine === "cosy") {
+    if (input.cosyServiceMode === "foreign") return true;
+    return !(input.cosyReady && input.cosyVoices > 0);
+  }
   return !(
     input.customCheck.ok &&
     input.customModel.trim().length > 0 &&
@@ -366,48 +465,58 @@ export function previewDisabled(input: {
   );
 }
 
-export async function loadApiKey(
-  storage: StorageLike,
-  invoke: KeychainInvoke,
-): Promise<{ value: string; source: "keychain" | "fallback" | "none" }> {
-  const fallbackKey = TTS_PREFIX + "apiKey";
-  const fallback = storage.getItem(fallbackKey) ?? "";
+function normalizeApiKeyStatus(value: unknown): ApiKeyStatus {
+  if (typeof value === "object" && value !== null) {
+    const record = value as { configured?: unknown; storage?: unknown };
+    const configured = record.configured === true;
+    const storage =
+      record.storage === "keychain" || record.storage === "fallback" ? record.storage : "none";
+    return configured && storage !== "none"
+      ? { configured: true, storage }
+      : { configured: false, storage: "none" };
+  }
+  if (value === true) return { configured: true, storage: "fallback" };
+  return { configured: false, storage: "none" };
+}
+
+export async function loadApiKeyStatus(invoke: KeychainInvoke): Promise<ApiKeyStatus> {
   try {
-    const value = await invoke("speech_api_key_get");
-    if (typeof value === "string" && value.length) {
-      storage.removeItem?.(fallbackKey);
-      return { value, source: "keychain" };
-    }
-    if (fallback) return { value: fallback, source: "fallback" };
-    return { value: "", source: "none" };
+    return normalizeApiKeyStatus(await invoke("speech_api_key_status"));
   } catch {
-    if (fallback) return { value: fallback, source: "fallback" };
-    return { value: "", source: "none" };
+    return { configured: false, storage: "none" };
   }
 }
 
 export async function saveApiKey(
-  storage: StorageLike,
   invoke: KeychainInvoke,
   value: string,
-): Promise<{ stored: "keychain" | "fallback" | "none" }> {
-  const fallbackKey = TTS_PREFIX + "apiKey";
+): Promise<{ ok: boolean; status: ApiKeyStatus; error?: string }> {
   const trimmed = value.trim();
-  if (!trimmed) {
-    try {
-      await invoke("speech_api_key_delete");
-    } catch {
-      /* A missing keychain entry or denied Keychain must not block clearing. */
-    }
-    storage.removeItem?.(fallbackKey);
-    return { stored: "none" };
-  }
   try {
-    await invoke("speech_api_key_set", { value: trimmed });
-    storage.removeItem?.(fallbackKey);
-    return { stored: "keychain" };
-  } catch {
-    storage.setItem?.(fallbackKey, trimmed);
-    return { stored: "fallback" };
+    if (!trimmed) {
+      return {
+        ok: true,
+        status: normalizeApiKeyStatus(await invoke("speech_api_key_delete")),
+      };
+    }
+    const status = normalizeApiKeyStatus(await invoke("speech_api_key_set", { value: trimmed }));
+    if (!status.configured) {
+      return { ok: false, status: { configured: false, storage: "none" }, error: "无法保存 API Key。" };
+    }
+    return { ok: true, status };
+  } catch (error) {
+    return {
+      ok: false,
+      status: { configured: false, storage: "none" },
+      error: String(error),
+    };
   }
+}
+
+export function apiKeyHint(status: ApiKeyStatus): string {
+  if (status.storage === "fallback") {
+    return "云端服务填写密钥；钥匙串不可用，密钥仅保存在本机。";
+  }
+  if (status.configured) return "云端服务填写密钥；已保存在钥匙串。";
+  return "云端服务填写密钥，本机服务留空。";
 }

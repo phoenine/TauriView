@@ -33,14 +33,15 @@
       <button class="sp-btn" type="button" id="macCosyImport">导入音色…</button>
     </div>
   </div>
-  <div id="macCosyModelRow" class="sp-row">
+  <div id="macCosyProjectRow" class="sp-row">
     <div class="sp-text">
-      <div class="sp-label">模型位置</div>
-      <div class="sp-desc" id="macCosyModelDesc"></div>
+      <div class="sp-label">本地工程</div>
+      <div class="sp-desc" id="macCosyProjectDesc"></div>
     </div>
     <div class="mac-speech-actions">
       <button class="sp-btn" type="button" id="macCosyAudit">音色详情</button>
-      <button class="sp-btn" type="button" id="macCosyChangeFolder">更换文件夹…</button>
+      <button class="sp-btn" type="button" id="macCosyForget">取消授权</button>
+      <button class="sp-btn" type="button" id="macCosyChangeProject">更换工程</button>
     </div>
   </div>
 </div>
@@ -62,7 +63,7 @@
   <div id="macSpeechKeyRow" class="sp-row">
     <div class="sp-text">
       <label class="sp-label" for="macSpeechKey">API Key</label>
-      <div class="sp-desc">云端服务填写密钥，本机服务留空。</div>
+      <div class="sp-desc" id="macSpeechKeyHint">云端服务填写密钥，本机服务留空。</div>
     </div>
     <input class="sp-input mac-mono" id="macSpeechKey" type="password" autocomplete="off" placeholder="本机服务可留空" />
   </div>
@@ -183,12 +184,9 @@
     <div class="mac-sheet-body">
       <div class="mac-audit-list" id="macAuditList"></div>
     </div>
-    <div class="mac-sheet-foot mac-sheet-foot-split">
-      <button class="sp-btn danger" id="macAuditClearModel" type="button">清除模型路径</button>
-      <div class="mac-speech-actions">
-        <button class="sp-btn" id="macAuditRescan" type="button">重新扫描</button>
-        <button class="sp-btn primary" id="macAuditDone" type="button">完成</button>
-      </div>
+    <div class="mac-sheet-foot">
+      <button class="sp-btn" id="macAuditRescan" type="button">重新扫描</button>
+      <button class="sp-btn primary" id="macAuditDone" type="button">完成</button>
     </div>
   </div>
 </div>

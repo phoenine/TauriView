@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -62,6 +62,20 @@ pub struct CosyStatus {
 }
 
 #[derive(Serialize, Clone, Debug)]
+pub struct CosyServiceStatus {
+    pub mode: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CosyServiceKind {
+    Multi,
+    Legacy,
+    Offline,
+    Foreign,
+}
+
+#[derive(Serialize, Clone, Debug)]
 pub struct CosyImportResult {
     pub status: CosyStatus,
     pub voice_id: String,
@@ -82,6 +96,8 @@ struct StoredConfig {
     project_dir: Option<PathBuf>,
     #[serde(default)]
     cleared: bool,
+    #[serde(default)]
+    project_cleared: bool,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +147,7 @@ pub struct Cosy {
     child: Mutex<Option<Child>>,
     download: Arc<Mutex<CosyDownloadState>>,
     cancel_download: Arc<AtomicBool>,
+    pending_import: Mutex<Option<PathBuf>>,
 }
 
 impl Default for Cosy {
@@ -142,6 +159,7 @@ impl Default for Cosy {
                 ..Default::default()
             })),
             cancel_download: Arc::new(AtomicBool::new(false)),
+            pending_import: Mutex::new(None),
         }
     }
 }
@@ -262,17 +280,6 @@ fn find_hf_snapshot(hub_dir: &Path, repo_folder: &str) -> Option<PathBuf> {
     entries.pop()
 }
 
-fn model_dir_in_or_below(root: &Path) -> Option<PathBuf> {
-    if is_valid_model_dir(root) {
-        return Some(root.to_path_buf());
-    }
-    let nested = root.join(MODEL_DIR_NAME);
-    if is_valid_model_dir(&nested) {
-        return Some(nested);
-    }
-    None
-}
-
 fn resolve_model_dir(app: &AppHandle) -> Option<PathBuf> {
     let cfg = load_config(app);
     if let Some(dir) = cfg.model_dir {
@@ -314,6 +321,9 @@ fn legacy_project_root(app: &AppHandle) -> Option<PathBuf> {
 
 fn resolve_project_dir(app: &AppHandle) -> Option<PathBuf> {
     let cfg = load_config(app);
+    if cfg.project_cleared {
+        return None;
+    }
     if let Some(dir) = cfg.project_dir.clone() {
         if is_project_root(&dir) {
             return Some(dir);
@@ -342,7 +352,7 @@ fn resolve_project_dir(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn find_python(app: &AppHandle, project_dir: Option<&Path>) -> Option<PathBuf> {
+fn find_python(_app: &AppHandle, project_dir: Option<&Path>) -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("TAURIVIEW_COSY_PYTHON") {
         let path = PathBuf::from(explicit);
         if path.is_file() {
@@ -351,12 +361,6 @@ fn find_python(app: &AppHandle, project_dir: Option<&Path>) -> Option<PathBuf> {
     }
     if let Some(root) = project_dir {
         let path = root.join(".venv/bin/python");
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    if let Ok(dir) = tts_data_dir(app) {
-        let path = dir.join("runtime/bin/python");
         if path.is_file() {
             return Some(path);
         }
@@ -407,7 +411,63 @@ fn file_fingerprint(ref_path: &Path, ref_text: &str, tempo: f64) -> String {
     hasher.update(b"\n");
     hasher.update(ref_text.as_bytes());
     hasher.update(format!("\n{tempo:.5}").as_bytes());
-    format!("{:x}", hasher.finalize())[..16].to_owned()
+    format!("{:x}", hasher.finalize())
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_file() && !meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn resolve_voice_ref(dir: &Path, ref_rel: &str) -> Result<PathBuf, String> {
+    let trimmed = ref_rel.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("参考音频路径无效，已自动跳过".into());
+    }
+    let relative = Path::new(trimmed);
+    if relative.is_absolute() {
+        return Err("参考音频不能使用绝对路径，已自动跳过".into());
+    }
+    let mut current = dir.to_path_buf();
+    let mut saw_file = false;
+    for component in relative.components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(part) => {
+                saw_file = true;
+                current.push(part);
+                let meta = fs::symlink_metadata(&current)
+                    .map_err(|_| "参考音频缺失，已自动跳过".to_string())?;
+                if meta.file_type().is_symlink() {
+                    return Err("参考音频不能是符号链接，已自动跳过".into());
+                }
+            }
+            _ => return Err("参考音频路径不能包含上级目录，已自动跳过".into()),
+        }
+    }
+    if !saw_file {
+        return Err("参考音频路径无效，已自动跳过".into());
+    }
+    if !is_regular_file(&current) {
+        return Err("参考音频必须是普通文件，已自动跳过".into());
+    }
+    let canonical_dir = dir
+        .canonicalize()
+        .map_err(|_| "音色目录无效，已自动跳过".to_string())?;
+    let canonical_ref = current
+        .canonicalize()
+        .map_err(|_| "参考音频缺失，已自动跳过".to_string())?;
+    if !canonical_ref.starts_with(&canonical_dir) {
+        return Err("参考音频超出音色目录，已自动跳过".into());
+    }
+    Ok(current)
 }
 
 fn is_explicit_reference_wav(file_name: &str) -> bool {
@@ -464,13 +524,16 @@ pub fn scan_voice_dir(
     voices: &mut HashMap<String, CosyVoiceInfo>,
     skipped: &mut Vec<CosySkippedVoice>,
 ) {
+    if !is_real_dir(root) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| is_real_dir(path))
         .collect();
     dirs.sort();
     for dir in dirs {
@@ -483,7 +546,17 @@ pub fn scan_voice_dir(
             continue;
         }
         let manifest_path = dir.join("voice.json");
-        if manifest_path.is_file() {
+        if is_regular_file(&manifest_path) {
+            let manifest_size = fs::symlink_metadata(&manifest_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            if manifest_size > 64 * 1024 {
+                skipped.push(CosySkippedVoice {
+                    id: dir_name.to_owned(),
+                    reason: "voice.json 过大，已自动跳过".into(),
+                });
+                continue;
+            }
             let Ok(bytes) = fs::read(&manifest_path) else {
                 skipped.push(CosySkippedVoice {
                     id: dir_name.to_owned(),
@@ -509,18 +582,13 @@ pub fn scan_voice_dir(
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| "reference.wav".to_owned());
-            let ref_path = if Path::new(&ref_rel).is_absolute() {
-                PathBuf::from(&ref_rel)
-            } else {
-                dir.join(&ref_rel)
+            let ref_path = match resolve_voice_ref(&dir, &ref_rel) {
+                Ok(path) => path,
+                Err(reason) => {
+                    skipped.push(CosySkippedVoice { id, reason });
+                    continue;
+                }
             };
-            if !ref_path.is_file() {
-                skipped.push(CosySkippedVoice {
-                    id,
-                    reason: "参考音频缺失，已自动跳过".into(),
-                });
-                continue;
-            }
             if hash_file(&ref_path).is_none() {
                 skipped.push(CosySkippedVoice {
                     id,
@@ -556,7 +624,7 @@ pub fn scan_voice_dir(
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| {
-                path.is_file()
+                is_regular_file(path)
                     && path
                         .file_name()
                         .and_then(|name| name.to_str())
@@ -579,6 +647,20 @@ pub fn scan_voice_dir(
         let Some(ref_path) = refs.into_iter().next() else {
             continue;
         };
+        let file_name = ref_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("reference.wav");
+        let ref_path = match resolve_voice_ref(&dir, file_name) {
+            Ok(path) => path,
+            Err(reason) => {
+                skipped.push(CosySkippedVoice {
+                    id: dir_name.to_owned(),
+                    reason,
+                });
+                continue;
+            }
+        };
         if hash_file(&ref_path).is_none() {
             skipped.push(CosySkippedVoice {
                 id: dir_name.to_owned(),
@@ -598,10 +680,6 @@ pub fn scan_voice_dir(
             String::new()
         };
         let tempo = if is_soft { 1.15752 } else { 1.0 };
-        let file_name = ref_path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("reference.wav");
         let fingerprint = file_fingerprint(&ref_path, &ref_text, tempo);
         voices.insert(
             id.clone(),
@@ -655,12 +733,12 @@ fn scan_all_voices(app: &AppHandle) -> (Vec<CosyVoiceInfo>, Vec<CosySkippedVoice
     }
     if let Some(legacy) = legacy_project_root(app) {
         let legacy_runtime = legacy.join("runtime");
-        if !runtime_roots.contains(&legacy_runtime) && legacy_runtime.is_dir() {
+        if !runtime_roots.contains(&legacy_runtime) && is_real_dir(&legacy_runtime) {
             runtime_roots.push(legacy_runtime);
         }
     }
     for root in runtime_roots {
-        if root.is_dir() {
+        if is_real_dir(&root) {
             scan_voice_dir(&root, "runtime", &mut map, &mut skipped);
         }
     }
@@ -668,7 +746,7 @@ fn scan_all_voices(app: &AppHandle) -> (Vec<CosyVoiceInfo>, Vec<CosySkippedVoice
     // 3. User-imported voices in app data (highest priority).
     if let Ok(data) = tts_data_dir(app) {
         let imported = data.join("voices");
-        if imported.is_dir() {
+        if is_real_dir(&imported) {
             scan_voice_dir(&imported, "voices", &mut map, &mut skipped);
         }
     }
@@ -726,14 +804,19 @@ pub fn cosy_status(app: AppHandle, service: tauri::State<'_, Cosy>) -> CosyStatu
 }
 
 #[tauri::command]
-pub async fn cosy_select_model_dir(
+pub async fn cosy_service_probe() -> CosyServiceStatus {
+    service_status(probe_service_at(BASE).await)
+}
+
+#[tauri::command]
+pub async fn cosy_select_project(
     app: AppHandle,
     service: tauri::State<'_, Cosy>,
 ) -> Result<Option<CosyStatus>, String> {
     let picked = app
         .dialog()
         .file()
-        .set_title("选择 CosyVoice 3 模型或工程文件夹")
+        .set_title("选择 mlx-audio-plus 工程目录")
         .blocking_pick_folder();
     let Some(picked) = picked else {
         return Ok(None);
@@ -743,32 +826,26 @@ pub async fn cosy_select_model_dir(
         .map_err(|_| "无法读取所选文件夹路径。")?
         .canonicalize()
         .map_err(|_| "所选文件夹不存在。")?;
-    let mut cfg = load_config(&app);
-    if let Some(model_dir) = model_dir_in_or_below(&dir) {
-        cfg.model_dir = Some(model_dir);
-        cfg.cleared = false;
-    } else if is_project_root(&dir) {
-        cfg.project_dir = Some(dir);
-        cfg.cleared = false;
-    } else {
+    if !is_project_root(&dir) {
         return Err(
-            "所选文件夹缺少 config.json 或 model.safetensors，请选择 CosyVoice 3 模型目录或 mlx-audio-plus 工程目录。"
+            "所选文件夹不是有效的 mlx-audio-plus 工程（缺少 .venv/bin/python 或 runtime/outputs）。"
                 .into(),
         );
     }
+    let mut cfg = load_config(&app);
+    cfg.project_dir = Some(dir);
+    cfg.project_cleared = false;
+    cfg.cleared = false;
     save_config(&app, &cfg)?;
     service.shutdown();
     Ok(Some(build_status(&app, &service)))
 }
 
 #[tauri::command]
-pub fn cosy_clear_model_dir(
-    app: AppHandle,
-    service: tauri::State<'_, Cosy>,
-) -> Result<CosyStatus, String> {
+pub fn cosy_forget(app: AppHandle, service: tauri::State<'_, Cosy>) -> Result<CosyStatus, String> {
     let mut cfg = load_config(&app);
-    cfg.model_dir = None;
-    cfg.cleared = true;
+    cfg.project_dir = None;
+    cfg.project_cleared = true;
     save_config(&app, &cfg)?;
     service.shutdown();
     Ok(build_status(&app, &service))
@@ -784,11 +861,14 @@ fn pick_audio(app: &AppHandle) -> Result<Option<(PathBuf, u64)>, String> {
     let Some(picked) = picked else {
         return Ok(None);
     };
-    let src = picked.into_path().map_err(|_| "无法读取所选音频路径。")?;
-    let meta = fs::metadata(&src).map_err(|_| "无法读取音频文件。")?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
+    let chosen = picked.into_path().map_err(|_| "无法读取所选音频路径。")?;
+    let meta = fs::symlink_metadata(&chosen).map_err(|_| "无法读取音频文件。")?;
+    if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
         return Err("参考音频文件无效或超过 30 MB。".into());
     }
+    let src = chosen
+        .canonicalize()
+        .map_err(|_| "无法解析所选音频路径。")?;
     src.extension()
         .and_then(|value| value.to_str())
         .map(str::to_lowercase)
@@ -798,7 +878,10 @@ fn pick_audio(app: &AppHandle) -> Result<Option<(PathBuf, u64)>, String> {
 }
 
 #[tauri::command]
-pub async fn cosy_pick_reference_audio(app: AppHandle) -> Result<Option<ReferencePick>, String> {
+pub async fn cosy_pick_reference_audio(
+    app: AppHandle,
+    service: tauri::State<'_, Cosy>,
+) -> Result<Option<ReferencePick>, String> {
     let Some((src, size)) = pick_audio(&app)? else {
         return Ok(None);
     };
@@ -807,11 +890,37 @@ pub async fn cosy_pick_reference_audio(app: AppHandle) -> Result<Option<Referenc
         .and_then(|value| value.to_str())
         .unwrap_or("reference")
         .to_owned();
+    *service.pending_import.lock().map_err(|_| "导入状态忙")? = Some(src.clone());
     Ok(Some(ReferencePick {
         path: src.to_string_lossy().into_owned(),
         name,
         size,
     }))
+}
+
+fn ensure_real_dir(dir: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(dir).is_ok() {
+        if !is_real_dir(dir) {
+            return Err("音色目录无效或为符号链接。".into());
+        }
+    } else {
+        fs::create_dir_all(dir).map_err(|_| "无法创建音色目录。")?;
+        if !is_real_dir(dir) {
+            return Err("音色目录无效或为符号链接。".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_pending_import(pending: Option<PathBuf>, source_path: &str) -> Result<PathBuf, String> {
+    let candidate = PathBuf::from(source_path.trim())
+        .canonicalize()
+        .map_err(|_| "请通过「选择文件」重新选择参考音频。".to_string())?;
+    let pending = pending.ok_or("请先通过「选择文件」选择参考音频。")?;
+    if candidate != pending {
+        return Err("请通过「选择文件」重新选择参考音频。".into());
+    }
+    Ok(pending)
 }
 
 fn import_voice_file(
@@ -827,8 +936,11 @@ fn import_voice_file(
     if ref_text.chars().count() > 2000 {
         return Err("参考逐字稿过长，请控制在 2000 字以内。".into());
     }
-    let meta = fs::metadata(src).map_err(|_| "无法读取音频文件。")?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
+    if !is_regular_file(src) {
+        return Err("参考音频文件无效或不是普通文件。".into());
+    }
+    let meta = fs::symlink_metadata(src).map_err(|_| "无法读取音频文件。")?;
+    if meta.len() == 0 || meta.len() > MAX_IMPORT_BYTES {
         return Err("参考音频文件无效或超过 30 MB。".into());
     }
     let ext = src
@@ -843,11 +955,18 @@ fn import_voice_file(
     hasher.update(b"\n");
     hasher.update(content_hash.as_bytes());
     let voice_id = format!("custom_{}", &format!("{:x}", hasher.finalize())[..8]);
+    ensure_real_dir(voices_root)?;
     let target_dir = voices_root.join(&voice_id);
-    fs::create_dir_all(&target_dir).map_err(|_| "无法创建音色目录。")?;
+    ensure_real_dir(&target_dir)?;
     let ref_filename = format!("reference.{ext}");
     let target_ref = target_dir.join(&ref_filename);
     if target_ref != src {
+        if fs::symlink_metadata(&target_ref).is_ok() {
+            if !is_regular_file(&target_ref) {
+                return Err("目标参考音频不是普通文件。".into());
+            }
+            fs::remove_file(&target_ref).map_err(|_| "无法更新参考音频。")?;
+        }
         fs::copy(src, &target_ref).map_err(|_| "无法复制参考音频。")?;
     }
     let meta_json = serde_json::json!({
@@ -858,7 +977,13 @@ fn import_voice_file(
         "tempo": 1.0,
     });
     let manifest = serde_json::to_vec_pretty(&meta_json).map_err(|_| "无法生成音色配置。")?;
-    fs::write(target_dir.join("voice.json"), manifest).map_err(|_| "无法保存音色配置。")?;
+    let manifest_dest = target_dir.join("voice.json");
+    let tmp = target_dir.join(format!(".voice.json.{}.tmp", std::process::id()));
+    if fs::symlink_metadata(&tmp).is_ok() {
+        let _ = fs::remove_file(&tmp);
+    }
+    fs::write(&tmp, manifest).map_err(|_| "无法保存音色配置。")?;
+    fs::rename(&tmp, &manifest_dest).map_err(|_| "无法保存音色配置。")?;
     Ok(voice_id)
 }
 
@@ -870,9 +995,15 @@ pub async fn cosy_import_voice(
     name: String,
     ref_text: String,
 ) -> Result<Option<CosyImportResult>, String> {
-    let src = PathBuf::from(&source_path);
+    let pending = service
+        .pending_import
+        .lock()
+        .map_err(|_| "导入状态忙")?
+        .clone();
+    let pending = validate_pending_import(pending, &source_path)?;
     let voices_root = tts_data_dir(&app)?.join("voices");
-    let voice_id = import_voice_file(&voices_root, &src, &name, &ref_text)?;
+    let voice_id = import_voice_file(&voices_root, &pending, &name, &ref_text)?;
+    *service.pending_import.lock().map_err(|_| "导入状态忙")? = None;
     let _ = write_voices_manifest(&app);
     Ok(Some(CosyImportResult {
         status: build_status(&app, &service),
@@ -1057,7 +1188,7 @@ pub fn cosy_download_start(
     tauri::async_runtime::spawn(async move {
         let client = match reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(600))
+            .timeout(Duration::from_secs(1800))
             .build()
         {
             Ok(client) => client,
@@ -1163,21 +1294,25 @@ pub fn cosy_download_cancel(app: AppHandle, service: tauri::State<'_, Cosy>) -> 
     build_status(&app, &service)
 }
 
+fn voice_manifest_entry(voice: &CosyVoiceInfo) -> serde_json::Value {
+    let ref_dir = Path::new(&voice.ref_path)
+        .parent()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    serde_json::json!({
+        "id": voice.id,
+        "name": voice.name,
+        "ref_path": voice.ref_path,
+        "ref_dir": ref_dir,
+        "ref_text": voice.ref_text,
+        "tempo": voice.tempo,
+        "fingerprint": voice.fingerprint,
+    })
+}
+
 fn write_voices_manifest(app: &AppHandle) -> Result<PathBuf, String> {
     let (voices, _) = scan_all_voices(app);
-    let manifest: Vec<serde_json::Value> = voices
-        .iter()
-        .map(|voice| {
-            serde_json::json!({
-                "id": voice.id,
-                "name": voice.name,
-                "ref_path": voice.ref_path,
-                "ref_text": voice.ref_text,
-                "tempo": voice.tempo,
-                "fingerprint": voice.fingerprint,
-            })
-        })
-        .collect();
+    let manifest: Vec<serde_json::Value> = voices.iter().map(voice_manifest_entry).collect();
     let path = tts_data_dir(app)?.join("voices-manifest.json");
     fs::write(
         &path,
@@ -1193,26 +1328,49 @@ fn running(child: &mut Option<Child>) -> bool {
         .is_some_and(|process| matches!(process.try_wait(), Ok(None)))
 }
 
-async fn ready() -> Result<bool, String> {
-    match speech_models(BASE.into(), None).await {
-        Ok(models)
-            if models
-                .iter()
-                .any(|id| id == "cosyvoice3" || id.starts_with("cosyvoice3-")) =>
-        {
-            Ok(true)
-        }
-        Err(error) if error == OFFLINE => Ok(false),
-        _ => Err("7861 端口已被占用或未提供 CosyVoice 3 服务。".into()),
+fn classify_models(models: &[String]) -> CosyServiceKind {
+    if models.iter().any(|id| id == "cosyvoice3") {
+        CosyServiceKind::Multi
+    } else if !models.is_empty() && models.iter().all(|id| id == "cosyvoice3-soft") {
+        CosyServiceKind::Legacy
+    } else {
+        CosyServiceKind::Foreign
+    }
+}
+
+async fn probe_service_at(base: &str) -> CosyServiceKind {
+    match speech_models(base, None).await {
+        Ok(models) => classify_models(&models),
+        Err(error) if error == OFFLINE => CosyServiceKind::Offline,
+        Err(_) => CosyServiceKind::Foreign,
+    }
+}
+
+fn service_status(kind: CosyServiceKind) -> CosyServiceStatus {
+    let (mode, message) = match kind {
+        CosyServiceKind::Multi => ("multi", "正在使用应用内多音色服务。"),
+        CosyServiceKind::Legacy => (
+            "legacy",
+            "检测到旧版单音色 try-soft-voice.py 服务，仅可使用 soft；停止旧服务后可启用多音色。",
+        ),
+        CosyServiceKind::Offline => ("offline", "语音服务未启动，试听或朗读时自动启动。"),
+        CosyServiceKind::Foreign => (
+            "foreign",
+            "7861 端口被其他服务占用，未提供 CosyVoice 3 模型或服务。",
+        ),
+    };
+    CosyServiceStatus {
+        mode: mode.into(),
+        message: message.into(),
     }
 }
 
 fn spawn_server(app: &AppHandle) -> Result<Child, String> {
     let model_dir =
-        resolve_model_dir(app).ok_or("未检测到 CosyVoice 3 模型，请先下载或选择模型文件夹。")?;
+        resolve_model_dir(app).ok_or("未检测到 CosyVoice 3 模型，请先下载模型权重。")?;
     let project_dir = resolve_project_dir(app);
     let python = find_python(app, project_dir.as_deref())
-        .ok_or("未检测到 mlx-audio-plus 工程的 Python 环境，请选择工程文件夹。")?;
+        .ok_or("未检测到 mlx-audio-plus 工程的 Python 环境，请选择工程。")?;
     let script =
         resource_tts_path(app, "cosy_server.py").ok_or("缺少内置语音服务脚本 cosy_server.py。")?;
     let manifest = write_voices_manifest(app)?;
@@ -1223,6 +1381,18 @@ fn spawn_server(app: &AppHandle) -> Result<Child, String> {
         PathBuf::from("/usr/local/bin"),
     ];
     paths.extend(std::env::split_paths(&path_env));
+
+    let log_file = tts_data_dir(app)
+        .ok()
+        .and_then(|dir| {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("cosy-server.log"))
+                .ok()
+        })
+        .map(Stdio::from)
+        .unwrap_or_else(Stdio::null);
 
     let mut command = Command::new(python);
     command
@@ -1239,11 +1409,11 @@ fn spawn_server(app: &AppHandle) -> Result<Child, String> {
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Some(project) = project_dir {
+        .stderr(log_file);
+    if let Some(project) = project_dir.as_ref() {
         command.current_dir(project);
     }
-    if let Some(cache) = find_tokenizer_cache(app, resolve_project_dir(app).as_deref()) {
+    if let Some(cache) = find_tokenizer_cache(app, project_dir.as_deref()) {
         command.arg("--tokenizer-cache").arg(cache);
     }
     command
@@ -1256,9 +1426,21 @@ pub async fn cosy_start(app: AppHandle, service: tauri::State<'_, Cosy>) -> Resu
     if !is_supported_arch() {
         return Err("MLX 仅支持 Apple Silicon 芯片。".into());
     }
-    if ready().await? {
-        let _ = write_voices_manifest(&app);
-        return Ok(());
+    match probe_service_at(BASE).await {
+        CosyServiceKind::Multi => {
+            let _ = write_voices_manifest(&app);
+            return Ok(());
+        }
+        CosyServiceKind::Legacy => {
+            let _ = write_voices_manifest(&app);
+            return Ok(());
+        }
+        CosyServiceKind::Foreign => {
+            return Err(
+                "7861 端口被其他服务占用，未提供 CosyVoice 3 模型或服务，请先停止该服务。".into(),
+            );
+        }
+        CosyServiceKind::Offline => {}
     }
     {
         let mut child = service.child.lock().map_err(|_| "语音服务忙")?;
@@ -1268,8 +1450,18 @@ pub async fn cosy_start(app: AppHandle, service: tauri::State<'_, Cosy>) -> Resu
     }
     for _ in 0..120 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        if ready().await? {
-            return Ok(());
+        match probe_service_at(BASE).await {
+            CosyServiceKind::Multi => return Ok(()),
+            CosyServiceKind::Legacy => {
+                return Err("检测到旧版单音色服务占用了 7861 端口，请先停止后重试。".into());
+            }
+            CosyServiceKind::Foreign => {
+                return Err(
+                    "7861 端口被其他服务占用，未提供 CosyVoice 3 模型或服务，请先停止该服务。"
+                        .into(),
+                );
+            }
+            CosyServiceKind::Offline => {}
         }
         if !running(&mut *service.child.lock().map_err(|_| "语音服务忙")?) {
             return Err("启动 CosyVoice 3 失败，请检查模型文件与本机 mlx-audio 环境。".into());
@@ -1287,6 +1479,11 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    fn write_voice_json(dir: &Path, value: serde_json::Value) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("voice.json"), serde_json::to_vec(&value).unwrap()).unwrap();
     }
 
     #[test]
@@ -1337,7 +1534,7 @@ mod tests {
         assert_eq!(voices.len(), 2);
         assert_eq!(voices["soft"].tempo, 1.15752);
         assert_eq!(voices["soft"].ref_text, SOFT_REF_TEXT);
-        assert!(!voices["grimm"].fingerprint.is_empty());
+        assert_eq!(voices["grimm"].fingerprint.len(), 64);
         let skipped_ids: Vec<&str> = skipped.iter().map(|entry| entry.id.as_str()).collect();
         assert!(skipped_ids.contains(&"story_e"));
         assert!(skipped_ids.contains(&"bad-json"));
@@ -1347,11 +1544,108 @@ mod tests {
     }
 
     #[test]
+    fn scan_rejects_traversal_absolute_paths_and_symlinks() {
+        let root = temp_root("traversal");
+        let outside = temp_root("outside");
+        let outside_ref = outside.join("outside.wav");
+        fs::write(&outside_ref, b"RIFFoutside").unwrap();
+
+        // Valid nested reference inside its own voice directory remains supported.
+        let good = root.join("good");
+        fs::create_dir_all(good.join("audio")).unwrap();
+        fs::write(good.join("audio/reference.wav"), b"RIFFgood").unwrap();
+        write_voice_json(
+            &good,
+            serde_json::json!({"voice":"good","ref":"audio/reference.wav","ref_text":"ok"}),
+        );
+
+        // Relative traversal with `..` is rejected.
+        let relative = root.join("relative");
+        fs::create_dir_all(&relative).unwrap();
+        write_voice_json(
+            &relative,
+            serde_json::json!({"voice":"relative","ref":"../../outside/outside.wav"}),
+        );
+        // Absolute path is rejected.
+        let absolute = root.join("absolute");
+        fs::create_dir_all(&absolute).unwrap();
+        write_voice_json(
+            &absolute,
+            serde_json::json!({"voice":"absolute","ref":outside_ref.to_string_lossy()}),
+        );
+        // Missing relative file is skipped.
+        let missing = root.join("missing");
+        fs::create_dir_all(&missing).unwrap();
+        write_voice_json(
+            &missing,
+            serde_json::json!({"voice":"missing","ref":"missing.wav"}),
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            // Symlinked reference inside a voice directory is rejected.
+            let symlink_ref = root.join("symlink-ref");
+            fs::create_dir_all(&symlink_ref).unwrap();
+            symlink(&outside_ref, symlink_ref.join("reference.wav")).unwrap();
+            write_voice_json(
+                &symlink_ref,
+                serde_json::json!({"voice":"symlink-ref","ref":"reference.wav"}),
+            );
+            // Symlinked voice directory is never followed.
+            let linked_target = outside.join("linked-voice");
+            fs::create_dir_all(&linked_target).unwrap();
+            fs::write(linked_target.join("reference.wav"), b"RIFFlinked").unwrap();
+            write_voice_json(
+                &linked_target,
+                serde_json::json!({"voice":"linked-dir","ref":"reference.wav"}),
+            );
+            symlink(&linked_target, root.join("link-to-dir")).unwrap();
+            // Legacy directory with symlinked explicit reference is rejected.
+            let legacy = root.join("legacy");
+            fs::create_dir_all(&legacy).unwrap();
+            symlink(&outside_ref, legacy.join("reference.wav")).unwrap();
+        }
+
+        let mut voices = HashMap::new();
+        let mut skipped = Vec::new();
+        scan_voice_dir(&root, "voices", &mut voices, &mut skipped);
+
+        assert!(voices.contains_key("good"));
+        assert_eq!(
+            voices["good"].ref_path,
+            good.join("audio/reference.wav").to_string_lossy()
+        );
+        for rejected in [
+            "relative",
+            "absolute",
+            "missing",
+            "symlink-ref",
+            "linked-dir",
+            "legacy",
+        ] {
+            assert!(
+                !voices.contains_key(rejected),
+                "unexpected voice {rejected}"
+            );
+        }
+        assert_eq!(voices.len(), 1);
+        let skipped_ids: Vec<&str> = skipped.iter().map(|entry| entry.id.as_str()).collect();
+        assert!(skipped_ids.contains(&"relative"));
+        assert!(skipped_ids.contains(&"absolute"));
+        assert!(skipped_ids.contains(&"symlink-ref"));
+
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
     fn fingerprint_tracks_reference_content_and_parameters() {
         let root = temp_root("fingerprint");
         let ref_path = root.join("reference.wav");
         fs::write(&ref_path, b"RIFFfirst").unwrap();
         let first = file_fingerprint(&ref_path, "text", 1.0);
+        assert_eq!(first.len(), 64);
         assert_eq!(first, file_fingerprint(&ref_path, "text", 1.0));
         assert_ne!(first, file_fingerprint(&ref_path, "other", 1.0));
         assert_ne!(first, file_fingerprint(&ref_path, "text", 1.16));
@@ -1368,21 +1662,7 @@ mod tests {
         assert!(!is_valid_model_dir(&dir));
         fs::write(dir.join("model.safetensors"), b"123").unwrap();
         assert!(is_valid_model_dir(&dir));
-        assert!(model_dir_in_or_below(&dir).is_some());
         assert!(!is_project_root(&dir));
-
-        let nested = dir.join("parent");
-        fs::create_dir_all(nested.join(MODEL_DIR_NAME)).unwrap();
-        fs::write(nested.join(MODEL_DIR_NAME).join("config.json"), b"{}").unwrap();
-        fs::write(
-            nested.join(MODEL_DIR_NAME).join("model.safetensors"),
-            b"123",
-        )
-        .unwrap();
-        assert_eq!(
-            model_dir_in_or_below(&nested).unwrap(),
-            nested.join(MODEL_DIR_NAME)
-        );
 
         let project = temp_root("project");
         assert!(!is_project_root(&project));
@@ -1427,6 +1707,121 @@ mod tests {
     }
 
     #[test]
+    fn import_requires_pending_picker_path_and_real_directories() {
+        let root = temp_root("pending");
+        let chosen = root.join("chosen.wav");
+        let other = root.join("other.wav");
+        fs::write(&chosen, b"RIFFchosen").unwrap();
+        fs::write(&other, b"RIFFother").unwrap();
+        let canonical = chosen.canonicalize().unwrap();
+        assert_eq!(
+            validate_pending_import(Some(canonical.clone()), canonical.to_str().unwrap()).unwrap(),
+            canonical
+        );
+        assert!(validate_pending_import(None, canonical.to_str().unwrap()).is_err());
+        assert!(validate_pending_import(Some(canonical), other.to_str().unwrap()).is_err());
+        assert!(validate_pending_import(Some(root.clone()), "/definitely/missing").is_err());
+
+        #[cfg(unix)]
+        {
+            let real_dir = root.join("real");
+            fs::create_dir_all(&real_dir).unwrap();
+            assert!(ensure_real_dir(&real_dir).is_ok());
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&real_dir, &link).unwrap();
+            assert!(ensure_real_dir(&link).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn classifies_legacy_and_foreign_services_and_probes_over_http() {
+        assert_eq!(classify_models(&[]), CosyServiceKind::Foreign);
+        assert_eq!(
+            classify_models(&["cosyvoice3".into(), "cosyvoice3-soft".into()]),
+            CosyServiceKind::Multi
+        );
+        assert_eq!(
+            classify_models(&["cosyvoice3-soft".into()]),
+            CosyServiceKind::Legacy
+        );
+        assert_eq!(
+            classify_models(&["cosyvoice3-grimm".into()]),
+            CosyServiceKind::Foreign
+        );
+        assert_eq!(service_status(CosyServiceKind::Legacy).mode, "legacy");
+
+        fn spawn_model_server(body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buffer = [0u8; 4096];
+                    let _ = stream.read(&mut buffer);
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+            });
+            (format!("http://127.0.0.1:{port}/v1"), handle)
+        }
+
+        let (legacy_base, legacy_handle) =
+            spawn_model_server(r#"{"object":"list","data":[{"id":"cosyvoice3-soft"}]}"#);
+        let kind = tauri::async_runtime::block_on(probe_service_at(&legacy_base));
+        legacy_handle.join().unwrap();
+        assert_eq!(kind, CosyServiceKind::Legacy);
+
+        let (multi_base, multi_handle) = spawn_model_server(
+            r#"{"object":"list","data":[{"id":"cosyvoice3"},{"id":"cosyvoice3-soft"}]}"#,
+        );
+        let kind = tauri::async_runtime::block_on(probe_service_at(&multi_base));
+        multi_handle.join().unwrap();
+        assert_eq!(kind, CosyServiceKind::Multi);
+
+        let (foreign_base, foreign_handle) =
+            spawn_model_server(r#"{"object":"list","data":[{"id":"other-service"}]}"#);
+        let kind = tauri::async_runtime::block_on(probe_service_at(&foreign_base));
+        foreign_handle.join().unwrap();
+        assert_eq!(kind, CosyServiceKind::Foreign);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let kind = tauri::async_runtime::block_on(probe_service_at(&format!(
+            "http://127.0.0.1:{free_port}/v1"
+        )));
+        assert_eq!(kind, CosyServiceKind::Offline);
+    }
+
+    #[test]
+    fn manifest_entry_carries_confined_reference_directory() {
+        let root = temp_root("manifest");
+        let dir = root.join("voice");
+        fs::create_dir_all(&dir).unwrap();
+        let ref_path = dir.join("reference.wav");
+        fs::write(&ref_path, b"RIFFdemo").unwrap();
+        let voice = CosyVoiceInfo {
+            id: "demo".into(),
+            name: "Demo".into(),
+            mode: "Zero-Shot".into(),
+            source: "runtime/demo/voice.json".into(),
+            ref_path: ref_path.to_string_lossy().into_owned(),
+            ref_text: "text".into(),
+            tempo: 1.0,
+            fingerprint: "f".repeat(64),
+        };
+        let entry = voice_manifest_entry(&voice);
+        assert_eq!(entry["ref_dir"], dir.to_string_lossy().as_ref());
+        assert_eq!(entry["ref_path"], ref_path.to_string_lossy().as_ref());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn bundled_manifest_is_well_formed() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/tts/cosyvoice3-manifest.json");
@@ -1453,7 +1848,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let root = std::env::var_os("MLX_AUDIO_PROJECT").expect("provide a local project");
             assert!(is_project_root(Path::new(&root)));
-            assert!(ready().await.is_ok());
+            assert_ne!(probe_service_at(BASE).await, CosyServiceKind::Offline);
             let dir = std::env::temp_dir().join(format!("cosy-check-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir(&dir).unwrap();
@@ -1465,11 +1860,11 @@ mod tests {
                     base: BASE.into(),
                     model: "cosyvoice3".into(),
                     voice: "soft".into(),
-                    api_key: String::new(),
                     revision: String::new(),
                 },
                 "你好，欢迎使用本地听书。".into(),
                 true,
+                None,
             )
             .await
             .unwrap();
@@ -1478,5 +1873,12 @@ mod tests {
             assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
             fs::remove_dir_all(dir).unwrap();
         });
+    }
+
+    #[test]
+    #[ignore = "requires the original outputs/try-soft-voice.py --serve on 127.0.0.1:7861"]
+    fn live_legacy_service_is_classified_legacy() {
+        let kind = tauri::async_runtime::block_on(probe_service_at(BASE));
+        assert_eq!(kind, CosyServiceKind::Legacy);
     }
 }

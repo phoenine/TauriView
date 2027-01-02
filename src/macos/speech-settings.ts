@@ -6,19 +6,24 @@ import {
   COSY_LEGACY_MODEL,
   SPEED_VALUES,
   TTS_PREFIX,
+  apiKeyHint,
   baseHint,
   buildSpeechProfile,
   cacheDescription,
   cosyViewState,
   downloadStats,
   formatSpeedLabel,
-  loadApiKey,
+  loadApiKeyStatus,
   previewDisabled,
   readTtsConfig,
   resolveCustomProbe,
   sanitizeEngine,
   saveApiKey,
   validateEndpoint,
+  visibleCosyVoices,
+  type ApiKeyStatus,
+  type CosyServiceMode,
+  type CosyServiceStatus,
   type CosyStatus,
   type CustomConnState,
   type Engine,
@@ -27,6 +32,8 @@ import {
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const prefix = TTS_PREFIX;
+const LEGACY_SERVICE_MESSAGE =
+  "检测到旧版单音色 try-soft-voice.py 服务，仅可使用 soft；停止旧服务后可启用多音色。";
 
 async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!("__TAURI_INTERNALS__" in window)) throw new Error("请在桌面应用中使用语音服务。");
@@ -74,8 +81,9 @@ export function speechSettings(stop: () => void, preview: () => void) {
   let pollTimer: number | null = null;
   let cosyModelId = COSY_DEFAULT_MODEL;
   let keyDirty = false;
-  let lastPersistedKey = "";
   let cacheBytes = 0;
+  let keyStatus: ApiKeyStatus = { configured: false, storage: "none" };
+  let cosyService: CosyServiceStatus = { mode: "unknown", message: "" };
 
   let cosyState: CosyStatus = {
     supported: true,
@@ -93,8 +101,8 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
   const system = () => engine.value === "system";
   const cosy = () => engine.value === "cosy";
+  const effectiveCosyVoices = () => visibleCosyVoices(cosyState.voices, cosyService.mode);
 
-  // Speed options mirror the prototype while keeping the shared player select in sync.
   rate.replaceChildren(
     ...SPEED_VALUES.map((value) => new Option(formatSpeedLabel(value), value)),
   );
@@ -106,8 +114,6 @@ export function speechSettings(stop: () => void, preview: () => void) {
   persist.setAttribute("aria-pressed", String(persistChecked));
   rate.value = speed.value = config.speed || "1";
   base.value = config.base;
-  apiKey.value = config.apiKeyFallback;
-  lastPersistedKey = config.apiKeyFallback.trim();
   model.value = config.model;
   voice.value = config.voice;
 
@@ -128,20 +134,22 @@ export function speechSettings(stop: () => void, preview: () => void) {
   };
 
   function selectedCosyVoice() {
-    return cosyState.voices.find((item) => item.id === cosyVoice.value) ?? cosyState.voices[0];
+    const list = effectiveCosyVoices();
+    return list.find((item) => item.id === cosyVoice.value) ?? list[0];
   }
 
   function profile() {
+    const selected = selectedCosyVoice();
     return buildSpeechProfile({
       engine: engine.value as Engine,
+      serviceMode: cosyService.mode,
       cosyModel: cosyModelId,
-      cosyVoice: selectedCosyVoice()?.id || saved("cosyVoice") || "",
-      cosyRevision: selectedCosyVoice()?.fingerprint || saved("revision") || "",
+      cosyVoice: selected?.id || saved("cosyVoice") || "",
+      cosyRevision: selected?.fingerprint || saved("revision") || "",
       custom: {
         base: base.value,
         model: model.value,
         voice: voice.value,
-        apiKey: apiKey.value,
       },
     });
   }
@@ -164,25 +172,56 @@ export function speechSettings(stop: () => void, preview: () => void) {
     report(message, error);
   }
 
-  function defaultStatus(): string {
-    if (system()) return "用一段短句试听当前声音。";
+  function defaultStatus(): { message: string; error: boolean } {
+    if (system()) return { message: "用一段短句试听当前声音。", error: false };
     if (cosy()) {
-      if (!cosyState.supported) return "当前芯片不支持 CosyVoice 3。";
+      if (!cosyState.supported) return { message: "当前芯片不支持 CosyVoice 3。", error: false };
       if (cosyState.download.status === "downloading") {
-        return cosyState.download.phase || "正在下载 CosyVoice 3 模型…";
+        return {
+          message: cosyState.download.phase || "正在下载 CosyVoice 3 模型…",
+          error: false,
+        };
       }
-      return cosyState.ready && cosyState.voices.length
-        ? `已就绪 · ${selectedCosyVoice()?.name ?? ""}`
-        : "下载或选择 CosyVoice 3 模型后即可试听。";
+      if (!cosyState.ready) {
+        const view = cosyViewState(cosyState);
+        if (view === "missing-project") {
+          return { message: "选择本机 mlx-audio-plus 工程即可启用。", error: false };
+        }
+        if (view === "missing-model") {
+          return { message: "下载模型权重后即可使用。", error: false };
+        }
+        if (view === "download-error") {
+          return { message: cosyState.download.error || "下载中断，已保留断点。", error: true };
+        }
+        return { message: "选择本机 mlx-audio-plus 工程，或先下载模型权重。", error: false };
+      }
+      if (cosyService.mode === "legacy") {
+        return { message: cosyService.message || LEGACY_SERVICE_MESSAGE, error: false };
+      }
+      if (cosyService.mode === "foreign") {
+        return { message: cosyService.message || "7861 端口被其他服务占用。", error: true };
+      }
+      if (cosyService.mode === "offline") {
+        return { message: `已就绪 · ${selectedCosyVoice()?.name ?? ""}`, error: false };
+      }
+      return { message: `已就绪 · ${selectedCosyVoice()?.name ?? ""}`, error: false };
     }
     if (customConn === "error" || customConn === "invalid") {
-      return customConnMsg || "服务未连接。";
+      return { message: customConnMsg || "服务未连接。", error: true };
     }
-    return "可检测连接或直接试听。";
+    return { message: "可检测连接或直接试听。", error: false };
   }
 
   function syncStatusDefault() {
-    if (!previewing) report(defaultStatus(), false);
+    if (previewing) return;
+    const next = defaultStatus();
+    report(next.message, next.error);
+  }
+
+  function updateKeyHint() {
+    const hint = $("macSpeechKeyHint");
+    hint.textContent = apiKeyHint(keyStatus);
+    hint.className = "sp-desc" + (keyStatus.storage === "fallback" ? " is-warn" : "");
   }
 
   function stopDownloadPoll() {
@@ -239,7 +278,8 @@ export function speechSettings(stop: () => void, preview: () => void) {
       engine: engine.value as Engine,
       previewing,
       cosyReady: cosyState.ready,
-      cosyVoices: cosyState.voices.length,
+      cosyVoices: effectiveCosyVoices().length,
+      cosyServiceMode: cosyService.mode,
       customCheck: validateEndpoint(base.value),
       customModel: model.value,
       customVoice: voice.value,
@@ -256,7 +296,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
     const ready = view === "ready";
     $("macCosySetupRow").hidden = ready;
     $("macCosyVoiceRow").hidden = !ready;
-    $("macCosyModelRow").hidden = !ready;
+    $("macCosyProjectRow").hidden = !ready;
 
     if (!ready) {
       const row = $("macCosySetupRow");
@@ -295,58 +335,77 @@ export function speechSettings(stop: () => void, preview: () => void) {
             <div class="sp-desc"></div>
           </div>
           <div class="mac-speech-actions">
-            <button class="sp-btn" type="button" id="macPickModelFolder">选择模型文件夹…</button>
+            <button class="sp-btn" type="button" id="macPickProject">选择工程…</button>
             <button class="sp-btn primary" type="button" id="macRetryDownload">重试</button>
           </div>
         `;
-        row.querySelector(".sp-desc")!.textContent = download.error || "下载中断，已保留断点。";
-        $("macPickModelFolder").onclick = () => void selectModelFolder();
+        row.querySelector(".sp-desc")!.textContent = download.error || "连接超时，已保留断点。";
+        $("macPickProject").onclick = () => void selectProject();
         $("macRetryDownload").onclick = () => void startDownload();
-      } else if (view === "missing-env") {
+      } else if (view === "missing-model") {
         row.innerHTML = `
           <div class="sp-text">
-            <div class="sp-label">未检测到 CosyVoice 3 工程</div>
-            <div class="sp-desc">选择已有的 mlx-audio-plus 工程文件夹。</div>
+            <div class="sp-label">缺少 CosyVoice 3 模型权重</div>
+            <div class="sp-desc">模型与分词器约 2.2 GB，下载后离线使用。</div>
           </div>
           <div class="mac-speech-actions">
-            <button class="sp-btn primary" type="button" id="macPickProjectFolder">选择工程文件夹…</button>
-          </div>
-        `;
-        $("macPickProjectFolder").onclick = () => void selectModelFolder();
-      } else {
-        row.innerHTML = `
-          <div class="sp-text">
-            <div class="sp-label">未检测到 CosyVoice 3 模型</div>
-            <div class="sp-desc">下载模型，或选择已有的模型文件夹。</div>
-          </div>
-          <div class="mac-speech-actions">
-            <button class="sp-btn" type="button" id="macPickModelFolder">选择模型文件夹…</button>
+            <button class="sp-btn" type="button" id="macPickProject">更换工程</button>
             <button class="sp-btn primary" type="button" id="macStartModelDl">下载模型</button>
           </div>
         `;
-        $("macPickModelFolder").onclick = () => void selectModelFolder();
+        $("macPickProject").onclick = () => void selectProject();
+        $("macStartModelDl").onclick = () => void startDownload();
+      } else if (view === "missing-project") {
+        row.innerHTML = `
+          <div class="sp-text">
+            <div class="sp-label">已检测到 CosyVoice 3 模型</div>
+            <div class="sp-desc">选择本机 mlx-audio-plus 工程即可启用。</div>
+          </div>
+          <div class="mac-speech-actions">
+            <button class="sp-btn primary" type="button" id="macPickProject">选择工程…</button>
+          </div>
+        `;
+        $("macPickProject").onclick = () => void selectProject();
+      } else {
+        row.innerHTML = `
+          <div class="sp-text">
+            <div class="sp-label">尚未配置 CosyVoice 3</div>
+            <div class="sp-desc">选择本机 mlx-audio-plus 工程，或先下载模型权重。</div>
+          </div>
+          <div class="mac-speech-actions">
+            <button class="sp-btn" type="button" id="macStartModelDl">下载模型</button>
+            <button class="sp-btn primary" type="button" id="macPickProject">选择工程…</button>
+          </div>
+        `;
+        $("macPickProject").onclick = () => void selectProject();
         $("macStartModelDl").onclick = () => void startDownload();
       }
       return;
     }
 
+    const list = effectiveCosyVoices();
     cosyVoice.replaceChildren();
-    if (cosyState.voices.length === 0) {
+    if (list.length === 0) {
       cosyVoice.add(new Option("暂无可用音色", ""));
       cosyVoice.disabled = true;
       $("macCosyVoiceDesc").textContent = "未找到参考音色，可点击右侧导入。";
     } else {
       cosyVoice.disabled = false;
-      for (const item of cosyState.voices) cosyVoice.add(new Option(item.name, item.id));
-      const preferred = saved("cosyVoice");
-      cosyVoice.value = preferred && cosyState.voices.some((item) => item.id === preferred)
-        ? preferred
-        : cosyState.voices[0].id;
+      for (const item of list) cosyVoice.add(new Option(item.name, item.id));
+      if (cosyService.mode === "legacy") {
+        cosyVoice.value = "soft";
+      } else {
+        const preferred = saved("cosyVoice");
+        cosyVoice.value =
+          preferred && list.some((item) => item.id === preferred) ? preferred : list[0].id;
+      }
       $("macCosyVoiceDesc").textContent = selectedCosyVoice()?.mode || "";
     }
-    const modelDesc = $("macCosyModelDesc");
-    modelDesc.textContent = cosyState.model_dir || cosyState.project_dir || "";
-    modelDesc.title = modelDesc.textContent;
+    const projectDesc = $("macCosyProjectDesc");
+    projectDesc.textContent = cosyState.project_dir
+      ? `已授权按需启动 · ${cosyState.project_dir}`
+      : "";
+    projectDesc.title = cosyState.project_dir || "";
   }
 
   function renderCustomCard() {
@@ -375,7 +434,8 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
     const hint = $("macSpeechBaseHint");
     const baseInfo = baseHint(urlCheck, customConn === "error" ? customConnMsg : "");
-    hint.className = "sp-desc" + (baseInfo.kind === "error" ? " is-error" : baseInfo.kind === "warn" ? " is-warn" : "");
+    hint.className =
+      "sp-desc" + (baseInfo.kind === "error" ? " is-error" : baseInfo.kind === "warn" ? " is-warn" : "");
     if (baseInfo.kind === "default") {
       hint.innerHTML = "支持本机或云端 <code>/audio/speech</code> 接口。";
     } else {
@@ -440,7 +500,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
   function switchEngine(next: Engine) {
     stop();
-    persistKey();
+    void persistKey();
     engine.value = next;
     save("engine", next);
     showEngine();
@@ -456,13 +516,46 @@ export function speechSettings(stop: () => void, preview: () => void) {
     }
   }
 
+  async function refreshServiceProbe() {
+    if (!cosyState.ready) {
+      cosyService = { mode: "unknown", message: "" };
+      return;
+    }
+    const token = change;
+    const previousMode = cosyService.mode;
+    try {
+      const next = await native<CosyServiceStatus>("cosy_service_probe");
+      if (token !== change) return;
+      cosyService = {
+        mode: (next.mode || "unknown") as CosyServiceMode,
+        message: next.message || "",
+      };
+    } catch (e) {
+      if (token !== change) return;
+      cosyService = { mode: "foreign", message: String(e) };
+    }
+    renderCosyCard();
+    renderShared();
+    if (cosy() && !previewing) {
+      if (cosyService.mode === "legacy") report(cosyService.message || LEGACY_SERVICE_MESSAGE, false);
+      else if (cosyService.mode === "foreign") report(cosyService.message, true);
+      else if (previousMode === "legacy" || previousMode === "foreign") syncStatusDefault();
+    }
+  }
+
   function applyCosyStatus(next: CosyStatus) {
     cosyState = next;
     if (cosyState.download.status === "downloading") startDownloadPoll();
     else stopDownloadPoll();
+    if (!cosyState.ready) {
+      cosyService = { mode: "unknown", message: "" };
+    }
     renderCosyCard();
     renderShared();
     syncStatusDefault();
+    if (cosyState.ready && cosyState.download.status !== "downloading") {
+      void refreshServiceProbe();
+    }
   }
 
   async function fetchCosyStatus() {
@@ -475,25 +568,24 @@ export function speechSettings(stop: () => void, preview: () => void) {
     }
   }
 
-  async function selectModelFolder() {
+  async function selectProject() {
     stop();
     try {
-      const updated = await native<CosyStatus | null>("cosy_select_model_dir");
+      const updated = await native<CosyStatus | null>("cosy_select_project");
       if (!updated) return;
       applyCosyStatus(updated);
-      if (!previewing) report("已选择模型文件夹，可试听确认。");
+      if (!previewing) report("已关联 mlx-audio-plus 工程，可试听确认。");
     } catch (e) {
       report(String(e), true);
     }
   }
 
-  async function clearModelFolder() {
+  async function forgetProject() {
     stop();
     try {
-      const updated = await native<CosyStatus>("cosy_clear_model_dir");
-      $("macVoiceAuditSheet").hidden = true;
+      const updated = await native<CosyStatus>("cosy_forget");
       applyCosyStatus(updated);
-      report("已清除模型路径。");
+      if (!previewing) report("已取消工程授权。");
     } catch (e) {
       report(String(e), true);
     }
@@ -521,24 +613,33 @@ export function speechSettings(stop: () => void, preview: () => void) {
     }
   }
 
-  async function refreshApiKey() {
+  async function refreshApiKeyStatus() {
     if (keyDirty) return;
-    const loaded = await loadApiKey(localStorage, invokeNative);
+    const next = await loadApiKeyStatus(invokeNative);
     if (keyDirty) return;
-    apiKey.value = loaded.value;
-    lastPersistedKey = loaded.value.trim();
+    keyStatus = next;
+    updateKeyHint();
   }
 
-  function persistKey() {
+  async function persistKey() {
+    if (!keyDirty) return;
     const value = apiKey.value.trim();
-    if (value === lastPersistedKey) return;
-    lastPersistedKey = value;
-    void saveApiKey(localStorage, invokeNative, value).catch(() => {});
+    keyDirty = false;
+    const result = await saveApiKey(invokeNative, value);
+    if (result.ok) {
+      keyStatus = result.status;
+      updateKeyHint();
+      if (!keyDirty) apiKey.value = "";
+    } else {
+      keyDirty = true;
+      report(result.error || "无法保存 API Key。", true);
+    }
   }
 
   async function checkCustomService() {
     stop();
-    persistKey();
+    await persistKey();
+    if (keyDirty) return;
     const token = ++change;
     const urlCheck = validateEndpoint(base.value);
     if (!urlCheck.ok) {
@@ -558,11 +659,10 @@ export function speechSettings(stop: () => void, preview: () => void) {
     report("正在检测语音服务…");
 
     const baseUrl = urlCheck.normalized ?? base.value.trim();
-    const key = apiKey.value.trim() || null;
     try {
       const [modelsResult, voicesResult] = await Promise.allSettled([
-        native<string[]>("speech_models", { base: baseUrl, apiKey: key }),
-        native<SpeechVoice[]>("speech_voices", { base: baseUrl, apiKey: key }),
+        native<string[]>("speech_models", { base: baseUrl }),
+        native<SpeechVoice[]>("speech_voices", { base: baseUrl }),
       ]);
       if (token !== change) return;
       const outcome = resolveCustomProbe({
@@ -629,8 +729,9 @@ export function speechSettings(stop: () => void, preview: () => void) {
       source.textContent = item.source;
       left.append(name, source);
       const pill = document.createElement("span");
-      pill.className = "mac-pill is-ok";
-      pill.textContent = "可用";
+      const unavailable = cosyService.mode === "legacy" && item.id !== "soft";
+      pill.className = "mac-pill " + (unavailable ? "is-warn" : "is-ok");
+      pill.textContent = unavailable ? "旧服务占用" : "可用";
       row.append(left, pill);
       list.append(row);
     }
@@ -718,8 +819,8 @@ export function speechSettings(stop: () => void, preview: () => void) {
   }
 
   async function refreshSettings() {
-    persistKey();
-    void refreshApiKey();
+    void persistKey();
+    void refreshApiKeyStatus();
     if (system()) return;
     void cache();
     if (cosy()) await fetchCosyStatus();
@@ -731,6 +832,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
     showEngine();
   }
 
+  updateKeyHint();
   showEngine();
   if (isTauri) {
     void native<CosyStatus>("cosy_status")
@@ -743,17 +845,18 @@ export function speechSettings(stop: () => void, preview: () => void) {
         applyDefaultEngine(false);
       });
   }
-  void refreshApiKey();
+  void refreshApiKeyStatus();
 
   engine.onchange = () => switchEngine(engine.value as Engine);
   cosyVoice.onchange = () => {
     stop();
-    save("cosyVoice", cosyVoice.value);
+    if (cosyService.mode !== "legacy") save("cosyVoice", cosyVoice.value);
     const current = selectedCosyVoice();
     $("macCosyVoiceDesc").textContent = current?.mode || "";
     report(`已切换音色：${current?.name ?? cosyVoice.value}。`);
   };
-  $("macCosyChangeFolder").onclick = () => void selectModelFolder();
+  $("macCosyChangeProject").onclick = () => void selectProject();
+  $("macCosyForget").onclick = () => void forgetProject();
   $("macCosyAudit").onclick = () => openAuditSheet();
   $("macCosyImport").onclick = () => openImportSheet();
   $("macImportClose").onclick = $("macImportCancel").onclick = () => {
@@ -775,7 +878,6 @@ export function speechSettings(stop: () => void, preview: () => void) {
     await fetchCosyStatus();
     openAuditSheet();
   };
-  $("macAuditClearModel").onclick = () => void clearModelFolder();
 
   base.oninput = () => {
     stop();
@@ -811,7 +913,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
     ++change;
     report("设置已更新，可重新试听。");
   };
-  apiKey.onchange = () => persistKey();
+  apiKey.onchange = () => void persistKey();
 
   $("macModelToggle").onclick = (event) => {
     event.stopPropagation();
@@ -836,7 +938,6 @@ export function speechSettings(stop: () => void, preview: () => void) {
     void cache(true);
   };
   listen.onclick = () => {
-    persistKey();
     if (previewing) stop();
     else preview();
   };
@@ -844,7 +945,7 @@ export function speechSettings(stop: () => void, preview: () => void) {
   const observer = new MutationObserver(() => {
     if (pane.hidden || $("settingsView").hidden) {
       stopDownloadPoll();
-      persistKey();
+      void persistKey();
       if (previewing) stop();
     }
   });
@@ -854,6 +955,8 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
   async function generate(input: string, sample = false): Promise<ArrayBuffer> {
     const token = generation;
+    await persistKey();
+    if (keyDirty) throw new Error("API Key 保存失败，请重试。");
     const request = () => {
       const cfg = profile();
       return native<ArrayBuffer>("speech_wav", {
@@ -870,9 +973,16 @@ export function speechSettings(stop: () => void, preview: () => void) {
         await native("cosy_start");
         if (token !== generation) throw new Error("已切换语音设置");
         try {
-          const ids = await native<string[]>("speech_models", { base: COSY_BASE, apiKey: null });
-          if (ids.includes(COSY_DEFAULT_MODEL)) cosyModelId = COSY_DEFAULT_MODEL;
-          else if (ids.includes(COSY_LEGACY_MODEL)) cosyModelId = COSY_LEGACY_MODEL;
+          const ids = await native<string[]>("speech_models", { base: COSY_BASE });
+          if (ids.includes(COSY_DEFAULT_MODEL)) {
+            cosyModelId = COSY_DEFAULT_MODEL;
+            cosyService = { mode: "multi", message: "" };
+          } else if (ids.includes(COSY_LEGACY_MODEL)) {
+            cosyModelId = COSY_LEGACY_MODEL;
+            cosyService = { mode: "legacy", message: LEGACY_SERVICE_MESSAGE };
+            renderCosyCard();
+            renderShared();
+          }
         } catch {
           /* keep default model id */
         }
@@ -881,11 +991,17 @@ export function speechSettings(stop: () => void, preview: () => void) {
       if (
         cosy() &&
         token === generation &&
-        cosyModelId === COSY_DEFAULT_MODEL &&
         (message.includes("HTTP 422") || message.includes("HTTP 400"))
       ) {
-        // Compatibility with the original single-voice try-soft-voice.py service.
+        // Compatibility with the original single-voice try-soft-voice.py service:
+        // it accepts only model=cosyvoice3-soft and voice=soft.
         cosyModelId = COSY_LEGACY_MODEL;
+        if (cosyService.mode !== "legacy" || profile().voice !== "soft") {
+          cosyService = { mode: "legacy", message: LEGACY_SERVICE_MESSAGE };
+          renderCosyCard();
+          renderShared();
+          if (!previewing) report(LEGACY_SERVICE_MESSAGE, false);
+        }
         try {
           return await request();
         } catch (retryError) {

@@ -1,18 +1,21 @@
-// OpenAI-compatible TTS transport: loopback HTTP/HTTPS and remote HTTPS only.
+// OpenAI-compatible TTS transport: loopback HTTP/HTTPS and public remote HTTPS only.
 // No redirects, no credentials in URLs, no secrets persisted in cache keys.
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    net::{Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
     sync::Mutex,
     time::Duration,
 };
 use tauri::Manager;
+use url::Host;
 
 const MAX_AUDIO: usize = 16 * 1024 * 1024;
 const CACHE_LIMIT: u64 = 256 * 1024 * 1024;
+const MAX_PCM_SECONDS: u64 = 300;
 pub const OFFLINE: &str = "语音服务未连接，请确认服务已启动或检查网络。";
 
 #[derive(Default)]
@@ -23,8 +26,6 @@ pub struct Profile {
     pub base: String,
     pub model: String,
     pub voice: String,
-    #[serde(default, alias = "apiKey")]
-    pub api_key: String,
     #[serde(default)]
     pub revision: String,
 }
@@ -41,6 +42,72 @@ fn is_loopback_host(host: Option<&str>) -> bool {
     matches!(host, Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
+fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    matches!(octets[0], 0 | 10 | 127)
+        || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+        || (octets[0] == 169 && octets[1] == 254)
+        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
+        || (octets[0] == 192 && octets[1] == 168)
+        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
+        || (octets[0] == 198 && matches!(octets[1], 18 | 19))
+        || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+        || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113)
+        || octets[0] >= 224
+}
+
+fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return true;
+    }
+    let segments = ip.segments();
+    if segments[0] == 0
+        && segments[1] == 0
+        && segments[2] == 0
+        && segments[3] == 0
+        && segments[4] == 0
+        && segments[5] == 0xffff
+    {
+        let mapped = Ipv4Addr::new(
+            (segments[6] >> 8) as u8,
+            segments[6] as u8,
+            (segments[7] >> 8) as u8,
+            segments[7] as u8,
+        );
+        return is_forbidden_ipv4(mapped);
+    }
+    (segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80
+}
+
+fn validate_remote_host(url: &Url) -> Result<(), String> {
+    match url.host() {
+        Some(Host::Ipv4(ip)) if is_forbidden_ipv4(ip) => {
+            Err("云端服务请使用公网 https:// 地址，不能指向私网或链路本地地址。".into())
+        }
+        Some(Host::Ipv6(ip)) if is_forbidden_ipv6(ip) => {
+            Err("云端服务请使用公网 https:// 地址，不能指向私网或链路本地地址。".into())
+        }
+        Some(Host::Ipv4(_)) | Some(Host::Ipv6(_)) => Ok(()),
+        Some(Host::Domain(name)) => {
+            let lowered = name.trim_end_matches('.').to_ascii_lowercase();
+            if lowered == "localhost"
+                || lowered.ends_with(".localhost")
+                || lowered == "metadata"
+                || lowered == "metadata.google.internal"
+                || lowered == "instance-data"
+                || lowered.ends_with(".internal")
+                || !lowered.contains('.')
+            {
+                Err("云端服务请使用公网 https:// 地址，不能指向本机或元数据地址。".into())
+            } else {
+                Ok(())
+            }
+        }
+        None => Err("无效的语音服务地址。".into()),
+    }
+}
+
 pub fn endpoint(base: &str, path: &str) -> Result<(Url, bool), String> {
     let mut url =
         Url::parse(base.trim().trim_end_matches('/')).map_err(|_| "无效的语音服务地址。")?;
@@ -53,8 +120,11 @@ pub fn endpoint(base: &str, path: &str) -> Result<(Url, bool), String> {
     {
         return Err("地址格式不支持，不能包含凭据、查询参数或片段。".into());
     }
-    if !loopback && url.scheme() != "https" {
-        return Err("云端服务请使用 https:// 加密地址。".into());
+    if !loopback {
+        if url.scheme() != "https" {
+            return Err("云端服务请使用 https:// 加密地址。".into());
+        }
+        validate_remote_host(&url)?;
     }
     let prefix = url.path().trim_end_matches('/');
     if prefix.ends_with("/audio/speech") {
@@ -139,21 +209,17 @@ async fn read_raw(request: reqwest::RequestBuilder, limit: usize) -> Result<RawR
     })
 }
 
-async fn read(request: reqwest::RequestBuilder, limit: usize) -> Result<Vec<u8>, String> {
-    Ok(read_raw(request, limit).await?.bytes)
-}
-
-#[tauri::command]
-pub async fn speech_models(base: String, api_key: Option<String>) -> Result<Vec<String>, String> {
-    let (url, loopback) = endpoint(&base, "models")?;
+pub async fn speech_models(base: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
+    let (url, loopback) = endpoint(base, "models")?;
     let request = attach_auth(
         client(loopback)?
             .get(url)
             .timeout(Duration::from_secs(if loopback { 4 } else { 10 })),
-        api_key.as_deref(),
+        api_key,
     );
-    let bytes = read(request, 2 * 1024 * 1024).await?;
-    let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "模型列表格式错误")?;
+    let response = read_raw(request, 2 * 1024 * 1024).await?;
+    let data: serde_json::Value =
+        serde_json::from_slice(&response.bytes).map_err(|_| "模型列表格式错误")?;
     let ids = data["data"]
         .as_array()
         .ok_or("未返回模型列表")?
@@ -235,36 +301,23 @@ pub fn parse_voices_json(data: &serde_json::Value) -> Vec<SpeechVoice> {
     Vec::new()
 }
 
-#[tauri::command]
-pub async fn speech_voices(
-    base: String,
-    api_key: Option<String>,
-) -> Result<Vec<SpeechVoice>, String> {
-    let (v1, loopback) = endpoint(&base, "audio/voices")?;
-    let (v2, _) = endpoint(&base, "voices")?;
+pub async fn speech_voices(base: &str, api_key: Option<&str>) -> Result<Vec<SpeechVoice>, String> {
+    let (v1, loopback) = endpoint(base, "audio/voices")?;
+    let (v2, _) = endpoint(base, "voices")?;
     let mut candidates = vec![v1, v2];
     if loopback {
-        if let Ok((health, _)) = origin_path(&base, "/healthz") {
+        if let Ok((health, _)) = origin_path(base, "/healthz") {
             candidates.push(health);
         }
     }
     let http = client(loopback)?;
     let timeout = Duration::from_secs(if loopback { 4 } else { 8 });
     for url in candidates {
-        let request = attach_auth(http.get(url).timeout(timeout), api_key.as_deref());
-        let Ok(response) = request.send().await else {
+        let request = attach_auth(http.get(url).timeout(timeout), api_key);
+        let Ok(response) = read_raw(request, 2 * 1024 * 1024).await else {
             continue;
         };
-        if !response.status().is_success() {
-            continue;
-        }
-        let Ok(bytes) = response.bytes().await else {
-            continue;
-        };
-        if bytes.len() > 2 * 1024 * 1024 {
-            continue;
-        }
-        if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&response.bytes) {
             let voices = parse_voices_json(&json);
             if !voices.is_empty() {
                 return Ok(voices);
@@ -357,10 +410,10 @@ fn supported_audio(data: &[u8]) -> bool {
     wav(data) || (data.len() >= 128 && (mp3(data) || ogg(data) || flac(data) || mp4(data)))
 }
 
-/// Wrap headerless PCM16LE mono audio into a playable WAV container.
+/// Wrap headerless PCM16LE audio into a playable WAV container.
 pub fn wrap_pcm_wav(pcm: &[u8], sample_rate: u32, channels: u16, bits: u16) -> Vec<u8> {
     let bytes_per_sample = (bits / 8).max(1) as usize;
-    let block_align = channels.max(1) as u16 * bytes_per_sample as u16;
+    let block_align = (channels.max(1) as usize * bytes_per_sample) as u16;
     let usable = pcm.len() - (pcm.len() % block_align.max(1) as usize);
     let data = &pcm[..usable];
     let mut out = Vec::with_capacity(44 + data.len());
@@ -395,30 +448,28 @@ fn header_param(content_type: &str, names: &[&str]) -> Option<u32> {
     None
 }
 
-fn looks_like_pcm(bytes: &[u8], content_type: Option<&str>) -> bool {
-    if bytes.len() < 2 || bytes.len() % 2 != 0 {
-        return false;
+/// Only explicit PCM/L16/RAW content types are wrapped, and only PCM16LE is supported.
+fn pcm_format(content_type: Option<&str>) -> Option<(u32, u16)> {
+    let ct = content_type?.to_ascii_lowercase();
+    if !(ct.contains("pcm") || ct.contains("l16") || ct.contains("raw")) {
+        return None;
     }
-    if bytes.starts_with(b"<") || bytes.starts_with(b"{") || bytes.starts_with(b"[") {
-        return false;
+    let bits = header_param(&ct, &["bits", "bit-depth"]).unwrap_or(16);
+    if bits != 16 {
+        return None;
     }
-    let Some(ct) = content_type else {
-        return true;
-    };
-    if ct.contains("pcm") || ct.contains("l16") || ct.contains("raw") {
-        return true;
+    let channels = header_param(&ct, &["channels", "channel"]).unwrap_or(1);
+    if !(1..=2).contains(&channels) {
+        return None;
     }
-    if ct.starts_with("audio/") {
-        return !(ct.contains("wav")
-            || ct.contains("mpeg")
-            || ct.contains("ogg")
-            || ct.contains("flac")
-            || ct.contains("mp4"));
+    let rate = header_param(&ct, &["rate", "sample-rate", "samplerate"]).unwrap_or(24000);
+    if !(8000..=192000).contains(&rate) {
+        return None;
     }
-    ct.contains("octet-stream")
+    Some((rate, channels as u16))
 }
 
-/// Accept WAV, MP3, OGG, FLAC, MP4/M4A, and headerless PCM16 (wrapped as WAV).
+/// Accept WAV, MP3, OGG, FLAC, MP4/M4A, and explicitly typed PCM16 (wrapped as WAV).
 pub fn normalize_audio(bytes: &[u8], content_type: Option<&str>) -> Result<Vec<u8>, String> {
     if bytes.is_empty() {
         return Err("语音服务未返回音频数据。".into());
@@ -426,21 +477,16 @@ pub fn normalize_audio(bytes: &[u8], content_type: Option<&str>) -> Result<Vec<u
     if wav(bytes) || supported_audio(bytes) {
         return Ok(bytes.to_vec());
     }
-    if looks_like_pcm(bytes, content_type) {
-        let ct = content_type.unwrap_or("");
-        let rate = header_param(ct, &["rate", "sample-rate", "samplerate"]).unwrap_or(24000);
-        let channels = header_param(ct, &["channels", "channel"])
-            .unwrap_or(1)
-            .clamp(1, 2) as u16;
-        let bits = header_param(ct, &["bits", "bit-depth"])
-            .unwrap_or(16)
-            .clamp(8, 32) as u16;
-        return Ok(wrap_pcm_wav(
-            bytes,
-            rate.clamp(8000, 192000),
-            channels,
-            bits,
-        ));
+    if let Some((rate, channels)) = pcm_format(content_type) {
+        let frame_bytes = channels as usize * 2;
+        if bytes.len() < frame_bytes || bytes.len() % frame_bytes != 0 {
+            return Err("PCM 音频长度与格式不匹配。".into());
+        }
+        let frames = (bytes.len() / frame_bytes) as u64;
+        if frames > rate as u64 * MAX_PCM_SECONDS {
+            return Err("PCM 音频时长超出限制。".into());
+        }
+        return Ok(wrap_pcm_wav(bytes, rate, channels, 16));
     }
     Err("未返回有效的音频数据，请检查语音服务。".into())
 }
@@ -452,12 +498,14 @@ pub fn cache_key(url: &Url, revision: &str, body: &serde_json::Value) -> String 
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn generate(
     dir: &Path,
     cache: &SpeechCache,
     profile: Profile,
     input: String,
     persist: bool,
+    api_key: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let (url, loopback) = endpoint(&profile.base, "audio/speech")?;
     if input.trim().is_empty()
@@ -492,10 +540,7 @@ pub async fn generate(
         }
         *generation
     };
-    let req = attach_auth(
-        client(loopback)?.post(url).json(&body),
-        Some(profile.api_key.as_str()),
-    );
+    let req = attach_auth(client(loopback)?.post(url).json(&body), api_key);
     let response = read_raw(req, MAX_AUDIO).await?;
     let bytes = normalize_audio(&response.bytes, response.content_type.as_deref())?;
     if bytes.len() > MAX_AUDIO {
@@ -521,15 +566,15 @@ pub async fn generate(
     Ok(bytes)
 }
 
-#[tauri::command]
-pub async fn speech_wav(
-    app: tauri::AppHandle,
-    cache: tauri::State<'_, SpeechCache>,
+pub async fn synthesize_wav(
+    app: &tauri::AppHandle,
+    cache: &SpeechCache,
     profile: Profile,
     input: String,
     persist: bool,
+    api_key: Option<&str>,
 ) -> Result<tauri::ipc::Response, String> {
-    generate(&directory(&app)?, &cache, profile, input, persist)
+    generate(&directory(app)?, cache, profile, input, persist, api_key)
         .await
         .map(tauri::ipc::Response::new)
 }
@@ -539,13 +584,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_loopback_and_cloud_https_endpoints() {
+    fn validates_loopback_and_public_https_endpoints() {
         for addr in [
             "http://127.0.0.1:7861/v1/",
             "http://localhost:9000/v1",
             "http://[::1]:8001/v1",
             "https://api.openai.com/v1",
             "https://tts.example.com/custom/v1/",
+            "https://8.8.8.8/v1",
         ] {
             let (url, loopback) = endpoint(addr, "audio/speech").unwrap();
             assert!(url.path().ends_with("/audio/speech"));
@@ -558,13 +604,31 @@ mod tests {
             "http://localhost.example.com/v1",
             "http://127.0.0.1@host",
             "http://user@localhost",
+            "https://127.0.0.1@host",
             "file:///tmp",
             "http://localhost?key",
             "http://localhost/v1/audio/speech",
             "https://example.com/v1?x=1",
+            // SSRF protections: private, link-local, metadata and local domains.
+            "https://10.0.0.1/v1",
+            "https://172.16.0.1/v1",
+            "https://192.168.1.10/v1",
+            "https://169.254.169.254/latest",
+            "https://100.64.0.1/v1",
+            "https://0.0.0.0/v1",
+            "https://224.0.0.1/v1",
+            "https://[fc00::1]/v1",
+            "https://[fe80::1]/v1",
+            "https://[::ffff:192.168.1.1]/v1",
+            "https://localhost./v1",
+            "https://metadata.google.internal/computeMetadata/v1",
+            "https://instance-data/latest",
+            "https://tts/v1",
         ] {
             assert!(endpoint(addr, "models").is_err(), "should reject {addr}");
         }
+        let loopback_ipv6 = endpoint("https://[::1]:9000/v1", "models");
+        assert!(loopback_ipv6.is_ok());
         assert!(!wav(b"RIFF"));
         assert!(!wav(&[0; 100]));
     }
@@ -601,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_wav_mp3_and_wraps_raw_pcm() {
+    fn accepts_wav_mp3_and_only_explicitly_typed_pcm16() {
         let wav_bytes = wrap_pcm_wav(&[0u8; 8], 24000, 1, 16);
         assert!(wav(&wav_bytes));
         assert_eq!(normalize_audio(&wav_bytes, None).unwrap(), wav_bytes);
@@ -619,7 +683,20 @@ mod tests {
             16000
         );
         assert_eq!(wrapped.len(), 44 + 8);
-        assert_eq!(normalize_audio(&pcm, None).unwrap().len(), 44 + 8);
+        let l16 = normalize_audio(&pcm, Some("audio/L16; rate=24000; channels=2")).unwrap();
+        assert_eq!(l16.len(), 44 + 8);
+
+        // Missing or ambiguous Content-Type must not be treated as raw PCM.
+        assert!(normalize_audio(&pcm, None).is_err());
+        assert!(normalize_audio(&pcm, Some("application/octet-stream")).is_err());
+        assert!(normalize_audio(&pcm, Some("audio/pcm; bits=24")).is_err());
+        assert!(normalize_audio(&pcm, Some("audio/pcm; channels=3")).is_err());
+        assert!(normalize_audio(&pcm, Some("audio/pcm; rate=4000")).is_err());
+        // Stereo PCM16 requires 4-byte frames.
+        assert!(normalize_audio(&vec![0u8; 6], Some("audio/pcm; channels=2")).is_err());
+        // PCM duration ceiling: 300 seconds at 8 kHz mono PCM16 = 4.8 MB.
+        let too_long = vec![0u8; 8000 * 2 * (MAX_PCM_SECONDS as usize + 1)];
+        assert!(normalize_audio(&too_long, Some("audio/pcm; rate=8000")).is_err());
 
         assert!(normalize_audio(b"{}", Some("application/json")).is_err());
         assert!(normalize_audio(b"<html>error</html>", Some("text/html")).is_err());
@@ -641,7 +718,7 @@ mod tests {
     fn eviction_leaves_unrelated_files() {
         let dir = std::env::temp_dir().join(format!("speech-cache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         for file in ["a".repeat(64), "b".repeat(64), "unrelated".into()] {
             fs::write(dir.join(format!("{file}.wav")), b"123").unwrap();
         }
