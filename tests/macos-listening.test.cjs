@@ -280,6 +280,78 @@ test("API Key status never reads the secret back and reports Keychain/fallback s
   assert.equal(calls.at(-1).command, "speech_api_key_delete");
 });
 
+test("legacy localStorage API Key is migrated and removed regardless of outcome", async () => {
+  const legacyKey = "tauriview.mac.tts.apiKey";
+
+  const storage = memoryStorage({ [legacyKey]: " sk-legacy " });
+  const calls = [];
+  const migrated = await config.migrateLegacyApiKey(
+    storage,
+    async (command, args) => {
+      calls.push({ command, args });
+      if (command === "speech_api_key_set") return { configured: true, storage: "keychain" };
+      throw new Error("unexpected " + command);
+    },
+    { configured: false, storage: "none" },
+  );
+  assert.equal(migrated.hadLegacy, true);
+  assert.equal(migrated.migrated, true);
+  assert.deepEqual(migrated.status, { configured: true, storage: "keychain" });
+  assert.equal(migrated.error, undefined);
+  assert.equal(storage.data.has(legacyKey), false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, "speech_api_key_set");
+  assert.equal(calls[0].args.value, "sk-legacy");
+
+  // Existing configured key must not be overwritten, but legacy plaintext is removed.
+  const existingStorage = memoryStorage({ [legacyKey]: "sk-stale" });
+  const existingCalls = [];
+  const kept = await config.migrateLegacyApiKey(
+    existingStorage,
+    async (command) => {
+      existingCalls.push(command);
+      throw new Error("unexpected " + command);
+    },
+    { configured: true, storage: "keychain" },
+  );
+  assert.equal(kept.hadLegacy, true);
+  assert.equal(kept.migrated, false);
+  assert.deepEqual(kept.status, { configured: true, storage: "keychain" });
+  assert.equal(existingStorage.data.has(legacyKey), false);
+  assert.deepEqual(existingCalls, []);
+
+  // Migration failure still deletes the old renderer-readable key.
+  const failedStorage = memoryStorage({ [legacyKey]: "sk-legacy" });
+  const failed = await config.migrateLegacyApiKey(
+    failedStorage,
+    async () => {
+      throw new Error("storage denied");
+    },
+    { configured: false, storage: "none" },
+  );
+  assert.equal(failed.hadLegacy, true);
+  assert.equal(failed.migrated, false);
+  assert.match(failed.error, /storage denied/);
+  assert.deepEqual(failed.status, { configured: false, storage: "none" });
+  assert.equal(failedStorage.data.has(legacyKey), false);
+
+  // Nothing to migrate: no write calls; stale empty key is still cleaned.
+  const emptyStorage = memoryStorage({ [legacyKey]: "   " });
+  const empty = await config.migrateLegacyApiKey(
+    emptyStorage,
+    async () => {
+      throw new Error("should not be called");
+    },
+    { configured: true, storage: "fallback" },
+  );
+  assert.deepEqual(empty, {
+    hadLegacy: false,
+    migrated: false,
+    status: { configured: true, storage: "fallback" },
+  });
+  assert.equal(emptyStorage.data.has(legacyKey), false);
+});
+
 test("CosyVoice status states, progress/cache text and speech profiles are deterministic", () => {
   assert.equal(config.cosyViewState(cosyStatus({ supported: false })), "intel");
   assert.equal(

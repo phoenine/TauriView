@@ -38,6 +38,10 @@ let harness = Harness()
 let config = WKWebViewConfiguration()
 // Wry enables playback without another gesture after asynchronous synthesis.
 config.mediaTypesRequiringUserActionForPlayback = []
+if #available(macOS 14.0, *) {
+    // Headless test runs can mark the web view inactive; keep timers running.
+    config.preferences.inactiveSchedulingPolicy = .none
+}
 config.websiteDataStore = .nonPersistent()
 config.setURLSchemeHandler(harness, forURLScheme: "tauri")
 config.userContentController.add(harness, name: "report")

@@ -99,8 +99,29 @@ def encode_wav(signal, sample_rate: int, tempo: float = 1.0) -> bytes:
     return raw_wav
 
 
-def _safe_ref_path(ref_raw: str, ref_dir_raw: str):
-    """Return a canonical reference path confined to ref_dir, rejecting links/traversal."""
+def _canonical_roots(allowed_roots) -> list:
+    roots = []
+    for raw in allowed_roots or ():
+        try:
+            root = Path(str(raw))
+            if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+                continue
+            roots.append(root.resolve(strict=True))
+        except (OSError, ValueError):
+            continue
+    return roots
+
+
+def _is_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _safe_ref_path(ref_raw: str, ref_dir_raw: str, allowed_roots):
+    """Return a canonical reference path confined to ref_dir and allowed roots."""
     if not ref_raw or not ref_dir_raw:
         return None
     try:
@@ -131,16 +152,19 @@ def _safe_ref_path(ref_raw: str, ref_dir_raw: str):
         canonical_ref = current.resolve(strict=True)
         if canonical_ref == canonical_dir:
             return None
-        try:
-            canonical_ref.relative_to(canonical_dir)
-        except ValueError:
+        if not _is_under(canonical_ref, canonical_dir):
+            return None
+        if not any(_is_under(canonical_dir, root) for root in allowed_roots):
             return None
         return canonical_ref
     except (OSError, ValueError):
         return None
 
 
-def load_manifest(path: Path) -> dict:
+def load_manifest(path: Path, allowed_roots=()) -> dict:
+    roots = _canonical_roots(allowed_roots)
+    if not roots:
+        return {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -153,7 +177,7 @@ def load_manifest(path: Path) -> dict:
         vid = str(item.get("id", "")).strip()
         ref = str(item.get("ref_path", "")).strip()
         ref_dir = str(item.get("ref_dir", "")).strip()
-        resolved = _safe_ref_path(ref, ref_dir)
+        resolved = _safe_ref_path(ref, ref_dir, roots)
         if not vid or resolved is None:
             continue
         try:
@@ -170,7 +194,7 @@ def load_manifest(path: Path) -> dict:
     return voices
 
 
-def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | None):
+def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | None, allowed_roots=()):
     from fastapi import FastAPI, HTTPException, Response
     from pydantic import BaseModel, ConfigDict, Field
     from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -258,11 +282,11 @@ def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | Non
 
     @app.get("/healthz")
     async def healthz():
-        return {"ok": True, "voices": sorted(load_manifest(manifest_path))}
+        return {"ok": True, "voices": sorted(load_manifest(manifest_path, allowed_roots))}
 
     @app.get("/v1/audio/voices")
     async def list_voices():
-        voices = load_manifest(manifest_path)
+        voices = load_manifest(manifest_path, allowed_roots)
         return {
             "voices": [
                 {"id": voice["id"], "name": voice["name"], "lang": "zh"}
@@ -272,7 +296,7 @@ def create_app(model_dir: Path, manifest_path: Path, tokenizer_cache: Path | Non
 
     @app.post("/v1/audio/speech", response_class=Response)
     async def speech(request: SpeechRequest):
-        voices = load_manifest(manifest_path)
+        voices = load_manifest(manifest_path, allowed_roots)
         spec = voices.get(request.voice)
         if not spec:
             raise HTTPException(status_code=404, detail=f"未找到音色：{request.voice}")
@@ -299,13 +323,19 @@ def main():
     parser.add_argument("--serve", action="store_true", required=True)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--voices-manifest", type=Path, required=True)
+    parser.add_argument(
+        "--allowed-root",
+        action="append",
+        default=[],
+        help="Directory root allowed to contain voice reference folders (repeatable).",
+    )
     parser.add_argument("--tokenizer-cache", type=Path, default=None)
     parser.add_argument("--port", type=int, default=7861)
     args = parser.parse_args()
 
     import uvicorn
 
-    app = create_app(args.model_dir, args.voices_manifest, args.tokenizer_cache)
+    app = create_app(args.model_dir, args.voices_manifest, args.tokenizer_cache, args.allowed_root)
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 
 

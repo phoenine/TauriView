@@ -513,6 +513,46 @@ export async function saveApiKey(
   }
 }
 
+export interface LegacyKeyMigration {
+  hadLegacy: boolean;
+  migrated: boolean;
+  status: ApiKeyStatus;
+  error?: string;
+}
+
+export async function migrateLegacyApiKey(
+  storage: StorageLike,
+  invoke: KeychainInvoke,
+  currentStatus?: ApiKeyStatus,
+): Promise<LegacyKeyMigration> {
+  const legacyKey = TTS_PREFIX + "apiKey";
+  const legacy = (storage.getItem(legacyKey) ?? "").trim();
+  if (!legacy) {
+    storage.removeItem?.(legacyKey);
+    return {
+      hadLegacy: false,
+      migrated: false,
+      status: currentStatus ?? (await loadApiKeyStatus(invoke)),
+    };
+  }
+  const existing = currentStatus ?? (await loadApiKeyStatus(invoke));
+  let status = existing;
+  let migrated = false;
+  let error: string | undefined;
+  if (!existing.configured) {
+    const saved = await saveApiKey(invoke, legacy);
+    if (saved.ok) {
+      status = saved.status;
+      migrated = true;
+    } else {
+      error = saved.error || "旧版 API Key 迁移失败。";
+    }
+  }
+  // Never keep the old renderer-readable plaintext key, even if migration failed.
+  storage.removeItem?.(legacyKey);
+  return { hadLegacy: true, migrated, status, error };
+}
+
 export function apiKeyHint(status: ApiKeyStatus): string {
   if (status.storage === "fallback") {
     return "云端服务填写密钥；钥匙串不可用，密钥仅保存在本机。";

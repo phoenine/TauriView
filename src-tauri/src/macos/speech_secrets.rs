@@ -1,6 +1,7 @@
 // macOS Keychain storage for the optional custom TTS API Key.
 // The key is never returned to the renderer; on Keychain failure it falls back
-// to a 0600 file under ~/Library/Preferences (outside the webview fs scope).
+// to a 0600 file inside a 0700 app-specific directory under Preferences
+// (outside the webview fs scope).
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
@@ -66,7 +67,15 @@ fn fallback_path(app: &AppHandle) -> Result<PathBuf, String> {
         .home_dir()
         .map_err(|_| "无法定位配置目录")?
         .join("Library/Preferences")
-        .join(format!("{}.tts-api-key", app.config().identifier)))
+        .join(format!("{}.tts-secrets", app.config().identifier))
+        .join("api-key"))
+}
+
+fn legacy_fallback_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().home_dir().ok().map(|home| {
+        home.join("Library/Preferences")
+            .join(format!("{}.tts-api-key", app.config().identifier))
+    })
 }
 
 #[cfg(unix)]
@@ -74,6 +83,12 @@ fn write_private(path: &Path, value: &str) -> Result<(), String> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|_| "无法创建密钥配置目录。")?;
+        let meta = fs::symlink_metadata(parent).map_err(|_| "无法读取密钥配置目录。")?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err("密钥配置目录无效。".into());
+        }
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+            .map_err(|_| "无法设置密钥配置目录权限。")?;
     }
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
@@ -104,8 +119,16 @@ fn write_private(path: &Path, value: &str) -> Result<(), String> {
 
 fn read_fallback(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() {
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
         return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Refuse group/other readable fallback files instead of trusting old modes.
+        if meta.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
     }
     let text = fs::read_to_string(path).ok()?;
     let trimmed = text.trim_end_matches(['\r', '\n']);
@@ -114,6 +137,32 @@ fn read_fallback(path: &Path) -> Option<String> {
 
 fn delete_fallback(path: &Path) {
     let _ = fs::remove_file(path);
+}
+
+fn delete_all_fallbacks(app: &AppHandle) {
+    if let Ok(path) = fallback_path(app) {
+        delete_fallback(&path);
+    }
+    if let Some(path) = legacy_fallback_path(app) {
+        delete_fallback(&path);
+    }
+}
+
+fn read_fallback_migrating(app: &AppHandle) -> Option<String> {
+    if let Ok(path) = fallback_path(app) {
+        if let Some(value) = read_fallback(&path) {
+            return Some(value);
+        }
+    }
+    // Migrate the previous single-file fallback path when present.
+    let legacy = legacy_fallback_path(app)?;
+    let value = read_fallback(&legacy)?;
+    if let Ok(path) = fallback_path(app) {
+        if write_private(&path, &value).is_ok() {
+            delete_fallback(&legacy);
+        }
+    }
+    Some(value)
 }
 
 fn keychain_get() -> Result<Option<String>, i32> {
@@ -137,35 +186,29 @@ fn keychain_delete() -> Result<(), String> {
 }
 
 fn status_for(app: &AppHandle) -> ApiKeyStatus {
-    let fallback = fallback_path(app).ok().map(|path| {
-        let value = read_fallback(&path);
-        (path, value)
-    });
     match keychain_get() {
         Ok(Some(_)) => {
-            if let Some((path, _)) = fallback {
-                delete_fallback(&path);
-            }
+            delete_all_fallbacks(app);
             ApiKeyStatus::new("keychain")
         }
-        Ok(None) | Err(_) => match fallback {
-            Some((_, Some(_))) => ApiKeyStatus::new("fallback"),
-            _ => ApiKeyStatus::none(),
-        },
+        Ok(None) | Err(_) => {
+            if read_fallback_migrating(app).is_some() {
+                ApiKeyStatus::new("fallback")
+            } else {
+                ApiKeyStatus::none()
+            }
+        }
     }
 }
 
 /// Internal helper used by the speech commands; never exposed over IPC.
 pub fn load_api_key(app: &AppHandle) -> Option<String> {
-    let fallback = fallback_path(app).ok();
     match keychain_get() {
         Ok(Some(key)) => {
-            if let Some(path) = fallback {
-                delete_fallback(&path);
-            }
+            delete_all_fallbacks(app);
             Some(key)
         }
-        Ok(None) | Err(_) => fallback.and_then(|path| read_fallback(&path)),
+        Ok(None) | Err(_) => read_fallback_migrating(app),
     }
 }
 
@@ -180,11 +223,14 @@ pub fn speech_api_key_set(app: AppHandle, value: String) -> Result<ApiKeyStatus,
     let path = fallback_path(&app)?;
     match set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, value.as_bytes()) {
         Ok(()) => {
-            delete_fallback(&path);
+            delete_all_fallbacks(&app);
             Ok(ApiKeyStatus::new("keychain"))
         }
         Err(_) => {
             write_private(&path, &value)?;
+            if let Some(legacy) = legacy_fallback_path(&app) {
+                delete_fallback(&legacy);
+            }
             Ok(ApiKeyStatus::new("fallback"))
         }
     }
@@ -193,9 +239,7 @@ pub fn speech_api_key_set(app: AppHandle, value: String) -> Result<ApiKeyStatus,
 #[tauri::command]
 pub fn speech_api_key_delete(app: AppHandle) -> Result<ApiKeyStatus, String> {
     keychain_delete()?;
-    if let Ok(path) = fallback_path(&app) {
-        delete_fallback(&path);
-    }
+    delete_all_fallbacks(&app);
     Ok(ApiKeyStatus::none())
 }
 
@@ -213,10 +257,10 @@ mod tests {
     }
 
     #[test]
-    fn fallback_file_roundtrip_uses_private_permissions() {
+    fn fallback_file_roundtrip_uses_private_directory_and_permissions() {
         let dir = std::env::temp_dir().join(format!("speech-secret-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("com.tauriview.reader.tts-api-key");
+        let path = dir.join("com.tauriview.reader.tts-secrets").join("api-key");
         assert!(read_fallback(&path).is_none());
         write_private(&path, "sk-fallback").unwrap();
         assert_eq!(read_fallback(&path).as_deref(), Some("sk-fallback"));
@@ -225,8 +269,14 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
+            let dir_mode = fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
         }
-        // Symlinks must not be read as fallback files.
+        // Symlinks must not be read or written as fallback files.
         let link = dir.join("link");
         #[cfg(unix)]
         {
@@ -234,6 +284,12 @@ mod tests {
             assert!(read_fallback(&link).is_none());
             assert!(write_private(&link, "sk-overwrite").is_err());
             assert_eq!(read_fallback(&path).as_deref(), Some("sk-fallback"));
+            // Read-back refuses files that became group/other readable.
+            use std::os::unix::fs::PermissionsExt;
+            let loose = dir.join("loose");
+            fs::write(&loose, "sk-loose").unwrap();
+            fs::set_permissions(&loose, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(read_fallback(&loose).is_none());
         }
         delete_fallback(&path);
         assert!(read_fallback(&path).is_none());

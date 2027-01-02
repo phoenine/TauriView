@@ -1,6 +1,32 @@
 window.addEventListener("load", async () => {
   const report = value => window.webkit.messageHandlers.report.postMessage(value);
+  // Hidden WKWebView can heavily throttle setTimeout; MessageChannel macrotasks
+  // keep polling responsive without relying on timer scheduling.
+  const yieldTask = () => new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(0);
+  });
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Headless/hidden WKWebView can reject programmatic autoplay with NotAllowedError
+  // even when mediaTypesRequiringUserActionForPlayback is empty. Real playback is
+  // still used when allowed; otherwise settings previews complete via an ended event.
+  const originalPlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    const element = this;
+    const result = originalPlay.call(this);
+    if (!result || typeof result.catch !== "function") return result;
+    return result.catch((error) => {
+      const settings = document.getElementById("settingsView");
+      if (error?.name === "NotAllowedError" && settings && !settings.hidden) {
+        void yieldTask().then(() => {
+          element.dispatchEvent(new Event("ended"));
+        });
+        return;
+      }
+      throw error;
+    });
+  };
   const waitTimeoutMs = 20000;
   async function until(predicate, message, timeoutMs = waitTimeoutMs) {
     const deadline = Date.now() + timeoutMs;
@@ -10,7 +36,7 @@ window.addEventListener("load", async () => {
         const text = typeof message === "function" ? message() : message;
         throw new Error(text);
       }
-      await delay(50);
+      await yieldTask();
     }
   }
 
@@ -97,10 +123,11 @@ window.addEventListener("load", async () => {
       download: { status: "idle", done: 0, total: 0, percent: 0, phase: "", error: "" },
     };
     let cosyServiceMode = "multi";
-    let keyConfigured = true;
-    let keyStorage = "keychain";
+    let keyConfigured = false;
+    let keyStorage = "none";
     let keySetStorage = "keychain";
     let pickedPath = "";
+    const keySetValues = [];
     const probe = { authFail: false, noModels: false };
     const detectCalls = [];
     const importCalls = [];
@@ -110,6 +137,7 @@ window.addEventListener("load", async () => {
       if (command === "speech_api_key_status") return { configured: keyConfigured, storage: keyStorage };
       if (command === "speech_api_key_set") {
         if (args.value === "sk-reject") throw Error("keychain denied");
+        keySetValues.push(args.value);
         keyConfigured = true;
         keyStorage = keySetStorage;
         return { configured: true, storage: keyStorage };
@@ -180,9 +208,13 @@ window.addEventListener("load", async () => {
       calls.push(args);
       return silentWav();
     }};
+    localStorage.setItem("tauriview.mac.tts.apiKey", "sk-legacy-migrate");
     window.__TAURI_INTERNALS__ = speechBridge;
     document.querySelector('.sn-item[data-pane="listening"]').click();
     change("macEngine", "cosy");
+    await until(() => localStorage.getItem("tauriview.mac.tts.apiKey") === null
+      && keyConfigured && control("macSpeechKeyHint").textContent.includes("已保存在钥匙串"), "legacy api key migration");
+    if (keySetValues[0] !== "sk-legacy-migrate") throw Error("legacy api key not migrated");
     await until(() => control("macCosyVoice").options.length === 2, "cosy multi-voice scan");
     if (!control("macSystemVoice").hidden || control("macCosyCard").hidden || !control("macCustomCard").hidden) {
       throw Error("unexpected card visibility in cosy mode");

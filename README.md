@@ -77,7 +77,7 @@ LM Studio 预设会随对话请求发送 `reasoning_effort: "none"`，为回答�
 **macOS** 在「设置 → 听书」选择语音引擎，顶层平级提供三项：
 
 - **CosyVoice 3（默认）**：Apple Silicon Mac 的离线语音。复用本机已有的 `mlx-audio-plus` 工程 `.venv` 与模型权重，未关联工程或未检测到模型时可选择工程或下载模型；就绪后可查看或取消工程授权、更换工程。自动扫描工程内 `voice.json` 与参考音频（仅允许音色目录内普通文件，过滤试听输出、失效引用、`..` 路径与符号链接），支持导入参考音色、多音色切换，并按参考音频内容指纹隔离音频缓存。检测到自行启动的原 `try-soft-voice.py` 单音色服务时锁定为 `soft` 兼容模式；7861 被其他服务占用时会明确提示。
-- **自定义 TTS**：支持本机回环（`http://`/`https://`）与公网 `https://` 的 OpenAI 兼容音频接口（拒绝私网、链路本地与元数据地址）。可选 API Key 仅保存在 Rust 侧（优先 macOS 钥匙串，失败时回退到权限 0600 的 `~/Library/Preferences` 文件），渲染进程不读取密钥；点击「检测连接」自动探测 `/models`、`/audio/voices`、`/voices`、`/healthz`，没有列表时手动填写模型与音色 ID 即可试听。云端默认请求 WAV，同时兼容 MP3/OGG/FLAC/M4A 与明确标注 Content-Type 的 PCM16 音频返回。
+- **自定义 TTS**：支持本机回环（`http://`/`https://`）与公网 `https://` 的 OpenAI 兼容音频接口（拒绝私网、链路本地与元数据地址）。可选 API Key 仅保存在 Rust 侧（优先 macOS 钥匙串，失败时回退到 0700 目录下 0600 的 `~/Library/Preferences` 文件），渲染进程不读取密钥；旧版遗留在 WebView 存储中的明文密钥会在启动时尝试迁移并立即删除。点击「检测连接」自动探测 `/models`、`/audio/voices`、`/voices`、`/healthz`，没有列表时手动填写模型与音色 ID 即可试听。云端默认请求 WAV，同时兼容 MP3/OGG/FLAC/M4A 与明确标注 Content-Type 的 PCM16 音频返回。
 - **macOS 系统语音**：直接使用系统本机声音，按中文、英语及其他语言与系统音效分组清洗，保留语言自动匹配。
 - CosyVoice 3 与自定义 TTS 都可以预加载后续 0～3 段、调速、关闭或清理本机音频缓存。1× 保留服务输出的语速。每本书按段落记录位置，切换引擎不会清除进度。详见[本地听书说明](docs/local-listening.md)。
 

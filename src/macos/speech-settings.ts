@@ -14,6 +14,7 @@ import {
   downloadStats,
   formatSpeedLabel,
   loadApiKeyStatus,
+  migrateLegacyApiKey,
   previewDisabled,
   readTtsConfig,
   resolveCustomProbe,
@@ -615,10 +616,14 @@ export function speechSettings(stop: () => void, preview: () => void) {
 
   async function refreshApiKeyStatus() {
     if (keyDirty) return;
-    const next = await loadApiKeyStatus(invokeNative);
+    const current = await loadApiKeyStatus(invokeNative);
+    const migration = await migrateLegacyApiKey(localStorage, invokeNative, current);
     if (keyDirty) return;
-    keyStatus = next;
+    keyStatus = migration.status;
     updateKeyHint();
+    if (migration.hadLegacy && migration.error && !keyStatus.configured) {
+      report("旧版 API Key 迁移失败，请重新填写。", false);
+    }
   }
 
   async function persistKey() {

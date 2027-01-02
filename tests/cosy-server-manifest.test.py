@@ -31,10 +31,11 @@ class ManifestRefTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def load(self, item):
+    def load(self, item, allowed_roots=None):
         manifest = self.root / "manifest.json"
         manifest.write_text(json.dumps([item]), encoding="utf-8")
-        return cosy_server.load_manifest(manifest)
+        roots = [str(self.voice_dir)] if allowed_roots is None else allowed_roots
+        return cosy_server.load_manifest(manifest, roots)
 
     def item(self, ref, ref_dir=None):
         return {
@@ -70,6 +71,19 @@ class ManifestRefTests(unittest.TestCase):
         item.pop("ref_dir")
         self.assertEqual(self.load(item), {})
 
+    def test_rejects_tampered_ref_dir_outside_allowed_roots(self):
+        secret = self.outside / "secret.wav"
+        secret.write_bytes(b"RIFFsecret")
+        tampered = self.item(secret, self.outside)
+        # Even though ref_dir contains the reference, it is not under an allowed root.
+        self.assertEqual(self.load(tampered), {})
+        # Allowing the real app-known root still rejects a sibling outside it.
+        self.assertEqual(self.load(tampered, [str(self.voice_dir)]), {})
+        # Explicitly trusting a parent directory would accept it; roots are the boundary.
+        self.assertIn("demo", self.load(tampered, [str(self.root)]))
+        # No allowed roots means no trusted voices at all.
+        self.assertEqual(self.load(self.item(self.ref), []), {})
+
     @unittest.skipUnless(hasattr(os, "symlink"), "symlink unsupported")
     def test_rejects_symlinks(self):
         link = self.voice_dir / "link.wav"
@@ -81,6 +95,8 @@ class ManifestRefTests(unittest.TestCase):
         manifest_link = self.voice_dir / "manifest-ref.wav"
         manifest_link.symlink_to(self.outside_ref)
         self.assertEqual(self.load(self.item(manifest_link)), {})
+        # A symlinked allowed root is ignored.
+        self.assertEqual(self.load(self.item(self.ref), [str(link_dir)]), {})
 
 
 if __name__ == "__main__":
