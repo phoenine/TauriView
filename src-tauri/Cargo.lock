@@ -4120,10 +4120,15 @@ dependencies = [
 name = "tauriview"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "bytes",
  "encoding_rs",
  "flate2",
+ "libc",
  "quick-xml",
+ "rand",
  "reqwest",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",
@@ -4132,7 +4137,9 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tauri-plugin-single-instance",
+ "tokio",
  "unicode-normalization",
+ "url",
  "windows-sys 0.59.0",
  "zip",
 ]

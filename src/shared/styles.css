@@ -2696,3 +2696,116 @@ svg.listen-icon { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-l
 }
 .goal-card.no-goal .goal-unit { font-size: 12.5px; }
 .goal-card.no-goal .goal-value { font-size: 32px; }
+
+/* ================= Google Drive 云同步设置 ================= */
+
+.drive-sync-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .03);
+}
+.drive-sync-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.drive-sync-badge {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, .08);
+  color: var(--text-2);
+}
+.drive-sync-badge[data-state="idle"] { background: rgba(20, 184, 166, .18); color: #6ee7d8; }
+.drive-sync-badge[data-state="syncing"] { background: rgba(59, 130, 246, .2); color: #93c5fd; }
+.drive-sync-badge[data-state="auth_expired"],
+.drive-sync-badge[data-state="quota_exceeded"],
+.drive-sync-badge[data-state="disk_full"],
+.drive-sync-badge[data-state="error"] { background: rgba(239, 68, 68, .18); color: #fca5a5; }
+.drive-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.drive-sync-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.drive-sync-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .1);
+  overflow: hidden;
+}
+.drive-sync-progress > i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width .15s ease-out;
+}
+.drive-sync-section {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drive-sync-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drive-sync-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .07);
+  background: rgba(255, 255, 255, .025);
+}
+.drive-sync-notice-warning { border-color: rgba(245, 158, 11, .35); }
+.drive-sync-notice-error { border-color: rgba(239, 68, 68, .4); }
+.drive-sync-item-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  word-break: break-word;
+}
+.drive-sync-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+.drive-sync-advanced {
+  margin-top: 20px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .07);
+  background: rgba(255, 255, 255, .02);
+}
+.drive-sync-advanced summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.drive-sync-byo-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.drive-sync-byo-grid .sp-input { width: 100%; }
+.drive-sync-byo-grid .sp-btn { align-self: flex-start; }

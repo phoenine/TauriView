@@ -2,6 +2,11 @@ import "./styles.css";
 import { exportToObsidian } from "./obsidian-export";
 import { renderNoteMarkdown } from "./note-markdown";
 import { platform, isTauri } from "../platform";
+import {
+  flushDriveSyncBeforeClose,
+  getDriveSyncEngine,
+  initDriveSync,
+} from "./drive-sync";
 import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive } from "./listening/ui";
 import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
@@ -1331,9 +1336,21 @@ async function openBook(id: string, startCfi?: string, prefetchedBytes?: ArrayBu
   const from = startCfi ?? prog.loc;
 
   try {
-    const bytes = prefetchedBytes ?? (await getBytes(meta));
+    let bytes = prefetchedBytes ?? (await getBytes(meta));
     if (!active()) return;
-    if (!bytes) throw new Error("读不到文件；如果它被移动或删除，请重新导入。");
+    if (!bytes && meta.syncable) {
+      const driveEngine = getDriveSyncEngine();
+      const driveSnap = driveEngine?.getSnapshot();
+      if (driveEngine && driveSnap?.auth.connected && driveEngine.getConfig().enabled) {
+        readerLoadingText.textContent = `正在从 Google Drive 下载《${meta.title}》…`;
+        await driveEngine.requestPriorityDownload(id);
+        if (!active()) return;
+        const refreshedMeta = listBooks().find((b) => b.id === id) ?? meta;
+        bytes = await getBytes(refreshedMeta);
+        if (!active()) return;
+      }
+    }
+    if (!bytes) throw new Error("读不到文件；如果它尚未从云端下载或已被移动，请检查云同步连接或重新导入。");
     let opened: EpubHandle | PdfHandle;
     if (meta.kind === "epub") {
       let persistTimer: number | undefined;
@@ -2309,9 +2326,10 @@ function hideMigrationOverlay(immediate = false): void {
 async function boot(): Promise<void> {
   // 提前同步纸色浮层变量，迁移遮罩在首帧就使用当前主题配色
   applyChrome();
-  initWindowChrome({ onBeforeClose: () => {
+  initWindowChrome({ onBeforeClose: async () => {
     flushActiveSession();
-    return flushStorage();
+    await flushStorage();
+    await flushDriveSyncBeforeClose();
   } });
   initTocUI({
     bookId: () => currentId,
@@ -2414,8 +2432,29 @@ async function boot(): Promise<void> {
     importBytes, openBook, listBooks, showLibrary, measureEpubPages, getBookComponents,
     loadBookSyncView, removeLocalBook, restoreLocalBook, deleteBookEverywhere,
     restoreBookEverywhere, confirmSameWork, unlinkSameWork, resetDeviceId, getDeviceId,
-    addAsAnotherVersion, flushStorage,
+    addAsAnotherVersion, flushStorage, getDriveSyncEngine,
   };
+
+  // 首屏渲染后延迟 1.5s 初始化 Google Drive 同步，避免阻塞冷启动
+  setTimeout(() => {
+    void initDriveSync({
+      onRemoteDataMaterialized: async () => {
+        await initStats().catch(() => {});
+        await refreshAvailability().catch(() => {});
+        renderShelf();
+        renderGoal();
+        refreshInsightIfVisible();
+        void backfillCovers();
+        if (currentId) void annLoadFor(currentId).catch(() => {});
+      },
+    }).catch((err) => {
+      console.warn("初始化 Google Drive 同步失败", err);
+    });
+  }, 1500);
+
+  window.addEventListener("focus", () => {
+    void getDriveSyncEngine()?.onWindowFocus();
+  });
 
   // 先订阅，再取出冷启动期间到达的文件。Finder 一次可以交给应用多本书。
   if (isTauri) {
