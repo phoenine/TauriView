@@ -425,15 +425,37 @@ export interface PendingAnnotationItem {
   triedEditions: HashHex[];
 }
 
+export type LocalEditionAvailability = "local" | "missing" | "pending-download" | "evicted";
+
+export interface LocalEditionRemoteState extends RemoteFileRef {
+  /** Last remotely verified SHA-256 (matches fileHash) before eviction / sync. */
+  verifiedSha256?: HashHex;
+  /** Last remotely verified byte size. */
+  verifiedSize?: number;
+  /** Timestamp (ms) of the last remote integrity verification. */
+  verifiedAt?: number;
+}
+
 export interface LocalEditionState {
   fileHash: HashHex;
   localPath?: string;
   sourcePath?: string;
   mtime?: number;
   size?: number;
-  availability: "local" | "missing" | "pending-download";
+  availability: LocalEditionAvailability;
   lastVerifiedAt?: number;
-  remote?: RemoteFileRef;
+  remote?: LocalEditionRemoteState;
+  /* Device-private local space optimization state (never written into books/sync shards). */
+  /** User pinned this edition to always stay on this device (never auto-evicted). */
+  pinnedLocal?: boolean;
+  /** Last time the local reader opened this edition on this device (ms). */
+  lastOpenedLocalAt?: number;
+  /** Last time the edition body was downloaded/imported locally (ms), used for 24h cooldown. */
+  downloadedAt?: number;
+  /** Last time the local edition file was evicted (ms). */
+  evictedAt?: number;
+  /** Source of the last eviction: manual releases are never auto-downloaded again. */
+  evictedBy?: "auto" | "manual";
 }
 
 export interface LocalBook {

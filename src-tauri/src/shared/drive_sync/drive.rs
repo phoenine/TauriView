@@ -16,7 +16,7 @@ const DEFAULT_MAX_RETRIES: u32 = 5;
 
 const README_CONTENT: &str = "TauriView Google Drive 同步目录\n\n\
 - books/: 存放您的 EPUB 电子书文件，可直接查看或下载备份。受限于最小权限 drive.file，请通过 TauriView 应用导入书籍，直接手动拖入的文件对应用不可见。\n\
-- data/: 存放按设备分区的同步分片数据（书架元数据、批注、书签、阅读进度、同书链接、阅读时长与设备状态）。请勿手动编辑或删除 data/ 内的文件。\n";
+- data/: 存放按设备分区的同步分片数据（书架元数据、批注、书签、阅读进度、同书链接、阅读时长、设备状态）与轻量 WebP 封面缩略图（data/covers/）。请勿手动编辑或删除 data/ 内的文件。\n";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +73,7 @@ pub struct DriveLayoutDto {
     pub links_folder_id: String,
     pub stats_folder_id: String,
     pub book_shards_folder_id: String,
+    pub covers_folder_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -401,6 +402,87 @@ impl DriveClient {
             .map_err(|_| DriveApiError::new("parse_error", "远端 JSON 分片不是有效的 UTF-8"))
     }
 
+    /// Live metadata lookup by file id (used by the local eviction safety gate).
+    pub async fn get_file(&self, file_id: &str) -> Result<DriveFileDto, DriveApiError> {
+        validate_drive_file_id(file_id)?;
+        let url = format!(
+            "{}/drive/v3/files/{file_id}?fields={DRIVE_FILE_FIELDS}&supportsAllDrives=false",
+            self.api_base()
+        );
+        let resp = self
+            .send_authed(|http, token| {
+                http.get(&url)
+                    .bearer_auth(token)
+                    .timeout(Duration::from_secs(30))
+            })
+            .await?;
+        resp.json()
+            .await
+            .map_err(|_| DriveApiError::new("parse_error", "解析云端文件元数据失败"))
+    }
+
+    /// Read a small binary file (e.g. WebP cover thumbnail) with a strict byte cap.
+    pub async fn read_binary(&self, file_id: &str, max_bytes: usize) -> Result<Vec<u8>, DriveApiError> {
+        validate_drive_file_id(file_id)?;
+        let url = format!("{}/drive/v3/files/{file_id}?alt=media", self.api_base());
+        let mut resp = self
+            .send_authed(|http, token| {
+                http.get(&url)
+                    .bearer_auth(token)
+                    .timeout(Duration::from_secs(30))
+            })
+            .await?;
+        let mut buf = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| DriveApiError::new("network_error", format!("下载云端封面失败：{e}")))?
+        {
+            if buf.len() + chunk.len() > max_bytes {
+                return Err(DriveApiError::new("payload_too_large", "云端封面文件体积超限"));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok(buf)
+    }
+
+    /// Upload a lightweight WebP cover thumbnail via multipart into `data/covers/`.
+    pub async fn upload_cover_binary(
+        &self,
+        file_hash: &str,
+        file_name: &str,
+        covers_folder_id: &str,
+        bytes: &[u8],
+    ) -> Result<DriveFileDto, DriveApiError> {
+        let mut props = HashMap::new();
+        props.insert("tv_type".to_string(), "cover".to_string());
+        props.insert("tv_file_hash".to_string(), file_hash.to_string());
+        props.insert("tv_schema".to_string(), "2".to_string());
+        let metadata = serde_json::json!({
+            "name": file_name,
+            "parents": [covers_folder_id],
+            "mimeType": "image/webp",
+            "appProperties": props,
+        });
+        let (content_type, body) = build_multipart_related(&metadata, "image/webp", bytes);
+        let url = format!(
+            "{}/upload/drive/v3/files?uploadType=multipart&fields={DRIVE_FILE_FIELDS}",
+            self.api_base()
+        );
+        let resp = self
+            .send_authed(|http, token| {
+                http.post(&url)
+                    .bearer_auth(token)
+                    .header(reqwest::header::CONTENT_TYPE, content_type.clone())
+                    .body(body.clone())
+                    .timeout(Duration::from_secs(60))
+            })
+            .await?;
+        resp.json()
+            .await
+            .map_err(|_| DriveApiError::new("parse_error", "解析封面上传响应失败"))
+    }
+
     /// Creates a new JSON file (multipart with mandatory name/parents/mimeType/appProperties)
     /// or updates an existing file's media content.
     pub async fn upsert_json(
@@ -538,6 +620,9 @@ impl DriveClient {
         let book_shards_id = self
             .ensure_single_folder("books", Some(&data_id), "tv_dir", "book_shards")
             .await?;
+        let covers_id = self
+            .ensure_single_folder("covers", Some(&data_id), "tv_dir", "covers")
+            .await?;
 
         // Best-effort README.txt in root folder so users understand the visible TauriView/ layout.
         let readme_q = format!(
@@ -575,6 +660,7 @@ impl DriveClient {
             links_folder_id: links_id,
             stats_folder_id: stats_id,
             book_shards_folder_id: book_shards_id,
+            covers_folder_id: covers_id,
         })
     }
 

@@ -9,6 +9,7 @@ import type { SyncStatusSnapshot } from "./types";
 
 export * from "./types";
 export * from "./gc";
+export * from "./eviction";
 export * from "./outbox";
 export * from "./foundation-adapter";
 export * from "./client";

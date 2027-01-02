@@ -195,6 +195,13 @@ impl PlatformDriveBridge for WindowsDriveBridge {
         }
     }
 
+    fn is_metered_network(&self) -> Option<bool> {
+        // Safe fallback: querying WinRT ConnectionCost requires additional COM bindings;
+        // unknown is treated as non-metered so user-initiated and background downloads are not
+        // wrongly blocked. The shared preference still pauses auto-downloads when a value is known.
+        None
+    }
+
     fn default_device_name(&self) -> String {
         std::env::var("COMPUTERNAME")
             .ok()

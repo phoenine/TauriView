@@ -146,5 +146,42 @@ export function createTauriDriveTransport(): DriveTransport {
       if (!isTauri) return;
       await tauriInvoke<void>("drive_cancel_transfers");
     },
+
+    async getFile(fileId: string): Promise<DriveFileMeta> {
+      return tauriInvoke<DriveFileMeta>("drive_get_file", { fileId });
+    },
+
+    async uploadCover(params): Promise<DriveFileMeta> {
+      if (!isTauri) {
+        throw new DriveSyncError("unsupported_runtime", "Google Drive 同步仅支持桌面客户端（Tauri）环境");
+      }
+      return tauriInvoke<DriveFileMeta>("drive_cover_upload", {
+        fileHash: params.fileHash,
+        localPath: params.localPath,
+        fileName: params.fileName,
+        coversFolderId: params.coversFolderId,
+      });
+    },
+
+    async downloadCover(params): Promise<{ tempPath: string; size: number }> {
+      if (!isTauri) {
+        throw new DriveSyncError("unsupported_runtime", "Google Drive 同步仅支持桌面客户端（Tauri）环境");
+      }
+      return tauriInvoke<{ tempPath: string; size: number }>("drive_cover_download", {
+        fileHash: params.fileHash,
+        driveFileId: params.driveFileId,
+        tempPath: params.tempPath,
+      });
+    },
+
+    async isMeteredNetwork(): Promise<boolean | null> {
+      if (!isTauri) return null;
+      try {
+        const metered = await tauriInvoke<boolean>("drive_is_metered_network");
+        return Boolean(metered);
+      } catch {
+        return null;
+      }
+    },
   };
 }

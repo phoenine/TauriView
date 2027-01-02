@@ -118,6 +118,11 @@ export function coverRelPath(bookId: string): string {
   return `${STATE_DIR}/covers/${bookId}.cover`;
 }
 
+/** Lightweight WebP cover thumbnail synced to Drive `TauriView/data/covers/`. */
+export function coverThumbRelPath(bookId: string): string {
+  return `${STATE_DIR}/covers/${bookId}.thumb.webp`;
+}
+
 export function legacyPdfDirRelPath(legacyId: string): string {
   return `${STATE_DIR}/legacy/pdf/${legacyId}`;
 }

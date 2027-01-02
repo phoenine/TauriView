@@ -21,6 +21,11 @@ pub trait PlatformDriveBridge: Send + Sync {
     fn open_auth_url(&self, url: &Url) -> Result<(), String>;
     fn available_disk_space(&self, path: &Path) -> Result<Option<u64>, String>;
     fn default_device_name(&self) -> String;
+    /// Best-effort metered / expensive network detection (personal hotspot / metered link).
+    /// Returning `None` or `Some(false)` means "not known to be metered" (never blocks downloads).
+    fn is_metered_network(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Strict allowlist for external browser launch during OAuth authorization.

@@ -103,6 +103,20 @@ export interface SyncNotice {
   dismissed?: boolean;
 }
 
+export interface EvictionEventSummary {
+  source: "auto" | "manual";
+  count: number;
+  freedBytes: number;
+  at: number;
+  items: Array<{ bookId: BookId; fileHash: HashHex; title: string; size: number }>;
+}
+
+export interface DownloadErrorInfo {
+  code: string;
+  message: string;
+  at: number;
+}
+
 export interface SyncStatusSnapshot {
   state: SyncGlobalState;
   auth: SyncAuthStatus;
@@ -113,6 +127,10 @@ export interface SyncStatusSnapshot {
   bookStatuses: Record<BookId, BookSyncStatus>;
   /** key = edition fileHash */
   editionStatuses: Record<HashHex, EditionTransferState>;
+  /** Per-edition download failure info for retry UI (cleared on retry/success). */
+  downloadErrors?: Record<HashHex, DownloadErrorInfo>;
+  /** Latest completed local eviction batch for toast notifications. */
+  lastEviction?: EvictionEventSummary;
   notices: SyncNotice[];
   lastError?: { code: string; message: string; at: number };
 }
@@ -133,6 +151,9 @@ export interface EditionDownloadCandidate {
   componentHasLocalEdition: boolean;
   /** Whether referenced by local or latest reading progress (prioritize). */
   referencedByLatestProgress: boolean;
+  /** Edition body was previously evicted on this device: only download on explicit user request. */
+  evicted?: boolean;
+  evictedBy?: "auto" | "manual";
 }
 
 export interface GloballyDeletedComponentInfo {
@@ -146,6 +167,29 @@ export interface GloballyDeletedComponentInfo {
   directDeletingDevices: DeviceId[];
   hasNewerRestoreStamp: boolean;
   unreferencedFileHashes: HashHex[];
+}
+
+export interface EvictionBookInfo {
+  bookId: BookId;
+  canonicalBookId: BookId;
+  memberBookIds: BookId[];
+  title: string;
+  kind: "epub" | "pdf";
+  syncable: boolean;
+  fileHash?: HashHex;
+  availability: LocalEditionState["availability"] | "legacy-local";
+  isLocal: boolean;
+  size: number;
+  pinnedLocal: boolean;
+  addedAt: number;
+  downloadedAt?: number;
+  lastOpenedLocalAt?: number;
+  evictedAt?: number;
+  evictedBy?: "auto" | "manual";
+  percent: number;
+  lastReadAt?: number;
+  coverPresent: boolean;
+  hidden: boolean;
 }
 
 export interface SyncFoundationAdapter {
@@ -193,6 +237,24 @@ export interface SyncFoundationAdapter {
   listPreSyncBackups?(): Promise<Array<{ backupId: string; createdAt: number }>>;
   /** Enumerate all deviceIds appearing in any locally persisted shard under books/sync/{books,links,stats}/. */
   listLocalShardDeviceIds?(): Promise<DeviceId[]>;
+  /* Local space optimization / on-demand eviction hooks (device-private). */
+  listEvictionBooks?(): Promise<EvictionBookInfo[]>;
+  evictLocalEditionFile?(input: {
+    bookId: string;
+    fileHash?: HashHex;
+    evictedBy: "auto" | "manual";
+    verifiedRemote?: { sha256: HashHex; size: number; verifiedAt: number; fileId?: string; revision?: string };
+  }): Promise<{ canonicalBookId: BookId; fileHash: HashHex; freedBytes: number; title: string }>;
+  setEditionPinnedLocal?(bookId: string, pinned: boolean): Promise<void>;
+  markEditionOpened?(bookId: string): Promise<void>;
+  listLocalCoverUploads?(): Promise<Array<{
+    canonicalBookId: BookId;
+    fileHash: HashHex;
+    title: string;
+    localPath: string;
+  }>>;
+  hasLocalCover?(canonicalBookId: BookId): Promise<boolean>;
+  installDownloadedCover?(canonicalBookId: BookId, tempPath: string): Promise<boolean>;
 }
 
 /* ================= Transport & Rust IPC DTOs ================= */
@@ -229,6 +291,8 @@ export interface DriveLayout {
   linksFolderId: string;
   statsFolderId: string;
   bookShardsFolderId: string;
+  /** 8th fixed folder `data/covers/` (optional for backward compatibility with older mocks/configs). */
+  coversFolderId?: string;
 }
 
 export interface DriveChangeItem {
@@ -299,9 +363,30 @@ export interface DriveTransport {
     onProgress?: (ev: DriveTransferProgress) => void;
   }): Promise<DriveDownloadResult>;
   cancelTransfers(): Promise<void>;
+  /** Live metadata lookup used by the eviction hard safety gate (SHA-256/size/trashed). */
+  getFile?(fileId: string): Promise<DriveFileMeta>;
+  /** Upload a lightweight WebP cover thumbnail to `data/covers/`. */
+  uploadCover?(params: {
+    fileHash: HashHex;
+    localPath: string;
+    fileName: string;
+    coversFolderId: string;
+  }): Promise<DriveFileMeta>;
+  /** Download a lightweight WebP cover thumbnail to a temp path. */
+  downloadCover?(params: {
+    fileHash: HashHex;
+    driveFileId: string;
+    tempPath: string;
+  }): Promise<{ tempPath: string; size: number }>;
+  /** Best-effort metered network detection from the platform layer (null/undefined = unknown). */
+  isMeteredNetwork?(): Promise<boolean | null>;
 }
 
 /* ================= Local Sync Config & State Files ================= */
+
+export type CloudNewBookDownloadPolicy = "on_demand" | "reading_only" | "up_to_50mb" | "all";
+export type EvictedBookPolicy = "after_sync" | "after_7d" | "keep_local";
+export type UnstartedBookPolicy = "after_24h" | "after_7d" | "keep_local";
 
 export interface DriveSyncConfig {
   schemaVersion: 1;
@@ -318,6 +403,18 @@ export interface DriveSyncConfig {
   deviceName?: string;
   /** Manual pause flag (e.g. set automatically after backup rollback). */
   pausedManual?: boolean;
+  /* Local space optimization (device-private, default conservative OFF). */
+  autoOffloadEnabled: boolean;
+  keepReadingDays: number;
+  keepReadingCount: number;
+  donePolicy: EvictedBookPolicy;
+  unstartedPolicy: UnstartedBookPolicy;
+  autoDownloadPolicy: CloudNewBookDownloadPolicy;
+  wifiOnlyAutoDownload: boolean;
+  /** First-successful-connect guidance card dismissed (enable or decline). */
+  autoOffloadGuideDismissed: boolean;
+  /** Manual single-book eviction confirmation "don't ask again" preference. */
+  skipSingleEvictConfirm: boolean;
 }
 
 export const DEFAULT_DRIVE_SYNC_CONFIG: DriveSyncConfig = {
@@ -326,6 +423,15 @@ export const DEFAULT_DRIVE_SYNC_CONFIG: DriveSyncConfig = {
   autoDownloadMaxMb: 50,
   remoteEpubGraceDays: 30,
   retiredDevices: [],
+  autoOffloadEnabled: false,
+  keepReadingDays: 14,
+  keepReadingCount: 3,
+  donePolicy: "after_sync",
+  unstartedPolicy: "after_24h",
+  autoDownloadPolicy: "up_to_50mb",
+  wifiOnlyAutoDownload: true,
+  autoOffloadGuideDismissed: false,
+  skipSingleEvictConfirm: false,
 };
 
 export interface RemoteFileIndexEntry {

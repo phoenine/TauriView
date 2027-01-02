@@ -29,6 +29,21 @@ import {
   evaluateComponentGcEligibility,
 } from "./gc";
 import {
+  applyAutoDownloadPolicy,
+  autoDownloadPolicyFromConfig,
+  computeHeroBookId,
+  computeTopRecentReadingIds,
+  evaluateEvictionEligibility,
+  evictionPolicyFromConfig,
+  EVICTION_REASON_LABEL,
+  summarizeSpaceOptimization,
+  type EvictionBookSnapshot,
+  type EvictionEvaluation,
+  type EvictionEvaluationContext,
+  type EvictionSyncContext,
+  type SpaceOptimizationSummary,
+} from "./eviction";
+import {
   debounceDelayMsForKind,
   DriveOutboxStore,
   outboxKeyForEpub,
@@ -40,6 +55,7 @@ import type {
   BuiltinClientInfo,
   CustomOAuthClientInput,
   DeviceSyncStateInfo,
+  DownloadErrorInfo,
   DriveFileMeta,
   DriveLayout,
   DriveSyncConfig,
@@ -47,6 +63,8 @@ import type {
   DriveTransport,
   EditionDownloadCandidate,
   EditionTransferState,
+  EvictionBookInfo,
+  EvictionEventSummary,
   GloballyDeletedComponentInfo,
   RemoteFileIndexEntry,
   SyncAuthStatus,
@@ -88,7 +106,7 @@ export interface DriveSyncEngineOptions {
 }
 
 interface ParsedRemoteDescriptor {
-  kind: "epub" | "book_shard" | "progress_shard" | "links_shard" | "stats_shard" | "device_state";
+  kind: "epub" | "cover" | "book_shard" | "progress_shard" | "links_shard" | "stats_shard" | "device_state";
   bookId?: BookId;
   deviceId?: DeviceId;
   fileHash?: HashHex;
@@ -154,6 +172,10 @@ function compareByCreatedThenId(a: RemoteFileIndexEntry, b: RemoteFileIndexEntry
   return a.fileId < b.fileId ? -1 : a.fileId > b.fileId ? 1 : 0;
 }
 
+function defaultBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
 export function classifyRemoteEntry(
   entry: RemoteFileIndexEntry,
   layout: DriveLayout,
@@ -168,6 +190,14 @@ export function classifyRemoteEntry(
     const hash = p.tv_file_hash ?? p.tv_hash;
     if (hash && validateHashHex(hash)) {
       return { kind: "epub", fileHash: hash };
+    }
+    return null;
+  }
+
+  if (tvType === "cover" || (layout.coversFolderId && parentId === layout.coversFolderId)) {
+    const hash = p.tv_file_hash ?? p.tv_hash;
+    if (hash && validateHashHex(hash)) {
+      return { kind: "cover", fileHash: hash };
     }
     return null;
   }
@@ -219,6 +249,8 @@ function descriptorKey(desc: ParsedRemoteDescriptor): string {
   switch (desc.kind) {
     case "epub":
       return `epub:${desc.fileHash}`;
+    case "cover":
+      return `cover:${desc.fileHash}`;
     case "book_shard":
       return `book:${desc.bookId}:${desc.deviceId}`;
     case "progress_shard":
@@ -270,6 +302,7 @@ function isInsideLayout(file: DriveFileMeta, layout: DriveLayout): boolean {
     layout.linksFolderId,
     layout.statsFolderId,
     layout.bookShardsFolderId,
+    ...(layout.coversFolderId ? [layout.coversFolderId] : []),
   ]);
   return Boolean(file.parents?.some((p) => layoutIds.has(p)));
 }
@@ -298,6 +331,10 @@ export class DriveSyncEngine {
   private lastError?: { code: string; message: string; at: number };
   private bookStatuses: Record<BookId, BookSyncStatus> = {};
   private editionStatuses: Record<HashHex, EditionTransferState> = {};
+  private downloadErrors: Record<HashHex, DownloadErrorInfo> = {};
+  private lastEviction?: EvictionEventSummary;
+  private openReaderBookId?: string | null;
+  private layoutCoverChecked = false;
   private materializedNotices: SyncNotice[] = [];
   private runtimeNotices: SyncNotice[] = [];
   private cachedLocalShardDeviceIds: DeviceId[] = [];
@@ -496,9 +533,20 @@ export class DriveSyncEngine {
       activeTransfer: this.activeTransfer ? { ...this.activeTransfer } : undefined,
       bookStatuses: { ...this.bookStatuses },
       editionStatuses: { ...this.editionStatuses },
+      downloadErrors: Object.fromEntries(
+        Object.entries(this.downloadErrors).map(([k, v]) => [k, { ...v }]),
+      ),
+      lastEviction: this.lastEviction
+        ? { ...this.lastEviction, items: this.lastEviction.items.map((it) => ({ ...it })) }
+        : undefined,
       notices,
       lastError: this.lastError ? { ...this.lastError } : undefined,
     };
+  }
+
+  /** UI reports the currently open reader book so auto eviction never releases the open book. */
+  setOpenReaderBookId(bookId: string | null): void {
+    this.openReaderBookId = bookId;
   }
 
   subscribeStatus(listener: (snapshot: SyncStatusSnapshot) => void): () => void {
@@ -513,14 +561,30 @@ export class DriveSyncEngine {
     await this.init();
     const prevEnabled = this.config.enabled;
     const prevPaused = this.config.pausedManual;
+    const validDone = new Set(["after_sync", "after_7d", "keep_local"]);
+    const validUnstarted = new Set(["after_24h", "after_7d", "keep_local"]);
+    const validAutoDl = new Set(["on_demand", "reading_only", "up_to_50mb", "all"]);
+    let nextAutoDownloadPolicy = this.config.autoDownloadPolicy ?? autoDownloadPolicyFromConfig(this.config);
+    if (patch.autoDownloadPolicy !== undefined && validAutoDl.has(patch.autoDownloadPolicy)) {
+      nextAutoDownloadPolicy = patch.autoDownloadPolicy;
+    }
+    let nextAutoDownloadMaxMb =
+      patch.autoDownloadMaxMb !== undefined
+        ? Math.max(0, Math.min(2048, Number(patch.autoDownloadMaxMb) || 0))
+        : this.config.autoDownloadMaxMb;
+    if (patch.autoDownloadPolicy !== undefined && validAutoDl.has(patch.autoDownloadPolicy)) {
+      const mapped = applyAutoDownloadPolicy(patch.autoDownloadPolicy);
+      if (patch.autoDownloadMaxMb === undefined) nextAutoDownloadMaxMb = mapped.autoDownloadMaxMb;
+    } else if (patch.autoDownloadMaxMb !== undefined && patch.autoDownloadPolicy === undefined) {
+      nextAutoDownloadPolicy = nextAutoDownloadMaxMb <= 0 ? "on_demand" : nextAutoDownloadMaxMb >= 2048 ? "all" : "up_to_50mb";
+    }
+    if (!validAutoDl.has(nextAutoDownloadPolicy)) nextAutoDownloadPolicy = "up_to_50mb";
     this.config = {
       ...this.config,
       ...patch,
       schemaVersion: 1,
-      autoDownloadMaxMb:
-        patch.autoDownloadMaxMb !== undefined
-          ? Math.max(0, Math.min(2048, Number(patch.autoDownloadMaxMb) || 0))
-          : this.config.autoDownloadMaxMb,
+      autoDownloadMaxMb: nextAutoDownloadMaxMb,
+      autoDownloadPolicy: nextAutoDownloadPolicy,
       remoteEpubGraceDays:
         patch.remoteEpubGraceDays !== undefined
           ? Math.max(0, Math.min(365, Math.floor(Number(patch.remoteEpubGraceDays) || 0)))
@@ -529,6 +593,40 @@ export class DriveSyncEngine {
         patch.retiredDevices !== undefined
           ? [...new Set(patch.retiredDevices.filter((d) => validateDeviceId(d) && d !== this.deviceId))].sort()
           : this.config.retiredDevices,
+      autoOffloadEnabled:
+        patch.autoOffloadEnabled !== undefined ? Boolean(patch.autoOffloadEnabled) : defaultBool(this.config.autoOffloadEnabled, false),
+      keepReadingDays:
+        patch.keepReadingDays !== undefined
+          ? Math.max(1, Math.min(365, Math.floor(Number(patch.keepReadingDays) || 14)))
+          : Math.max(1, Math.min(365, Math.floor(Number(this.config.keepReadingDays) || 14))),
+      keepReadingCount:
+        patch.keepReadingCount !== undefined
+          ? Math.max(0, Math.min(100, Math.floor(Number(patch.keepReadingCount) || 0)))
+          : Math.max(0, Math.min(100, Math.floor(Number(this.config.keepReadingCount ?? 3)))),
+      donePolicy:
+        patch.donePolicy !== undefined && validDone.has(patch.donePolicy)
+          ? patch.donePolicy
+          : validDone.has(this.config.donePolicy)
+            ? this.config.donePolicy
+            : "after_sync",
+      unstartedPolicy:
+        patch.unstartedPolicy !== undefined && validUnstarted.has(patch.unstartedPolicy)
+          ? patch.unstartedPolicy
+          : validUnstarted.has(this.config.unstartedPolicy)
+            ? this.config.unstartedPolicy
+            : "after_24h",
+      wifiOnlyAutoDownload:
+        patch.wifiOnlyAutoDownload !== undefined
+          ? Boolean(patch.wifiOnlyAutoDownload)
+          : defaultBool(this.config.wifiOnlyAutoDownload, true),
+      autoOffloadGuideDismissed:
+        patch.autoOffloadGuideDismissed !== undefined
+          ? Boolean(patch.autoOffloadGuideDismissed)
+          : defaultBool(this.config.autoOffloadGuideDismissed, false),
+      skipSingleEvictConfirm:
+        patch.skipSingleEvictConfirm !== undefined
+          ? Boolean(patch.skipSingleEvictConfirm)
+          : defaultBool(this.config.skipSingleEvictConfirm, false),
     };
     await this.saveConfig();
     this.recomputeGlobalStateFromLocal();
@@ -692,10 +790,450 @@ export class DriveSyncEngine {
       targetHash = cand?.fileHash;
     }
     if (!targetHash) return;
+    delete this.downloadErrors[targetHash];
     this.priorityDownloads.add(targetHash);
     this.editionStatuses[targetHash] = "downloading";
     this.emitStatus();
     await this.syncNow({ reason: "priority_download", forceIgnorePause: false });
+    const err = this.downloadErrors[targetHash];
+    if (err) {
+      throw new DriveSyncError(err.code, err.message);
+    }
+  }
+
+  /** Cancel an in-flight priority download and restore clean cloud_only state. */
+  async cancelDownload(bookIdOrFileHash: string): Promise<void> {
+    await this.init();
+    let targetHash: HashHex | undefined;
+    if (validateHashHex(bookIdOrFileHash)) {
+      targetHash = bookIdOrFileHash;
+    } else if (this.activeTransfer && this.activeTransfer.bookId === bookIdOrFileHash) {
+      targetHash = this.activeTransfer.fileHash;
+    } else {
+      const mat = this.lastMaterialized ?? (await this.adapter.rematerializeLocalLibrary());
+      this.lastMaterialized = mat;
+      targetHash = mat.missingEditions.find(
+        (e) => e.canonicalBookId === bookIdOrFileHash || e.homeBookId === bookIdOrFileHash,
+      )?.fileHash;
+    }
+    if (!targetHash) return;
+    this.priorityDownloads.delete(targetHash);
+    delete this.downloadErrors[targetHash];
+    if (this.activeTransfer?.fileHash === targetHash) {
+      await this.transport.cancelTransfers().catch(() => {});
+      this.activeTransfer = undefined;
+    }
+    if (this.editionStatuses[targetHash] === "downloading" || this.editionStatuses[targetHash] === "error") {
+      this.editionStatuses[targetHash] = "cloud_only";
+    }
+    this.emitStatus();
+  }
+
+  /* ================= Local Space Optimization / Eviction (Item #209) ================= */
+
+  private evictionSyncContext(
+    book: EvictionBookInfo,
+    layout: DriveLayout | undefined,
+    allowWhileSyncing = false,
+  ): EvictionSyncContext {
+    const hash = book.fileHash;
+    const remoteEntry = hash && layout ? this.findRemoteEpubByHash(layout, hash, false) : undefined;
+    const members = book.memberBookIds?.length ? book.memberBookIds : [book.bookId];
+    const outboxPending = Boolean(
+      (hash && this.outbox.hasPending(outboxKeyForEpub(hash))) ||
+        members.some(
+          (m) =>
+            this.outbox.hasPending(`book:${m}:${this.deviceId}`) ||
+            this.outbox.hasPending(`progress:${m}:${this.deviceId}`),
+        ),
+    );
+    return {
+      connected: this.auth.connected,
+      enabled: this.config.enabled,
+      pausedManual: Boolean(this.config.pausedManual),
+      globalState: this.globalState,
+      fullIndexValid: this.syncState.fullIndexValid,
+      cloudMissing: Boolean(hash && this.syncState.cloudMissingFileHashes.includes(hash)),
+      outboxPending,
+      remoteEntry: remoteEntry
+        ? {
+            fileId: remoteEntry.fileId,
+            trashed: remoteEntry.trashed,
+            sha256Checksum: remoteEntry.sha256Checksum,
+            size: remoteEntry.size,
+            appProperties: remoteEntry.appProperties,
+          }
+        : undefined,
+      allowWhileSyncing,
+    };
+  }
+
+  private buildEvictionEvalContext(
+    books: EvictionBookInfo[],
+    options: { openReaderBookId?: string; heroBookId?: string; now?: number } = {},
+  ): EvictionEvaluationContext {
+    const settings = evictionPolicyFromConfig(this.config);
+    const snapshots = books as unknown as EvictionBookSnapshot[];
+    return {
+      now: options.now ?? this.nowFn(),
+      settings,
+      openReaderBookId: options.openReaderBookId ?? (this.openReaderBookId || undefined),
+      heroBookId: options.heroBookId ?? computeHeroBookId(snapshots),
+      topRecentReadingIds: computeTopRecentReadingIds(snapshots, settings.keepReadingCount),
+    };
+  }
+
+  private findEvictionBook(books: EvictionBookInfo[], key: string): EvictionBookInfo | undefined {
+    return books.find(
+      (b) =>
+        b.bookId === key ||
+        b.canonicalBookId === key ||
+        b.fileHash === key ||
+        (b.memberBookIds ?? []).includes(key),
+    );
+  }
+
+  private async recordCloudMissingDuringEviction(fileHash: HashHex, bookId?: BookId): Promise<void> {
+    if (!this.syncState.cloudMissingFileHashes.includes(fileHash)) {
+      this.syncState.cloudMissingFileHashes.push(fileHash);
+    }
+    this.upsertRuntimeNotice({
+      id: `cloud_missing:${fileHash}`,
+      level: "warning",
+      kind: "cloud_file_missing",
+      ...(bookId ? { bookId } : {}),
+      fileHash,
+      message: `检测到云端电子书文件（${fileHash.slice(0, 8)}）在 Google Drive 中已被移除，已保留本地副本并中止释放`,
+      createdAt: this.nowFn(),
+    });
+    await this.saveSyncState().catch(() => {});
+    this.emitStatus();
+  }
+
+  /**
+   * Mandatory live remote re-verification before deleting ANY local edition:
+   * calls Drive files.get and requires non-trashed, SHA-256 === fileHash, and size match.
+   */
+  private async liveVerifyRemoteEpubForEviction(
+    layout: DriveLayout | undefined,
+    book: EvictionBookInfo,
+  ): Promise<{
+    ok: boolean;
+    reasonCode?: string;
+    reason?: string;
+    verified?: { sha256: HashHex; size: number; verifiedAt: number; fileId: string; revision?: string };
+  }> {
+    if (!layout || !book.fileHash) {
+      return { ok: false, reasonCode: "remote_missing", reason: EVICTION_REASON_LABEL.remote_missing };
+    }
+    const remote = this.findRemoteEpubByHash(layout, book.fileHash, false);
+    if (!remote) {
+      return { ok: false, reasonCode: "remote_missing", reason: EVICTION_REASON_LABEL.remote_missing };
+    }
+    if (typeof this.transport.getFile !== "function") {
+      return {
+        ok: false,
+        reasonCode: "remote_checksum_unavailable",
+        reason: "当前环境无法实时复检云端副本，已中止释放本地文件",
+      };
+    }
+    let meta: DriveFileMeta;
+    try {
+      meta = await this.transport.getFile(remote.fileId);
+    } catch (err) {
+      const parsed = parseDriveIpcError(err);
+      if (parsed.code === "not_found" || parsed.status === 404 || parsed.status === 410) {
+        await this.recordCloudMissingDuringEviction(book.fileHash, book.canonicalBookId);
+        return { ok: false, reasonCode: "cloud_missing", reason: EVICTION_REASON_LABEL.cloud_missing };
+      }
+      return { ok: false, reasonCode: parsed.code || "remote_verify_failed", reason: `实时云端复检失败：${parsed.message}` };
+    }
+    if (meta.trashed) {
+      await this.recordCloudMissingDuringEviction(book.fileHash, book.canonicalBookId);
+      return { ok: false, reasonCode: "cloud_missing", reason: EVICTION_REASON_LABEL.cloud_missing };
+    }
+    const indexed = toIndexEntry(meta, remote);
+    this.syncState.remoteFiles[indexed.fileId] = indexed;
+    const propHash =
+      meta.appProperties?.tv_file_hash ?? remote.appProperties?.tv_file_hash ?? remote.appProperties?.tv_hash;
+    if (propHash && propHash !== book.fileHash) {
+      return { ok: false, reasonCode: "remote_hash_mismatch", reason: EVICTION_REASON_LABEL.remote_hash_mismatch };
+    }
+    if (!meta.sha256Checksum) {
+      return {
+        ok: false,
+        reasonCode: "remote_checksum_unavailable",
+        reason: "云端文件缺少 SHA-256 校验值，无法确认副本完整，已中止释放",
+      };
+    }
+    if (meta.sha256Checksum !== book.fileHash) {
+      return { ok: false, reasonCode: "remote_hash_mismatch", reason: EVICTION_REASON_LABEL.remote_hash_mismatch };
+    }
+    const remoteSize = Number(meta.size);
+    const localSize = Number(book.size) || 0;
+    if (!Number.isFinite(remoteSize) || remoteSize <= 0) {
+      return { ok: false, reasonCode: "remote_checksum_unavailable", reason: "云端文件大小未知，无法确认副本完整，已中止释放" };
+    }
+    if (localSize > 0 && remoteSize !== localSize) {
+      return { ok: false, reasonCode: "remote_size_mismatch", reason: EVICTION_REASON_LABEL.remote_size_mismatch };
+    }
+    return {
+      ok: true,
+      verified: {
+        sha256: meta.sha256Checksum,
+        size: remoteSize,
+        verifiedAt: this.nowFn(),
+        fileId: meta.id,
+        revision: meta.version ?? indexed.version,
+      },
+    };
+  }
+
+  private async evictBookInternal(
+    book: EvictionBookInfo,
+    source: "auto" | "manual",
+    layout: DriveLayout | undefined,
+    evalCtx: EvictionEvaluationContext,
+    options: { allowWhileSyncing?: boolean } = {},
+  ): Promise<{
+    ok: boolean;
+    reasonCode?: string;
+    reason?: string;
+    freedBytes?: number;
+    bookId?: string;
+    fileHash?: string;
+    title?: string;
+  }> {
+    if (!this.adapter.evictLocalEditionFile) {
+      return { ok: false, reasonCode: "unsupported", reason: "当前存储不支持本地空间优化" };
+    }
+    const baseCtx = this.evictionSyncContext(book, layout, Boolean(options.allowWhileSyncing));
+    const cachedEval = evaluateEvictionEligibility(book, baseCtx, evalCtx);
+    if (source === "manual") {
+      if (cachedEval.hardBlocked && cachedEval.reasonCode !== "remote_checksum_unavailable") {
+        return { ok: false, reasonCode: cachedEval.reasonCode, reason: cachedEval.reasonLabel };
+      }
+      if (!cachedEval.manualEligible && !cachedEval.canAttemptLiveManual) {
+        return { ok: false, reasonCode: cachedEval.reasonCode, reason: cachedEval.reasonLabel };
+      }
+    } else {
+      if (!cachedEval.autoEligible && cachedEval.reasonCode !== "remote_checksum_unavailable") {
+        return { ok: false, reasonCode: cachedEval.reasonCode, reason: cachedEval.reasonLabel };
+      }
+      if (!this.config.autoOffloadEnabled) {
+        return { ok: false, reasonCode: "auto_disabled", reason: EVICTION_REASON_LABEL.auto_disabled };
+      }
+    }
+
+    const live = await this.liveVerifyRemoteEpubForEviction(layout, book);
+    if (!live.ok || !live.verified) {
+      return {
+        ok: false,
+        reasonCode: live.reasonCode ?? "remote_verify_failed",
+        reason: live.reason ?? "云端实时复检失败，已中止释放",
+      };
+    }
+
+    const liveCtx: EvictionSyncContext = {
+      ...baseCtx,
+      cloudMissing: false,
+      remoteEntry: {
+        fileId: live.verified.fileId,
+        trashed: false,
+        sha256Checksum: live.verified.sha256,
+        size: live.verified.size,
+        appProperties: book.fileHash ? { tv_file_hash: book.fileHash } : undefined,
+      },
+    };
+    const finalEval = evaluateEvictionEligibility(book, liveCtx, evalCtx);
+    if (source === "manual") {
+      if (!finalEval.manualEligible) {
+        return { ok: false, reasonCode: finalEval.reasonCode, reason: finalEval.reasonLabel };
+      }
+    } else if (!finalEval.autoEligible) {
+      return { ok: false, reasonCode: finalEval.reasonCode, reason: finalEval.reasonLabel };
+    }
+
+    try {
+      const res = await this.adapter.evictLocalEditionFile({
+        bookId: book.canonicalBookId,
+        fileHash: book.fileHash,
+        evictedBy: source,
+        verifiedRemote: {
+          sha256: live.verified.sha256,
+          size: live.verified.size,
+          verifiedAt: live.verified.verifiedAt,
+          fileId: live.verified.fileId,
+          revision: live.verified.revision,
+        },
+      });
+      if (book.fileHash) {
+        this.priorityDownloads.delete(book.fileHash);
+        delete this.downloadErrors[book.fileHash];
+        this.editionStatuses[book.fileHash] = "cloud_only";
+      }
+      return {
+        ok: true,
+        freedBytes: res.freedBytes,
+        bookId: res.canonicalBookId,
+        fileHash: res.fileHash,
+        title: res.title,
+      };
+    } catch (err) {
+      const code =
+        err && typeof err === "object" && typeof (err as { code?: unknown }).code === "string"
+          ? (err as { code: string }).code
+          : "evict_failed";
+      return {
+        ok: false,
+        reasonCode: code,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  private async refreshAfterEviction(): Promise<void> {
+    this.lastMaterialized = await this.adapter.rematerializeLocalLibrary();
+    this.materializedNotices = this.lastMaterialized.notices;
+    this.recomputeBookAndEditionStatuses();
+  }
+
+  async evaluateLocalEviction(
+    bookIdOrHash: string,
+    options: { openReaderBookId?: string; heroBookId?: string; now?: number } = {},
+  ): Promise<{ book?: EvictionBookInfo; evaluation?: EvictionEvaluation }> {
+    await this.init();
+    const books = (await this.adapter.listEvictionBooks?.()) ?? [];
+    const book = this.findEvictionBook(books, bookIdOrHash);
+    if (!book) return {};
+    const evalCtx = this.buildEvictionEvalContext(books, options);
+    const evaluation = evaluateEvictionEligibility(book, this.evictionSyncContext(book, this.syncState.layout), evalCtx);
+    return { book, evaluation };
+  }
+
+  /** Storage statistics + per-book eligibility preview for settings / batch cleanup UI. */
+  async getSpaceOptimizationSnapshot(
+    options: { openReaderBookId?: string; heroBookId?: string; now?: number } = {},
+  ): Promise<SpaceOptimizationSummary & { heroBookId?: string; topRecentReadingIds: string[] }> {
+    await this.init();
+    const books = (await this.adapter.listEvictionBooks?.()) ?? [];
+    const evalCtx = this.buildEvictionEvalContext(books, options);
+    const infoByBookId = new Map(books.map((b) => [b.bookId, b]));
+    const summary = summarizeSpaceOptimization({
+      books: books as unknown as EvictionBookSnapshot[],
+      syncForBook: (b) => {
+        const info = infoByBookId.get(b.bookId);
+        if (info) return this.evictionSyncContext(info, this.syncState.layout);
+        return {
+          connected: this.auth.connected,
+          enabled: this.config.enabled,
+          pausedManual: Boolean(this.config.pausedManual),
+          globalState: this.globalState,
+          fullIndexValid: this.syncState.fullIndexValid,
+          cloudMissing: false,
+          outboxPending: true,
+        };
+      },
+      context: evalCtx,
+    });
+    return { ...summary, heroBookId: evalCtx.heroBookId, topRecentReadingIds: evalCtx.topRecentReadingIds ?? [] };
+  }
+
+  /**
+   * Public manual eviction entrypoint. Always performs a live remote SHA-256/size recheck
+   * before deleting `books/files/<fileHash>.epub`.
+   */
+  async evictLocalEdition(
+    bookIdOrHash: string,
+    options: {
+      source?: "auto" | "manual";
+      openReaderBookId?: string;
+      heroBookId?: string;
+      now?: number;
+      allowWhileSyncing?: boolean;
+    } = {},
+  ): Promise<{
+    ok: boolean;
+    reasonCode?: string;
+    reason?: string;
+    freedBytes?: number;
+    bookId?: string;
+    fileHash?: string;
+    title?: string;
+  }> {
+    await this.init();
+    const source = options.source ?? "manual";
+    if (!this.adapter.listEvictionBooks || !this.adapter.evictLocalEditionFile) {
+      return { ok: false, reasonCode: "unsupported", reason: "当前存储不支持本地空间优化" };
+    }
+    const books = await this.adapter.listEvictionBooks();
+    const book = this.findEvictionBook(books, bookIdOrHash);
+    if (!book) {
+      return { ok: false, reasonCode: "not_found", reason: "未找到书籍" };
+    }
+    const evalCtx = this.buildEvictionEvalContext(books, options);
+    const res = await this.evictBookInternal(book, source, this.syncState.layout, evalCtx, {
+      allowWhileSyncing: options.allowWhileSyncing,
+    });
+    if (!res.ok) return res;
+    const item = {
+      bookId: res.bookId ?? book.canonicalBookId,
+      fileHash: res.fileHash ?? book.fileHash ?? "",
+      title: res.title ?? book.title,
+      size: res.freedBytes ?? 0,
+    };
+    this.lastEviction = {
+      source,
+      count: 1,
+      freedBytes: item.size,
+      at: this.nowFn(),
+      items: [item],
+    };
+    await this.refreshAfterEviction();
+    await this.saveSyncState().catch(() => {});
+    this.emitStatus();
+    if (this.onRemoteDataMaterialized) await this.onRemoteDataMaterialized();
+    return res;
+  }
+
+  private async runAutoEviction(layout: DriveLayout): Promise<void> {
+    if (!this.config.autoOffloadEnabled) return;
+    if (!this.auth.connected || !this.config.enabled || this.config.pausedManual) return;
+    if (!this.syncState.fullIndexValid) return;
+    if (!this.adapter.listEvictionBooks || !this.adapter.evictLocalEditionFile) return;
+    const books = await this.adapter.listEvictionBooks();
+    if (!books.length) return;
+    const evalCtx = this.buildEvictionEvalContext(books);
+    const items: EvictionEventSummary["items"] = [];
+    let freed = 0;
+    for (const book of books) {
+      const ctx = this.evictionSyncContext(book, layout, true);
+      const ev = evaluateEvictionEligibility(book, ctx, evalCtx);
+      if (!ev.autoEligible) continue;
+      const res = await this.evictBookInternal(book, "auto", layout, evalCtx, { allowWhileSyncing: true }).catch(() => ({
+        ok: false as const,
+      }));
+      if (!res.ok) continue;
+      items.push({
+        bookId: res.bookId ?? book.canonicalBookId,
+        fileHash: res.fileHash ?? book.fileHash ?? "",
+        title: res.title ?? book.title,
+        size: res.freedBytes ?? 0,
+      });
+      freed += res.freedBytes ?? 0;
+    }
+    if (!items.length) return;
+    this.lastEviction = {
+      source: "auto",
+      count: items.length,
+      freedBytes: freed,
+      at: this.nowFn(),
+      items,
+    };
+    await this.saveSyncState().catch(() => {});
+    await this.refreshAfterEviction();
+    this.emitStatus();
+    if (this.onRemoteDataMaterialized) await this.onRemoteDataMaterialized();
   }
 
   async reuploadMissingCloudEpub(fileHash: HashHex): Promise<void> {
@@ -811,8 +1349,11 @@ export class DriveSyncEngine {
     this.emitStatus();
 
     try {
-      const layout = this.syncState.layout ?? (await this.transport.ensureLayout());
-      if (!this.syncState.layout) {
+      let layout = this.syncState.layout;
+      if (!layout || (!layout.coversFolderId && !this.layoutCoverChecked)) {
+        this.layoutCoverChecked = true;
+        const ensured = await this.transport.ensureLayout();
+        layout = layout ? { ...layout, ...ensured } : ensured;
         this.syncState.layout = layout;
         await this.saveSyncState();
       }
@@ -861,6 +1402,12 @@ export class DriveSyncEngine {
         if (this.onRemoteDataMaterialized) await this.onRemoteDataMaterialized();
       }
 
+      // Lightweight WebP cover thumbnail sync (`data/covers/`).
+      const coverUpdated = await this.processCoverSync(layout);
+      if (coverUpdated && this.onRemoteDataMaterialized) {
+        await this.onRemoteDataMaterialized();
+      }
+
       // Upload/update our own device state file (`data/devices/<deviceId>.json`) with exact `observedDeletions`.
       await this.maybeUploadOwnDeviceState(layout, isBootstrap);
 
@@ -869,11 +1416,14 @@ export class DriveSyncEngine {
 
       // Finalize success state.
       this.syncState.lastSyncedAt = this.nowFn();
-      await this.saveSyncState();
       this.offlineBackoffAttempt = 0;
       this.clearRuntimeNotice("quota_exceeded");
       this.clearRuntimeNotice("disk_full");
       this.globalState = this.config.pausedManual ? "paused_manual" : "idle";
+      await this.saveSyncState();
+      if (this.config.autoOffloadEnabled && this.globalState === "idle") {
+        await this.runAutoEviction(layout);
+      }
       this.recomputeBookAndEditionStatuses();
       this.emitStatus();
       void reason;
@@ -912,6 +1462,7 @@ export class DriveSyncEngine {
       layout.linksFolderId,
       layout.statsFolderId,
       layout.devicesFolderId,
+      ...(layout.coversFolderId ? [layout.coversFolderId] : []),
     ];
 
     const listedFiles: DriveFileMeta[] = [];
@@ -1003,7 +1554,7 @@ export class DriveSyncEngine {
     for (const entry of Object.values(this.syncState.remoteFiles)) {
       if (entry.trashed) continue;
       const desc = classifyRemoteEntry(entry, layout);
-      if (!desc || desc.kind === "epub") continue;
+      if (!desc || desc.kind === "epub" || desc.kind === "cover") continue;
       const key = descriptorKey(desc);
       const list = groups.get(key) ?? [];
       list.push(entry);
@@ -1393,7 +1944,7 @@ export class DriveSyncEngine {
       await this.saveSyncState();
     }
 
-    // 4c. Download missing cloud EPUBs (priority requests first, then auto-download <= autoDownloadMaxMb).
+    // 4c. Download missing cloud EPUBs (priority requests first, then policy-controlled auto-download).
     const missing = (this.lastMaterialized?.missingEditions ?? []).slice();
     missing.sort((a, b) => {
       const pa = this.priorityDownloads.has(a.fileHash) ? 0 : 1;
@@ -1405,7 +1956,16 @@ export class DriveSyncEngine {
       return a.size - b.size;
     });
 
+    const policy = autoDownloadPolicyFromConfig(this.config);
     const maxAutoBytes = Math.max(0, this.config.autoDownloadMaxMb) * 1024 * 1024;
+    let metered = false;
+    if (this.config.wifiOnlyAutoDownload && typeof this.transport.isMeteredNetwork === "function") {
+      try {
+        metered = (await this.transport.isMeteredNetwork()) === true;
+      } catch {
+        metered = false;
+      }
+    }
     let downloadedAny = false;
 
     for (const cand of missing) {
@@ -1416,25 +1976,37 @@ export class DriveSyncEngine {
       }
 
       const isPriority = this.priorityDownloads.has(cand.fileHash);
-      const size = remoteEntry.size || cand.size;
+      const size = Number(remoteEntry.size) || cand.size;
       const autoEligible =
+        !isPriority &&
+        !cand.evicted &&
+        !metered &&
         !cand.componentHasLocalEdition &&
-        maxAutoBytes > 0 &&
-        size <= maxAutoBytes;
+        (policy === "reading_only"
+          ? Boolean(cand.referencedByLatestProgress)
+          : policy === "up_to_50mb"
+            ? maxAutoBytes > 0 && size <= maxAutoBytes
+            : policy === "all"
+              ? true
+              : false);
+
+      const remoteRef: RemoteFileRef = {
+        provider: "google-drive",
+        fileId: remoteEntry.fileId,
+        revision: remoteEntry.version,
+        modifiedTime: parseIsoMillis(remoteEntry.modifiedTime),
+        lastSyncedAt: this.nowFn(),
+      };
 
       if (!isPriority && !autoEligible) {
-        // Leave as cloud_only for on-demand click download.
-        await this.adapter.updateLocalEditionRemoteState(cand.fileHash, "pending-download", {
-          provider: "google-drive",
-          fileId: remoteEntry.fileId,
-          revision: remoteEntry.version,
-          modifiedTime: parseIsoMillis(remoteEntry.modifiedTime),
-        });
-        this.editionStatuses[cand.fileHash] = "cloud_only";
+        // Leave as cloud_only for on-demand click download (evicted editions stay evicted).
+        await this.adapter.updateLocalEditionRemoteState(cand.fileHash, "pending-download", remoteRef);
+        this.editionStatuses[cand.fileHash] = this.downloadErrors[cand.fileHash] ? "error" : "cloud_only";
         continue;
       }
 
       const tempPartPath = joinLogical(this.port.root, `${DRIVE_SYNC_TMP_REL}/${cand.fileHash}.epub.part`);
+      delete this.downloadErrors[cand.fileHash];
       this.editionStatuses[cand.fileHash] = "downloading";
       this.activeTransfer = {
         direction: "download",
@@ -1446,39 +2018,170 @@ export class DriveSyncEngine {
       };
       this.emitStatus();
 
-      const dl = await this.transport.downloadEpub({
-        fileHash: cand.fileHash,
-        driveFileId: remoteEntry.fileId,
-        tempPartPath,
-        expectedSize: size,
-        onProgress: (ev) => {
-          this.activeTransfer = {
-            direction: "download",
+      try {
+        const dl = await this.transport.downloadEpub({
+          fileHash: cand.fileHash,
+          driveFileId: remoteEntry.fileId,
+          tempPartPath,
+          expectedSize: size,
+          onProgress: (ev) => {
+            this.activeTransfer = {
+              direction: "download",
+              bookId: cand.canonicalBookId,
+              fileHash: cand.fileHash,
+              title: cand.title,
+              loadedBytes: ev.loadedBytes,
+              totalBytes: ev.totalBytes,
+            };
+            this.emitStatus();
+          },
+        });
+
+        await this.adapter.installVerifiedDownloadedEdition(cand.fileHash, dl.tempPath, remoteRef, dl.size);
+        this.priorityDownloads.delete(cand.fileHash);
+        delete this.downloadErrors[cand.fileHash];
+        this.editionStatuses[cand.fileHash] = "synced";
+        this.activeTransfer = undefined;
+        downloadedAny = true;
+      } catch (err) {
+        const parsed = parseDriveIpcError(err);
+        const now = this.nowFn();
+        this.activeTransfer = undefined;
+        this.priorityDownloads.delete(cand.fileHash);
+        // Always discard partial temp file on failure (Rust already removes on checksum mismatch).
+        await this.port.remove(tempPartPath).catch(() => {});
+        await this.adapter.updateLocalEditionRemoteState(cand.fileHash, "pending-download", remoteRef).catch(() => {});
+        if (parsed.code === "cancelled") {
+          delete this.downloadErrors[cand.fileHash];
+          this.editionStatuses[cand.fileHash] = "cloud_only";
+          this.emitStatus();
+          continue;
+        }
+        this.downloadErrors[cand.fileHash] = { code: parsed.code, message: parsed.message, at: now };
+        this.editionStatuses[cand.fileHash] = "error";
+        if (parsed.code === "not_found" || parsed.reason === "trashed") {
+          if (!this.syncState.cloudMissingFileHashes.includes(cand.fileHash)) {
+            this.syncState.cloudMissingFileHashes.push(cand.fileHash);
+          }
+          this.upsertRuntimeNotice({
+            id: `cloud_missing:${cand.fileHash}`,
+            level: "warning",
+            kind: "cloud_file_missing",
             bookId: cand.canonicalBookId,
             fileHash: cand.fileHash,
-            title: cand.title,
-            loadedBytes: ev.loadedBytes,
-            totalBytes: ev.totalBytes,
-          };
-          this.emitStatus();
-        },
-      });
-
-      const remoteRef: RemoteFileRef = {
-        provider: "google-drive",
-        fileId: remoteEntry.fileId,
-        revision: remoteEntry.version,
-        modifiedTime: parseIsoMillis(remoteEntry.modifiedTime),
-        lastSyncedAt: this.nowFn(),
-      };
-      await this.adapter.installVerifiedDownloadedEdition(cand.fileHash, dl.tempPath, remoteRef, dl.size);
-      this.priorityDownloads.delete(cand.fileHash);
-      this.editionStatuses[cand.fileHash] = "synced";
-      this.activeTransfer = undefined;
-      downloadedAny = true;
+            message: `云端电子书（${cand.fileHash.slice(0, 8)}）已不在 Google Drive 中，本地书目与批注已保留`,
+            createdAt: now,
+          });
+          await this.saveSyncState().catch(() => {});
+        }
+        this.emitStatus();
+        if (
+          parsed.code === "network_error" ||
+          parsed.code === "rate_limited" ||
+          parsed.code === "auth_expired" ||
+          parsed.code === "quota_exceeded" ||
+          parsed.code === "disk_full"
+        ) {
+          throw parsed;
+        }
+        // checksum mismatch / missing remote: keep cloud_only and continue with other editions.
+        continue;
+      }
     }
 
     return downloadedAny;
+  }
+
+  /* ================= Lightweight Cover Thumbnail Sync (`data/covers/`) ================= */
+
+  private findRemoteCoverByHash(
+    layout: DriveLayout,
+    fileHash: HashHex,
+    includeTrashed = false,
+  ): RemoteFileIndexEntry | undefined {
+    const matches: RemoteFileIndexEntry[] = [];
+    for (const entry of Object.values(this.syncState.remoteFiles)) {
+      if (!includeTrashed && entry.trashed) continue;
+      const desc = classifyRemoteEntry(entry, layout);
+      if (desc?.kind === "cover" && desc.fileHash === fileHash) matches.push(entry);
+    }
+    matches.sort(compareByCreatedThenId);
+    return matches[0];
+  }
+
+  private async processCoverSync(layout: DriveLayout): Promise<boolean> {
+    if (!layout.coversFolderId) return false;
+    if (typeof this.transport.uploadCover !== "function" || typeof this.transport.downloadCover !== "function") {
+      return false;
+    }
+    const mat = this.lastMaterialized;
+    if (!mat) return false;
+    const ownerByHash = new Map<HashHex, { canonicalBookId: BookId; title: string }>();
+    for (const comp of mat.components) {
+      if (comp.deleted) continue;
+      const work = mat.mergedWorks.find((w) => w.component.canonicalBookId === comp.canonicalBookId);
+      const title = work?.book.titleOverride?.value?.title || work?.book.baseTitle || comp.canonicalBookId;
+      for (const ed of work?.editions ?? []) ownerByHash.set(ed.fileHash, { canonicalBookId: comp.canonicalBookId, title });
+      for (const fh of comp.fileHashes) {
+        if (!ownerByHash.has(fh)) ownerByHash.set(fh, { canonicalBookId: comp.canonicalBookId, title });
+      }
+    }
+
+    // Upload lightweight WebP thumbnails for editions whose EPUB body is confirmed on Drive.
+    const activeEpubHashes = this.getActiveRemoteEpubHashes(layout);
+    const uploads = (await this.adapter.listLocalCoverUploads?.()) ?? [];
+    for (const up of uploads) {
+      if (!activeEpubHashes.has(up.fileHash)) continue;
+      if (!ownerByHash.has(up.fileHash)) continue;
+      if (this.findRemoteCoverByHash(layout, up.fileHash, false)) continue;
+      try {
+        const meta = await this.transport.uploadCover!({
+          fileHash: up.fileHash,
+          localPath: up.localPath,
+          fileName: `cover__${up.fileHash.slice(0, 12)}.webp`,
+          coversFolderId: layout.coversFolderId,
+        });
+        const indexed = toIndexEntry(meta);
+        indexed.appProperties = indexed.appProperties ?? {
+          tv_type: "cover",
+          tv_file_hash: up.fileHash,
+          tv_schema: String(SCHEMA_VERSION),
+        };
+        indexed.lastProcessedVersion = indexed.version;
+        indexed.lastProcessedModifiedTime = indexed.modifiedTime;
+        this.syncState.remoteFiles[indexed.fileId] = indexed;
+      } catch {
+        // Best-effort cover upload; never fail book sync because of a thumbnail.
+      }
+    }
+
+    // Download missing covers for devices that never downloaded the original EPUB.
+    let installedAny = false;
+    for (const entry of Object.values(this.syncState.remoteFiles)) {
+      if (entry.trashed) continue;
+      const desc = classifyRemoteEntry(entry, layout);
+      if (desc?.kind !== "cover" || !desc.fileHash) continue;
+      const owner = ownerByHash.get(desc.fileHash);
+      if (!owner) continue;
+      const hasCover = await this.adapter.hasLocalCover?.(owner.canonicalBookId).catch(() => false);
+      if (hasCover) continue;
+      try {
+        const tempPath = joinLogical(this.port.root, `${DRIVE_SYNC_TMP_REL}/cover-${desc.fileHash}.webp.part`);
+        const dl = await this.transport.downloadCover!({
+          fileHash: desc.fileHash,
+          driveFileId: entry.fileId,
+          tempPath,
+        });
+        const installed = await this.adapter.installDownloadedCover?.(owner.canonicalBookId, dl.tempPath ?? tempPath);
+        if (installed) installedAny = true;
+      } catch {
+        // Best-effort cover download; missing cover falls back to typographic placeholder.
+      }
+    }
+    if (installedAny) {
+      await this.saveSyncState().catch(() => {});
+    }
+    return installedAny;
   }
 
   /* ================= Step 5: Device State Upload ================= */

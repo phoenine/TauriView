@@ -22,6 +22,8 @@ use transfer::{
     TransferProgressEvent, UploadRequest, DEFAULT_UPLOAD_CHUNK_SIZE,
 };
 
+pub const MAX_COVER_BYTES: usize = 2 * 1024 * 1024;
+
 pub struct DriveSyncRuntime {
     bridge: Arc<dyn PlatformDriveBridge>,
     oauth: Arc<OAuthManager>,
@@ -200,6 +202,93 @@ pub(crate) fn validate_download_part_path(
     Ok(norm_tmp_dir.join(expected_name))
 }
 
+/// Confines WebP cover upload source to `<appDataDir>/state/covers/<safe>.webp` (regular file, no symlink).
+pub(crate) fn validate_upload_cover_path(app_data_root: &Path, input: &str) -> Result<PathBuf, String> {
+    reject_unsafe_path_input(input)?;
+    let target = PathBuf::from(input);
+    let resolved = if target.is_absolute() {
+        target
+    } else {
+        app_data_root.join(target)
+    };
+    let file_name = resolved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "封面文件名无效".to_string())?;
+    if !file_name.ends_with(".webp")
+        || !file_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err("封面缩略图文件名必须为安全的 .webp 文件名".into());
+    }
+    ensure_no_symlink_in_chain(app_data_root, &["state", "covers"])?;
+    let meta = std::fs::symlink_metadata(&resolved)
+        .map_err(|_| "待上传的本地封面文件不存在".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("上传路径必须是 state/covers 内的普通封面文件".into());
+    }
+    if meta.len() as usize > MAX_COVER_BYTES {
+        return Err("封面缩略图体积超限".into());
+    }
+    let norm_root = app_data_root
+        .canonicalize()
+        .map_err(|e| format!("无法规范化应用数据目录：{e}"))?;
+    let allowed_dir = app_data_root.join("state").join("covers");
+    let norm_allowed = allowed_dir
+        .canonicalize()
+        .map_err(|_| "封面缓存目录 state/covers 不存在".to_string())?;
+    if !norm_allowed.starts_with(&norm_root) {
+        return Err("封面目录越出应用数据目录".into());
+    }
+    let norm_file = resolved
+        .canonicalize()
+        .map_err(|_| "无法规范化待上传封面路径".to_string())?;
+    if norm_file.parent() != Some(norm_allowed.as_path()) {
+        return Err("仅允许上传 state/covers 目录内的封面文件".into());
+    }
+    Ok(norm_file)
+}
+
+/// Confines downloaded cover temp file to `<appDataDir>/state/drive-sync/tmp/cover-<fileHash>.webp.part`.
+pub(crate) fn validate_download_cover_path(
+    app_data_root: &Path,
+    input: &str,
+    file_hash: &str,
+) -> Result<PathBuf, String> {
+    validate_file_hash(file_hash)?;
+    reject_unsafe_path_input(input)?;
+    let expected_name = format!("cover-{file_hash}.webp.part");
+    let target = PathBuf::from(input);
+    let resolved = if target.is_absolute() {
+        target
+    } else {
+        app_data_root.join(target)
+    };
+    if resolved.file_name().and_then(|n| n.to_str()) != Some(expected_name.as_str()) {
+        return Err("封面下载临时文件名必须为 cover-<fileHash>.webp.part".into());
+    }
+    ensure_no_symlink_in_chain(app_data_root, &["state", "drive-sync", "tmp"])?;
+    let allowed_tmp = app_data_root.join("state").join("drive-sync").join("tmp");
+    std::fs::create_dir_all(&allowed_tmp)
+        .map_err(|e| format!("无法创建下载临时目录：{e}"))?;
+    let norm_root = app_data_root
+        .canonicalize()
+        .map_err(|e| format!("无法规范化应用数据目录：{e}"))?;
+    let norm_tmp = allowed_tmp
+        .canonicalize()
+        .map_err(|e| format!("无法规范化下载临时目录：{e}"))?;
+    if !norm_tmp.starts_with(&norm_root) {
+        return Err("下载临时目录越出应用数据目录".into());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&resolved) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err("封面临时目标不得为符号链接或目录".into());
+        }
+    }
+    Ok(norm_tmp.join(expected_name))
+}
+
 #[tauri::command]
 pub(crate) fn drive_builtin_client_info(
     rt: tauri::State<'_, DriveSyncRuntime>,
@@ -285,6 +374,17 @@ pub(crate) async fn drive_list_files(
 ) -> Result<Vec<DriveFileDto>, String> {
     rt.drive
         .list_files(&query)
+        .await
+        .map_err(|e| e.to_ipc_string())
+}
+
+#[tauri::command]
+pub(crate) async fn drive_get_file(
+    rt: tauri::State<'_, DriveSyncRuntime>,
+    file_id: String,
+) -> Result<DriveFileDto, String> {
+    rt.drive
+        .get_file(&file_id)
         .await
         .map_err(|e| e.to_ipc_string())
 }
@@ -393,6 +493,70 @@ pub(crate) async fn drive_epub_download(
     )
     .await
     .map_err(|e| e.to_ipc_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverDownloadResultDto {
+    pub temp_path: String,
+    pub size: u64,
+}
+
+#[tauri::command]
+pub(crate) async fn drive_cover_upload(
+    app: tauri::AppHandle,
+    rt: tauri::State<'_, DriveSyncRuntime>,
+    file_hash: String,
+    local_path: String,
+    file_name: String,
+    covers_folder_id: String,
+) -> Result<DriveFileDto, String> {
+    validate_file_hash(&file_hash)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let safe_path = validate_upload_cover_path(&root, &local_path)?;
+    let bytes = std::fs::read(&safe_path).map_err(|e| format!("读取本地封面失败：{e}"))?;
+    if bytes.is_empty() || bytes.len() > MAX_COVER_BYTES {
+        return Err("本地封面体积无效或超限".into());
+    }
+    rt.drive
+        .upload_cover_binary(&file_hash, &file_name, &covers_folder_id, &bytes)
+        .await
+        .map_err(|e| e.to_ipc_string())
+}
+
+#[tauri::command]
+pub(crate) async fn drive_cover_download(
+    app: tauri::AppHandle,
+    rt: tauri::State<'_, DriveSyncRuntime>,
+    file_hash: String,
+    drive_file_id: String,
+    temp_path: String,
+) -> Result<CoverDownloadResultDto, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let safe_part = validate_download_cover_path(&root, &temp_path, &file_hash)?;
+    let bytes = rt
+        .drive
+        .read_binary(&drive_file_id, MAX_COVER_BYTES)
+        .await
+        .map_err(|e| e.to_ipc_string())?;
+    if bytes.is_empty() {
+        return Err("云端封面文件为空".into());
+    }
+    let tmp_write = safe_part.with_extension("part.write");
+    std::fs::write(&tmp_write, &bytes).map_err(|e| format!("写入封面临时文件失败：{e}"))?;
+    std::fs::rename(&tmp_write, &safe_part).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_write);
+        format!("提交封面临时文件失败：{e}")
+    })?;
+    Ok(CoverDownloadResultDto {
+        temp_path: safe_part.to_string_lossy().to_string(),
+        size: bytes.len() as u64,
+    })
+}
+
+#[tauri::command]
+pub(crate) fn drive_is_metered_network(rt: tauri::State<'_, DriveSyncRuntime>) -> bool {
+    rt.bridge.is_metered_network().unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1540,5 +1704,123 @@ mod tests {
         let net_json: serde_json::Value = serde_json::from_str(&net_err.to_ipc_string()).unwrap();
         assert_eq!(net_json["code"], "network_error");
         assert_eq!(net_json["message"], "连接超时");
+    }
+
+    #[test]
+    fn p4_cover_paths_and_live_cover_file_contracts() {
+        use super::{
+            validate_download_cover_path, validate_upload_cover_path, MAX_COVER_BYTES,
+        };
+
+        let root = std::env::temp_dir().join(format!("tv-cover-path-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("state/covers")).unwrap();
+        std::fs::create_dir_all(root.join("state/drive-sync/tmp")).unwrap();
+        let hash = "a".repeat(64);
+        let good_cover = root.join("state/covers").join(format!("{hash}.thumb.webp"));
+        std::fs::write(&good_cover, b"RIFFWEBP").unwrap();
+        assert!(validate_upload_cover_path(&root, &good_cover.to_string_lossy()).is_ok());
+        assert!(validate_upload_cover_path(&root, &format!("state/covers/{hash}.thumb.webp")).is_ok());
+        // Wrong extension / traversal / outside allowed cover dir rejected
+        let bad_png = root.join("state/covers/bad.png");
+        std::fs::write(&bad_png, b"PNG").unwrap();
+        assert!(validate_upload_cover_path(&root, &bad_png.to_string_lossy()).is_err());
+        assert!(validate_upload_cover_path(&root, "state/library.v2.json").is_err());
+        assert!(validate_upload_cover_path(&root, "state/covers/../library.v2.json").is_err());
+
+        let good_part = root.join("state/drive-sync/tmp").join(format!("cover-{hash}.webp.part"));
+        assert!(validate_download_cover_path(&root, &good_part.to_string_lossy(), &hash).is_ok());
+        assert!(validate_download_cover_path(&root, &format!("state/drive-sync/tmp/other-{hash}.webp.part"), &hash).is_err());
+        assert!(validate_download_cover_path(&root, "state/covers/x.webp", &hash).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Live get_file + multipart cover upload metadata contract against local mock server.
+        run_async(async {
+            let seen_meta = Arc::new(Mutex::new(String::new()));
+            let seen_upload_body = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let sm = seen_meta.clone();
+            let sb = seen_upload_body.clone();
+            let base = spawn_mock_server(move |req| {
+                if req.target == "/token" {
+                    return MockHttpResponse::json(
+                        200,
+                        serde_json::json!({ "access_token": "tok-cover", "expires_in": 3600 }),
+                    );
+                }
+                if req.method == "GET" && req.target.starts_with("/drive/v3/files/file-live") {
+                    return MockHttpResponse::json(
+                        200,
+                        serde_json::json!({
+                            "id": "file-live",
+                            "name": "Book__aaaaaaaaaaaa.epub",
+                            "size": "4096",
+                            "sha256Checksum": "b".repeat(64),
+                            "trashed": false,
+                            "parents": ["books"],
+                            "appProperties": { "tv_type": "epub", "tv_file_hash": "b".repeat(64), "tv_schema": "2" }
+                        }),
+                    );
+                }
+                if req.method == "POST" && req.target.starts_with("/upload/drive/v3/files?uploadType=multipart") {
+                    *sb.lock().unwrap() = req.body.clone();
+                    *sm.lock().unwrap() = String::from_utf8_lossy(&req.body).to_string();
+                    return MockHttpResponse::json(
+                        200,
+                        serde_json::json!({
+                            "id": "cover-1",
+                            "name": "cover__aaaaaaaaaaaa.webp",
+                            "size": "8",
+                            "mimeType": "image/webp",
+                            "parents": ["covers-folder"],
+                            "appProperties": { "tv_type": "cover", "tv_file_hash": "a".repeat(64), "tv_schema": "2" }
+                        }),
+                    );
+                }
+                MockHttpResponse::json(404, serde_json::json!({}))
+            })
+            .await;
+
+            let bridge = Arc::new(TestBridge::new(Some(1024 * 1024 * 1024), false));
+            bridge.secrets.set("active_account", "perm-cover").unwrap();
+            bridge
+                .secrets
+                .set("account:perm-cover", r#"{"refreshToken":"r-cover","clientId":"cid"}"#)
+                .unwrap();
+            let http = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap();
+            let oauth = Arc::new(OAuthManager::new(
+                http.clone(),
+                bridge.clone(),
+                OAuthEndpoints {
+                    auth_url: format!("{base}/auth"),
+                    token_url: format!("{base}/token"),
+                    revoke_url: format!("{base}/revoke"),
+                    drive_api_base: base.clone(),
+                },
+            ));
+            let drive = DriveClient::new(http, oauth);
+
+            let live = drive.get_file("file-live").await.unwrap();
+            assert_eq!(live.sha256_checksum.as_deref(), Some("b".repeat(64).as_str()));
+            assert_eq!(live.size.as_deref(), Some("4096"));
+            assert_eq!(live.trashed, Some(false));
+
+            let cover_bytes = b"RIFFWEBP";
+            assert!(cover_bytes.len() <= MAX_COVER_BYTES);
+            let uploaded = drive
+                .upload_cover_binary("a".repeat(64).as_str(), "cover__aaaaaaaaaaaa.webp", "covers-folder", cover_bytes)
+                .await
+                .unwrap();
+            assert_eq!(uploaded.id, "cover-1");
+            let meta_text = seen_meta.lock().unwrap().clone();
+            assert!(meta_text.contains("\"tv_type\":\"cover\""));
+            assert!(meta_text.contains("\"tv_file_hash\":\""));
+            assert!(meta_text.contains("covers-folder"));
+            assert!(meta_text.contains("image/webp"));
+            assert!(seen_upload_body.lock().unwrap().windows(8).any(|w| w == b"RIFFWEBP"));
+            assert!(bridge.is_metered_network().is_none());
+        });
     }
 }

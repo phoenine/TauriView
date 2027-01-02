@@ -32,6 +32,7 @@ import type {
   DeviceProgressShard,
   DeviceStatsShard,
   HashHex,
+  LocalEditionState,
   LocalLibraryState,
   ManualWorkLink,
   ReadingStatsMerge,
@@ -295,8 +296,16 @@ function buildDerivedSyncView(input: {
     const componentHasLocalEdition = view.editions.some((e) => isEditionLocal(e.fileHash));
     const latestProgressHash = view.progress.latest?.editionFileHash ?? view.progress.local?.editionFileHash;
 
+    const localStateForHash = (fileHash: HashHex) => {
+      for (const m of comp.memberBookIds) {
+        const st = localLibrary.books[m]?.editions?.[fileHash];
+        if (st) return st;
+      }
+      return undefined;
+    };
     for (const ed of view.editions) {
       if (isEditionLocal(ed.fileHash)) continue;
+      const st = localStateForHash(ed.fileHash);
       missingEditions.push({
         canonicalBookId: comp.canonicalBookId,
         homeBookId: ed.homeBookId || comp.canonicalBookId,
@@ -305,6 +314,8 @@ function buildDerivedSyncView(input: {
         title,
         componentHasLocalEdition,
         referencedByLatestProgress: latestProgressHash === ed.fileHash,
+        evicted: Boolean(st?.evictedAt !== undefined || st?.evictedBy !== undefined || st?.availability === "evicted"),
+        evictedBy: st?.evictedBy,
       });
     }
   }
@@ -444,6 +455,34 @@ export function createAppFoundationAdapter(): SyncFoundationAdapter {
     async listLocalShardDeviceIds() {
       const rt = await requireRuntime();
       return listLocalShardDeviceIdsInPort(rt.port);
+    },
+
+    async listEvictionBooks() {
+      return storage.listEvictionBooks();
+    },
+
+    async evictLocalEditionFile(input) {
+      return storage.evictLocalEditionFile(input);
+    },
+
+    async setEditionPinnedLocal(bookId, pinned) {
+      await storage.setEditionPinnedLocal(bookId, pinned);
+    },
+
+    async markEditionOpened(bookId) {
+      await storage.markEditionOpened(bookId);
+    },
+
+    async listLocalCoverUploads() {
+      return storage.listLocalCoverUploadsForStorage();
+    },
+
+    async hasLocalCover(canonicalBookId) {
+      return storage.hasLocalCoverForStorage(canonicalBookId);
+    },
+
+    async installDownloadedCover(canonicalBookId, tempPath) {
+      return storage.installDownloadedCoverFile(canonicalBookId, tempPath);
     },
   };
 }
@@ -754,8 +793,8 @@ export function createPortFoundationAdapter(
       for (const lb of Object.values(lib.books)) {
         const ed = lb.editions?.[fileHash];
         if (!ed) continue;
-        ed.availability = availability;
-        if (remote) ed.remote = { ...remote };
+        ed.availability = availability === "pending-download" && ed.evictedAt !== undefined ? "evicted" : availability;
+        if (remote) ed.remote = { ...(ed.remote ?? {}), ...remote, provider: "google-drive" };
         updated = true;
       }
       if (updated) await saveLocalLib(lib);
@@ -785,8 +824,12 @@ export function createPortFoundationAdapter(
         ed.localPath = targetAbs;
         ed.availability = "local";
         ed.lastVerifiedAt = nowFn();
+        ed.downloadedAt = nowFn();
+        ed.lastOpenedLocalAt = nowFn();
+        delete ed.evictedAt;
+        delete ed.evictedBy;
         if (size !== undefined) ed.size = size;
-        ed.remote = { ...remote };
+        ed.remote = { ...(ed.remote ?? { provider: "google-drive" }), ...remote };
         matched = true;
       }
       if (!matched) {
@@ -800,6 +843,8 @@ export function createPortFoundationAdapter(
             size,
             availability: "local",
             lastVerifiedAt: nowFn(),
+            downloadedAt: nowFn(),
+            lastOpenedLocalAt: nowFn(),
             remote: { ...remote },
           };
         }
@@ -829,5 +874,267 @@ export function createPortFoundationAdapter(
     async listLocalShardDeviceIds() {
       return listLocalShardDeviceIdsInPort(port);
     },
+
+    async listEvictionBooks() {
+      const dev = await ensureDevice(port, nowFn());
+      const scanned = await scanSync();
+      const lib = await loadLocalLib(dev.deviceId);
+      const out = [];
+      for (const comp of scanned.components) {
+        if (comp.deleted) continue;
+        const hidden = comp.memberBookIds.some((m) => lib.books[m]?.hiddenOnThisDevice === true);
+        if (hidden) continue;
+        const memberSet = new Set(comp.memberBookIds);
+        const compShards = scanned.bookShards.filter((x) => memberSet.has(x.bookId));
+        const compProgress = scanned.progressShards.filter((x) => memberSet.has(x.bookId));
+        const compLinks = scanned.activeLinks.filter((l) => memberSet.has(l.bookIdA) && memberSet.has(l.bookIdB));
+        const view = mergeWorkGroup({
+          component: comp,
+          shards: compShards,
+          progressShards: compProgress,
+          workLinks: compLinks,
+          localDeviceId: dev.deviceId,
+        });
+        // Locate active hash: prefer an existing local edition; otherwise canonical preference.
+        let activeHash: HashHex | undefined;
+        for (const m of comp.memberBookIds) {
+          const h = lib.books[m]?.activeEditionHash;
+          if (h && comp.fileHashes.includes(h) && lib.books[m]?.editions?.[h]?.availability === "local") {
+            activeHash = h;
+            break;
+          }
+        }
+        if (!activeHash) {
+          for (const fh of comp.fileHashes) {
+            const local = comp.memberBookIds.some((m) => lib.books[m]?.editions?.[fh]?.availability === "local");
+            if (local) { activeHash = fh; break; }
+          }
+        }
+        if (!activeHash) activeHash = lib.books[comp.canonicalBookId]?.activeEditionHash ?? comp.fileHashes[0];
+        let edState: LocalEditionState | undefined;
+        for (const m of comp.memberBookIds) {
+          if (lib.books[m]?.editions?.[activeHash]) { edState = lib.books[m].editions[activeHash]; break; }
+        }
+        const edManifest = view.editions.find((e) => e.fileHash === activeHash);
+        const latest = view.progress.latest ?? view.progress.local;
+        let coverPresent = false;
+        for (const id of [comp.canonicalBookId, ...comp.memberBookIds]) {
+          if (await port.exists(joinLogical(port.root, `state/covers/${id}.cover`))) { coverPresent = true; break; }
+        }
+        const title = view.book.titleOverride?.value?.title || view.book.baseTitle || comp.canonicalBookId;
+        const availability = edState?.availability ?? "missing";
+        out.push({
+          bookId: comp.canonicalBookId,
+          canonicalBookId: comp.canonicalBookId,
+          memberBookIds: comp.memberBookIds.slice(),
+          title,
+          kind: "epub" as const,
+          syncable: true,
+          fileHash: activeHash,
+          availability,
+          isLocal: availability === "local",
+          size: Number(edState?.size) || Number(edManifest?.size) || 0,
+          pinnedLocal: Boolean(edState?.pinnedLocal),
+          addedAt: Number(edManifest?.addedAt) || 0,
+          downloadedAt: edState?.downloadedAt,
+          lastOpenedLocalAt: edState?.lastOpenedLocalAt,
+          evictedAt: edState?.evictedAt,
+          evictedBy: edState?.evictedBy,
+          percent: Number(latest?.percent) || 0,
+          lastReadAt: latest?.at || undefined,
+          coverPresent,
+          hidden: false,
+        });
+      }
+      for (const lb of Object.values(lib.books)) {
+        const known = scanned.components.some((c) => c.memberBookIds.includes(lb.bookId));
+        if (known || lb.hiddenOnThisDevice || !lb.legacyLocal) continue;
+        const filePath = lb.legacyLocal.filePath;
+        let size = 0;
+        if (filePath && port.stat) {
+          const st = await port.stat(filePath).catch(() => undefined);
+          if (st?.isFile) size = st.size;
+        }
+        const coverPresent = await port.exists(joinLogical(port.root, `state/covers/${lb.bookId}.cover`));
+        out.push({
+          bookId: lb.bookId,
+          canonicalBookId: lb.bookId,
+          memberBookIds: [lb.bookId],
+          title: lb.legacyLocal.title || "(未命名)",
+          kind: lb.legacyLocal.kind,
+          syncable: false,
+          fileHash: undefined,
+          availability: "legacy-local" as const,
+          isLocal: true,
+          size,
+          pinnedLocal: false,
+          addedAt: lb.legacyLocal.progress?.at ?? 0,
+          percent: Number(lb.legacyLocal.progress?.percent) || 0,
+          lastReadAt: lb.legacyLocal.progress?.at || undefined,
+          coverPresent,
+          hidden: false,
+        });
+      }
+      return out;
+    },
+
+    async evictLocalEditionFile(input) {
+      const dev = await ensureDevice(port, nowFn());
+      const scanned = await scanSync();
+      const lib = await loadLocalLib(dev.deviceId);
+      const comp = scanned.components.find((c) => c.canonicalBookId === input.bookId || c.memberBookIds.includes(input.bookId));
+      if (!comp) {
+        const lb = lib.books[input.bookId];
+        if (lb?.legacyLocal) throw new Error("pdf_hard_lock");
+        throw new Error("not_syncable");
+      }
+      if (comp.deleted) throw new Error("not_syncable");
+      const evicted = await this_evictPort(port, lib, comp, input, nowFn());
+      await saveLocalLib(lib);
+      const memberSet = new Set(comp.memberBookIds);
+      const compShards = scanned.bookShards.filter((x) => memberSet.has(x.bookId));
+      const compProgress = scanned.progressShards.filter((x) => memberSet.has(x.bookId));
+      const workLinks = scanned.activeLinks.filter((l) => memberSet.has(l.bookIdA) && memberSet.has(l.bookIdB));
+      const view = mergeWorkGroup({ component: comp, shards: compShards, progressShards: compProgress, workLinks, localDeviceId: dev.deviceId });
+      const title = view.book.titleOverride?.value?.title || view.book.baseTitle || comp.canonicalBookId;
+      return { canonicalBookId: comp.canonicalBookId, fileHash: evicted.fileHash, freedBytes: evicted.freedBytes, title };
+    },
+
+    async setEditionPinnedLocal(bookId, pinned) {
+      const dev = await ensureDevice(port, nowFn());
+      const lib = await loadLocalLib(dev.deviceId);
+      const scanned = await scanSync();
+      const comp = scanned.components.find((c) => c.canonicalBookId === bookId || c.memberBookIds.includes(bookId));
+      if (!comp) throw new Error("not_syncable");
+      const activeHash = lib.books[comp.canonicalBookId]?.activeEditionHash ?? comp.fileHashes[0];
+      for (const lb of Object.values(lib.books)) {
+        const ed = activeHash ? lb.editions?.[activeHash] : undefined;
+        if (!ed) continue;
+        if (pinned) ed.pinnedLocal = true;
+        else delete ed.pinnedLocal;
+      }
+      await saveLocalLib(lib);
+    },
+
+    async markEditionOpened(bookId) {
+      const dev = await ensureDevice(port, nowFn());
+      const lib = await loadLocalLib(dev.deviceId);
+      const scanned = await scanSync();
+      const comp = scanned.components.find((c) => c.canonicalBookId === bookId || c.memberBookIds.includes(bookId));
+      if (!comp) return;
+      const hash = lib.books[comp.canonicalBookId]?.activeEditionHash ?? comp.fileHashes[0];
+      for (const lb of Object.values(lib.books)) {
+        const ed = hash ? lb.editions?.[hash] : undefined;
+        if (ed && ed.availability === "local") ed.lastOpenedLocalAt = nowFn();
+      }
+      await saveLocalLib(lib);
+    },
+
+    async listLocalCoverUploads() {
+      const scanned = await scanSync();
+      const dev = await ensureDevice(port, nowFn());
+      const lib = await loadLocalLib(dev.deviceId);
+      const out = [];
+      for (const comp of scanned.components) {
+        if (comp.deleted) continue;
+        let thumbPath: string | undefined;
+        for (const id of [comp.canonicalBookId, ...comp.memberBookIds]) {
+          const p = joinLogical(port.root, `state/covers/${id}.thumb.webp`);
+          if (await port.exists(p)) { thumbPath = p; break; }
+        }
+        if (!thumbPath) continue;
+        const hidden = comp.memberBookIds.some((m) => lib.books[m]?.hiddenOnThisDevice === true);
+        if (hidden) continue;
+        const title = comp.canonicalBookId;
+        for (const fh of comp.fileHashes) {
+          out.push({ canonicalBookId: comp.canonicalBookId, fileHash: fh, title, localPath: thumbPath });
+        }
+      }
+      return out;
+    },
+
+    async hasLocalCover(canonicalBookId) {
+      const scanned = await scanSync();
+      const comp = scanned.components.find((c) => c.canonicalBookId === canonicalBookId || c.memberBookIds.includes(canonicalBookId));
+      const ids = comp ? [comp.canonicalBookId, ...comp.memberBookIds] : [canonicalBookId];
+      for (const id of ids) {
+        if (await port.exists(joinLogical(port.root, `state/covers/${id}.cover`))) return true;
+      }
+      return false;
+    },
+
+    async installDownloadedCover(canonicalBookId, tempPath) {
+      const scanned = await scanSync();
+      const comp = scanned.components.find((c) => c.canonicalBookId === canonicalBookId || c.memberBookIds.includes(canonicalBookId));
+      const ids = comp ? [comp.canonicalBookId, ...comp.memberBookIds] : [canonicalBookId];
+      for (const id of ids) {
+        if (await port.exists(joinLogical(port.root, `state/covers/${id}.cover`))) {
+          await port.remove(tempPath).catch(() => {});
+          return false;
+        }
+      }
+      const bytes = await port.readBytes?.(tempPath).catch(() => undefined);
+      if (!bytes || !bytes.byteLength) {
+        await port.remove(tempPath).catch(() => {});
+        return false;
+      }
+      const dest = joinLogical(port.root, `state/covers/${canonicalBookId}.cover`);
+      await port.mkdir(dest.slice(0, dest.lastIndexOf("/")));
+      if (port.writeBytesAtomic) await port.writeBytesAtomic(dest, bytes);
+      await port.remove(tempPath).catch(() => {});
+      return true;
+    },
   };
+}
+
+/* Helper for port adapter eviction (keeps main adapter object lean). */
+async function this_evictPort(
+  port: StoragePort,
+  lib: LocalLibraryState,
+  comp: BookComponent,
+  input: { bookId: string; fileHash?: HashHex; evictedBy: "auto" | "manual"; verifiedRemote?: { sha256: HashHex; size: number; verifiedAt: number; fileId?: string; revision?: string } },
+  now: number,
+): Promise<{ fileHash: HashHex; freedBytes: number }> {
+  const hash = input.fileHash ?? lib.books[comp.canonicalBookId]?.activeEditionHash ?? comp.fileHashes[0];
+  if (!hash) throw new Error("edition_not_found");
+  let edState: LocalEditionState | undefined;
+  for (const m of comp.memberBookIds) {
+    const ed = lib.books[m]?.editions?.[hash];
+    if (ed) { edState = ed; break; }
+  }
+  if (!edState) edState = lib.books[comp.canonicalBookId]?.editions?.[hash];
+  if (!edState || edState.availability !== "local") throw new Error("not_local");
+  const fileRel = `books/files/${hash}.epub`;
+  const absFile = joinLogical(port.root, fileRel);
+  if (!(await port.exists(absFile))) throw new Error("local_file_missing");
+  let coverPresent = false;
+  for (const id of [comp.canonicalBookId, ...comp.memberBookIds]) {
+    if (await port.exists(joinLogical(port.root, `state/covers/${id}.cover`))) { coverPresent = true; break; }
+  }
+  if (!coverPresent) throw new Error("cover_missing");
+  let freedBytes = Number(edState.size) || 0;
+  if (port.stat) {
+    const stat = await port.stat(absFile).catch(() => undefined);
+    if (stat?.isFile) freedBytes = stat.size;
+  }
+  await port.remove(absFile);
+  for (const lb of Object.values(lib.books)) {
+    const ed = lb.editions?.[hash];
+    if (!ed) continue;
+    ed.availability = "evicted";
+    ed.evictedAt = now;
+    ed.evictedBy = input.evictedBy;
+    if (input.evictedBy === "manual") delete ed.pinnedLocal;
+    delete ed.localPath;
+    if (input.verifiedRemote) {
+      ed.remote = {
+        ...(ed.remote ?? { provider: "google-drive" }),
+        provider: "google-drive",
+        verifiedSha256: input.verifiedRemote.sha256,
+        verifiedSize: input.verifiedRemote.size,
+        verifiedAt: input.verifiedRemote.verifiedAt,
+      };
+    }
+  }
+  return { fileHash: hash, freedBytes };
 }

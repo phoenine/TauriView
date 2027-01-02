@@ -95,6 +95,13 @@ impl PlatformDriveBridge for MacOsDriveBridge {
         Ok(None)
     }
 
+    fn is_metered_network(&self) -> Option<bool> {
+        // macOS desktop rarely exposes metered links; treat unknown as non-metered so
+        // background downloads are never blocked incorrectly. The shared engine still honors
+        // the user's "非计量网络" preference whenever a platform provides a definitive answer.
+        None
+    }
+
     fn default_device_name(&self) -> String {
         if let Ok(output) = Command::new("scutil").args(["--get", "ComputerName"]).output() {
             if output.status.success() {

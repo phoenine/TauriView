@@ -27,10 +27,11 @@ import { mergePlacementMap, mergeWorkGroup, resolveAnnotationHeads } from "./syn
 import { mergeReadingStats as mergeReadingStatsImpl, sanitizeStatsDays } from "./sync/stats";
 import { canonicalJson, normalizeForMatch, sha256HexSync, strongHintMatch } from "./sync/text";
 import {
-  DEVICE_FILE, LOCAL_LIBRARY_FILE, MIGRATION_MARKER_FILE, bookFileRelPath, coverRelPath,
+  DEVICE_FILE, LOCAL_LIBRARY_FILE, MIGRATION_MARKER_FILE, bookFileRelPath, coverRelPath, coverThumbRelPath,
   joinLogical, legacyPdfDirRelPath, linksShardRelPath, normalizePathSeparators, progressShardRelPath,
   resolveNativeStoragePath, shardRelPath, statsShardRelPath,
 } from "./sync/layout";
+import type { EvictionBookInfo } from "./drive-sync/types";
 import type { MigrationMarker, StoragePort } from "./sync/backup";
 import { createBackup, pruneBackups, restoreBackup, joinAbs } from "./sync/backup";
 import { ensureDevice, newDeviceId } from "./sync/device";
@@ -67,10 +68,35 @@ export interface BookMeta {
   editions?: Array<{
     fileHash: HashHex;
     size: number;
-    availability: "local" | "missing" | "pending-download";
+    availability: LocalEditionState["availability"];
     addedAt: number;
     hints: IdentityHints;
   }>;
+  /* Device-private local space optimization state derived from LocalEditionState. */
+  localAvailability?: "local" | "cloud-only" | "missing";
+  pinnedLocal?: boolean;
+  downloadedAt?: number;
+  lastOpenedLocalAt?: number;
+  evictedAt?: number;
+  evictedBy?: "auto" | "manual";
+  coverPresent?: boolean;
+}
+
+export type CoverExtractor = (bytes: ArrayBuffer) => Promise<Uint8Array | undefined>;
+let registeredCoverExtractor: CoverExtractor | null = null;
+
+/** Register the shared EPUB cover extractor (provided by the reader layer) for pre-eviction cover backfill. */
+export function registerCoverExtractor(extractor: CoverExtractor | null): void {
+  registeredCoverExtractor = extractor;
+}
+
+export class LocalEvictionError extends Error {
+  code: string;
+  constructor(code: string, message?: string) {
+    super(message ?? code);
+    this.name = "LocalEvictionError";
+    this.code = code;
+  }
 }
 
 export interface Highlight {
@@ -963,6 +989,12 @@ function buildBookMetaForComponent(
   const activeHash = activeEditionForComponent(component, view, localLibrary);
   const activeEdition = view.editions.find((e) => e.fileHash === activeHash) ?? view.editions[0];
   const activeLocal = activeHash ? findLocalEditionStateInLocalBooks(component, activeHash, localLibrary)?.state : undefined;
+  const activeLocalExists = activeLocal?.availability === "local";
+  const localAvailability: BookMeta["localAvailability"] = activeLocalExists
+    ? "local"
+    : activeLocal?.availability === "missing"
+      ? "missing"
+      : "cloud-only";
   const canonicalLocal = ensureLocalBook(component.canonicalBookId);
   if (activeHash && canonicalLocal.activeEditionHash !== activeHash && !canonicalLocal.activeEditionHash) {
     canonicalLocal.activeEditionHash = activeHash;
@@ -1008,6 +1040,12 @@ function buildBookMetaForComponent(
         hints: e.hints ?? {},
       };
     }),
+    localAvailability,
+    pinnedLocal: Boolean(activeLocal?.pinnedLocal),
+    downloadedAt: activeLocal?.downloadedAt,
+    lastOpenedLocalAt: activeLocal?.lastOpenedLocalAt,
+    evictedAt: activeLocal?.evictedAt,
+    evictedBy: activeLocal?.evictedBy,
   };
   if (canonicalLocal.caches) {
     const caches = canonicalLocal.caches;
@@ -1040,6 +1078,7 @@ function buildLegacyBookMeta(lb: LocalBook): BookMeta | undefined {
     syncable: false,
     editions: [],
     legacyIds: lb.legacyIds.slice(),
+    localAvailability: "local",
   };
 }
 
@@ -1709,6 +1748,47 @@ export async function putCover(id: string, bytes: Uint8Array): Promise<void> {
   if (resolved.component) target = resolved.component.canonicalBookId;
   if (!/^[A-Za-z0-9_.-]+$/.test(target)) return;
   await st.port.writeBytesAtomic(abs(coverRelPath(target)), bytes);
+}
+
+/** Persist the lightweight WebP thumbnail used for cross-device cover sync (max 420px, ~30KB). */
+export async function putCoverThumb(id: string, bytes: Uint8Array): Promise<void> {
+  if (!state) await initStorage();
+  const st = requireState();
+  if (!st.port.writeBytesAtomic) return;
+  let target = id;
+  const resolved = resolveComponentInState(id);
+  if (resolved.component) target = resolved.component.canonicalBookId;
+  if (!/^[A-Za-z0-9_.-]+$/.test(target)) return;
+  await st.port.writeBytesAtomic(abs(coverThumbRelPath(target)), bytes);
+}
+
+export async function hasCoverThumbForStorage(id: string): Promise<boolean> {
+  if (!state) return false;
+  const st = requireState();
+  let target = id;
+  const resolved = resolveComponentInState(id);
+  if (resolved.component) target = resolved.component.canonicalBookId;
+  if (!/^[A-Za-z0-9_.-]+$/.test(target)) return false;
+  return st.port.exists(abs(coverThumbRelPath(target))).catch(() => false);
+}
+
+export async function readLocalCoverBytes(id: string): Promise<Uint8Array | undefined> {
+  if (!state) return undefined;
+  const st = requireState();
+  const resolved = resolveComponentInState(id);
+  const ids = new Set<string>([id]);
+  if (resolved.component) {
+    ids.add(resolved.component.canonicalBookId);
+    for (const m of resolved.component.memberBookIds) ids.add(m);
+  }
+  for (const candidate of ids) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(candidate)) continue;
+    try {
+      const bytes = await st.port.readBytes?.(abs(coverRelPath(candidate)));
+      if (bytes && bytes.byteLength) return bytes;
+    } catch { /* try next */ }
+  }
+  return undefined;
 }
 
 export async function getCoverUrl(id: string): Promise<string | undefined> {
@@ -3652,12 +3732,21 @@ export async function refreshAvailability(): Promise<void> {
           } else exists = false;
         }
       }
-      const next = exists ? "local" : "missing";
+      let next: LocalEditionState["availability"] = exists ? "local" : "missing";
+      if (!exists && (edition.availability === "evicted" || edition.availability === "pending-download")) {
+        // Keep cloud-only / evicted states intact across refreshes instead of degrading to "missing".
+        next = edition.availability;
+      }
       if (edition.availability !== next) {
         edition.availability = next;
         dirty = true;
       }
       if (exists) {
+        if (edition.evictedAt !== undefined || edition.evictedBy !== undefined) {
+          delete edition.evictedAt;
+          delete edition.evictedBy;
+          dirty = true;
+        }
         if (!edition.localPath) { edition.localPath = path; dirty = true; }
         if (!edition.lastVerifiedAt) { edition.lastVerifiedAt = nowMs(); dirty = true; }
       } else if (edition.localPath && !exists) {
@@ -4004,6 +4093,7 @@ export async function commitEpubImport(
       size: identity.size,
       availability: "local",
       lastVerifiedAt: now,
+      downloadedAt: now,
     };
     delete owner.fingerprintPending;
     if (clearHidden) {
@@ -4351,8 +4441,16 @@ export async function updateLocalEditionRemoteState(
   for (const lb of Object.values(st.localLibrary.books)) {
     const ed = lb.editions?.[fileHash];
     if (!ed) continue;
-    ed.availability = availability;
-    if (remote) ed.remote = { ...remote };
+    ed.availability = availability === "pending-download" && ed.evictedAt !== undefined ? "evicted" : availability;
+    if (remote) {
+      const prevVerifiedSha256 = ed.remote?.verifiedSha256;
+      const prevVerifiedSize = ed.remote?.verifiedSize;
+      const prevVerifiedAt = ed.remote?.verifiedAt;
+      ed.remote = { ...(ed.remote ?? {}), ...remote, provider: "google-drive" };
+      if (prevVerifiedSha256 !== undefined && ed.remote.verifiedSha256 === undefined) ed.remote.verifiedSha256 = prevVerifiedSha256;
+      if (prevVerifiedSize !== undefined && ed.remote.verifiedSize === undefined) ed.remote.verifiedSize = prevVerifiedSize;
+      if (prevVerifiedAt !== undefined && ed.remote.verifiedAt === undefined) ed.remote.verifiedAt = prevVerifiedAt;
+    }
     updated = true;
   }
   if (!updated) {
@@ -4410,8 +4508,12 @@ export async function installDownloadedEditionFile(
     ed.localPath = targetAbs;
     ed.availability = "local";
     ed.lastVerifiedAt = now;
+    ed.downloadedAt = now;
+    ed.lastOpenedLocalAt = now;
+    delete ed.evictedAt;
+    delete ed.evictedBy;
     if (fileSize !== undefined) ed.size = fileSize;
-    ed.remote = { ...remote };
+    ed.remote = { ...(ed.remote ?? { provider: "google-drive" }), ...remote };
     matched = true;
   }
   if (!matched) {
@@ -4425,12 +4527,374 @@ export async function installDownloadedEditionFile(
         size: fileSize,
         availability: "local",
         lastVerifiedAt: now,
+        downloadedAt: now,
+        lastOpenedLocalAt: now,
         remote: { ...remote },
       };
     }
   }
   await persistLocalLibrary();
   await refreshSyncStateAndShelf();
+}
+
+/* ================= Local space optimization / eviction (Item #209) ================= */
+
+export interface EvictLocalEditionInput {
+  bookId: string;
+  fileHash?: HashHex;
+  evictedBy: "auto" | "manual";
+  verifiedRemote?: {
+    sha256: HashHex;
+    size: number;
+    verifiedAt: number;
+    fileId?: string;
+    revision?: string;
+  };
+}
+
+export interface EvictLocalEditionResult {
+  canonicalBookId: string;
+  fileHash: HashHex;
+  freedBytes: number;
+  title: string;
+}
+
+/**
+ * Evict ONLY the local EPUB body file `books/files/<fileHash>.epub`.
+ * Preserves cover (`state/covers/`), metadata, progress, annotations, bookmarks, statistics,
+ * `books/sync/**` shards and the shelf card itself (never sets `hiddenOnThisDevice`).
+ * Requires an existing local cover (extracts and saves it first if missing) and rolls back
+ * availability to "local" if deleting the file fails.
+ */
+export async function evictLocalEditionFile(input: EvictLocalEditionInput): Promise<EvictLocalEditionResult> {
+  if (!state) await initStorage();
+  const st = requireState();
+  const resolved = await resolveComponentForOperation(input.bookId);
+  if (!resolved.component) {
+    const lb = resolved.localBook ?? findLocalBookByAnyId(input.bookId);
+    if (lb?.legacyLocal?.kind === "pdf") {
+      throw new LocalEvictionError("pdf_hard_lock", "PDF 当前仅本机保存，永不释放本地文件");
+    }
+    throw new LocalEvictionError("not_syncable", "该书无法安全释放本地文件");
+  }
+  const component = resolved.component;
+  if (component.deleted) throw new LocalEvictionError("not_syncable", "已删除的组件不可释放");
+  const view = resolved.view ?? await loadBookViewForComponent(component);
+  const hash = input.fileHash ?? activeEditionForComponent(component, view, st.localLibrary) ?? view.editions[0]?.fileHash;
+  if (!hash) throw new LocalEvictionError("edition_not_found", "未找到可释放的书籍版本");
+  const found = findLocalEditionStateInLocalBooks(component, hash, st.localLibrary);
+  const ownerLb = found?.bookId ? st.localLibrary.books[found.bookId] : st.localLibrary.books[component.canonicalBookId];
+  const edState = found?.state ?? ownerLb?.editions?.[hash];
+  if (!edState) throw new LocalEvictionError("edition_not_found", "未找到本地版本状态");
+  if (edState.availability !== "local") {
+    throw new LocalEvictionError("not_local", "该版本当前不在本机");
+  }
+  // Safety: eviction ONLY ever targets the canonical `books/files/<fileHash>.epub` body file.
+  const fileAbs = abs(bookFileRelPath(hash));
+  const exists = await st.port.exists(fileAbs).catch(() => false);
+  if (!exists) {
+    throw new LocalEvictionError("local_file_missing", "本地正文文件不存在");
+  }
+  let freedBytes = Number(edState.size) || 0;
+  if (st.port.stat) {
+    const stat = await st.port.stat(fileAbs).catch(() => undefined);
+    if (stat?.isFile) freedBytes = stat.size;
+  }
+
+  // Requirement: ensure a local cover exists before deleting the EPUB.
+  const coverIds = new Set<string>([component.canonicalBookId, ...component.memberBookIds]);
+  let coverPresent = false;
+  for (const id of coverIds) {
+    if (await st.port.exists(abs(coverRelPath(id))).catch(() => false)) {
+      coverPresent = true;
+      break;
+    }
+  }
+  if (!coverPresent) {
+    const extractor = registeredCoverExtractor;
+    if (!extractor || !st.port.readBytes) {
+      throw new LocalEvictionError("cover_missing", "尚未生成本地封面，无法释放正文");
+    }
+    try {
+      const raw = await st.port.readBytes(fileAbs);
+      if (!raw || !raw.byteLength) throw new Error("empty");
+      const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
+      const cover = await extractor(ab);
+      if (!cover || !cover.byteLength) throw new Error("no-cover");
+      await putCover(component.canonicalBookId, cover);
+      coverPresent = true;
+    } catch {
+      throw new LocalEvictionError("cover_missing", "未能先抽取并保存封面，已中止释放");
+    }
+  }
+
+  // 1. Atomically persist the device-private evicted state BEFORE deleting the body file.
+  const now = nowMs();
+  const previousStates: Array<{ ed: LocalEditionState; snapshot: LocalEditionState }> = [];
+  for (const lb of Object.values(st.localLibrary.books)) {
+    const ed = lb.editions?.[hash];
+    if (!ed) continue;
+    previousStates.push({ ed, snapshot: JSON.parse(JSON.stringify(ed)) as LocalEditionState });
+    ed.availability = "evicted";
+    ed.evictedAt = now;
+    ed.evictedBy = input.evictedBy;
+    if (input.evictedBy === "manual") delete ed.pinnedLocal;
+    delete ed.localPath;
+    if (input.verifiedRemote) {
+      const vr = input.verifiedRemote;
+      ed.remote = {
+        ...(ed.remote ?? { provider: "google-drive" }),
+        provider: "google-drive",
+        ...(vr.fileId ? { fileId: vr.fileId } : {}),
+        ...(vr.revision ? { revision: vr.revision } : {}),
+        verifiedSha256: vr.sha256,
+        verifiedSize: vr.size,
+        verifiedAt: vr.verifiedAt,
+      };
+      ed.lastVerifiedAt = vr.verifiedAt;
+    }
+  }
+  await persistLocalLibrary();
+
+  // 2. Delete ONLY the canonical books/files/<fileHash>.epub body file.
+  try {
+    await st.port.remove(fileAbs);
+  } catch (error) {
+    // Roll back persisted availability: never report success while local file remains.
+    for (const { ed, snapshot } of previousStates) {
+      for (const key of Object.keys(ed)) delete (ed as unknown as Record<string, unknown>)[key];
+      Object.assign(ed, snapshot);
+    }
+    await persistLocalLibrary().catch(() => {});
+    await refreshSyncStateAndShelf().catch(() => {});
+    throw new LocalEvictionError(
+      "delete_failed",
+      `删除本地文件失败：${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  await refreshSyncStateAndShelf();
+  const title = view.book.titleOverride?.value?.title || view.book.baseTitle || component.canonicalBookId;
+  return { canonicalBookId: component.canonicalBookId, fileHash: hash, freedBytes, title };
+}
+
+export async function setEditionPinnedLocal(bookId: string, pinned: boolean, fileHash?: HashHex): Promise<void> {
+  if (!state) await initStorage();
+  const st = requireState();
+  const loaded = await loadViewForBookId(bookId);
+  if (!loaded) throw new Error(`未找到书籍：${bookId}`);
+  const comp = loaded.component;
+  const activeHash = fileHash ?? activeEditionForComponent(comp, loaded.view, st.localLibrary) ?? loaded.view.editions[0]?.fileHash;
+  if (!activeHash) return;
+  let touched = false;
+  for (const lb of Object.values(st.localLibrary.books)) {
+    const ed = lb.editions?.[activeHash];
+    if (!ed) continue;
+    if (pinned) ed.pinnedLocal = true;
+    else delete ed.pinnedLocal;
+    touched = true;
+  }
+  if (!touched) {
+    const owner = editionOwnerBookId(comp, activeHash);
+    const lb = ensureLocalBook(owner);
+    lb.editions[activeHash] = {
+      ...(lb.editions[activeHash] ?? { fileHash: activeHash, availability: "missing" }),
+      fileHash: activeHash,
+      availability: lb.editions[activeHash]?.availability ?? "missing",
+      ...(pinned ? { pinnedLocal: true } : {}),
+    };
+    if (!pinned) delete lb.editions[activeHash].pinnedLocal;
+  }
+  await persistLocalLibrary();
+  await refreshSyncStateAndShelf();
+}
+
+export async function markEditionOpened(bookId: string, fileHash?: HashHex): Promise<void> {
+  if (!state) return;
+  const st = requireState();
+  const resolved = resolveComponentInState(bookId);
+  if (!resolved.component) return;
+  const comp = resolved.component;
+  const hash = fileHash ?? st.localLibrary.books[comp.canonicalBookId]?.activeEditionHash ?? comp.fileHashes[0];
+  if (!hash) return;
+  let changed = false;
+  const now = nowMs();
+  for (const lb of Object.values(st.localLibrary.books)) {
+    const ed = lb.editions?.[hash];
+    if (!ed || ed.availability !== "local") continue;
+    ed.lastOpenedLocalAt = now;
+    changed = true;
+  }
+  if (changed) await persistLocalLibrary();
+}
+
+function progressSummaryForComponent(
+  canonicalBookId: string,
+): { percent: number; lastReadAt?: number } {
+  if (!state) return { percent: 0 };
+  const ps = state.progressCache.get(canonicalBookId);
+  if (!ps) return { percent: 0 };
+  const candidates = [
+    ps.latest,
+    ps.local,
+    ...Object.values(ps.byDevice ?? {}),
+  ].filter((x): x is ProgressRecord => Boolean(x));
+  if (!candidates.length) return { percent: 0 };
+  candidates.sort((a, b) => compareVersion(a, b) || canonicalJson(a).localeCompare(canonicalJson(b)));
+  const chosen = candidates[candidates.length - 1];
+  return { percent: Number(chosen.percent) || 0, lastReadAt: chosen.at || undefined };
+}
+
+/** Enumerate shelf books with local space optimization metadata for pure policy evaluation. */
+export async function listEvictionBooks(): Promise<EvictionBookInfo[]> {
+  if (!state) await initStorage();
+  const st = requireState();
+  const out: EvictionBookInfo[] = [];
+  for (const meta of st.shelf) {
+    const resolved = resolveComponentInState(meta.id);
+    if (resolved.component) {
+      const comp = resolved.component;
+      if (comp.deleted) continue;
+      const activeHash = meta.activeEditionHash ?? activeEditionForComponent(comp, await loadBookViewForComponent(comp), st.localLibrary);
+      const found = activeHash ? findLocalEditionStateInLocalBooks(comp, activeHash, st.localLibrary) : undefined;
+      const edState = found?.state;
+      const prog = progressSummaryForComponent(comp.canonicalBookId);
+      let coverPresent = false;
+      for (const id of [comp.canonicalBookId, ...comp.memberBookIds]) {
+        if (await st.port.exists(abs(coverRelPath(id))).catch(() => false)) {
+          coverPresent = true;
+          break;
+        }
+      }
+      const availability = edState?.availability ?? "missing";
+      out.push({
+        bookId: comp.canonicalBookId,
+        canonicalBookId: comp.canonicalBookId,
+        memberBookIds: comp.memberBookIds.slice(),
+        title: meta.title,
+        kind: meta.kind,
+        syncable: Boolean(meta.syncable),
+        fileHash: activeHash,
+        availability,
+        isLocal: availability === "local",
+        size: Number(meta.size) || Number(edState?.size) || 0,
+        pinnedLocal: Boolean(edState?.pinnedLocal),
+        addedAt: meta.addedAt || 0,
+        downloadedAt: edState?.downloadedAt,
+        lastOpenedLocalAt: edState?.lastOpenedLocalAt,
+        evictedAt: edState?.evictedAt,
+        evictedBy: edState?.evictedBy,
+        percent: prog.percent,
+        lastReadAt: prog.lastReadAt,
+        coverPresent,
+        hidden: false,
+      });
+      continue;
+    }
+    // Legacy local books (including PDF hard-locked editions).
+    const lb = resolved.localBook ?? findLocalBookByAnyId(meta.id);
+    if (!lb?.legacyLocal) continue;
+    if (lb.hiddenOnThisDevice) continue;
+    let size = Number(meta.size) || 0;
+    const filePath = lb.legacyLocal.filePath ?? meta.filePath;
+    if (!size && filePath && st.port.stat) {
+      const stat = await st.port.stat(filePath).catch(() => undefined);
+      if (stat?.isFile) size = stat.size;
+    }
+    const prog = lb.legacyLocal.progress;
+    let coverPresent = false;
+    if (await st.port.exists(abs(coverRelPath(lb.bookId))).catch(() => false)) coverPresent = true;
+    out.push({
+      bookId: meta.id,
+      canonicalBookId: meta.id,
+      memberBookIds: [lb.bookId],
+      title: meta.title,
+      kind: meta.kind,
+      syncable: false,
+      fileHash: undefined,
+      availability: "legacy-local",
+      isLocal: true,
+      size,
+      pinnedLocal: false,
+      addedAt: meta.addedAt || 0,
+      percent: Number(prog?.percent) || 0,
+      lastReadAt: prog?.at || undefined,
+      coverPresent,
+      hidden: false,
+    });
+  }
+  return out;
+}
+
+/** Local WebP cover thumbnail upload candidates for Drive `data/covers/` sync. */
+export async function listLocalCoverUploadsForStorage(): Promise<Array<{
+  canonicalBookId: string;
+  fileHash: HashHex;
+  title: string;
+  localPath: string;
+}>> {
+  if (!state) await initStorage();
+  const st = requireState();
+  const out: Array<{ canonicalBookId: string; fileHash: HashHex; title: string; localPath: string }> = [];
+  for (const meta of st.shelf) {
+    if (meta.kind !== "epub") continue;
+    const resolved = resolveComponentInState(meta.id);
+    const comp = resolved.component;
+    if (!comp || comp.deleted) continue;
+    let thumbPath: string | undefined;
+    for (const id of [comp.canonicalBookId, ...comp.memberBookIds]) {
+      const p = abs(coverThumbRelPath(id));
+      if (await st.port.exists(p).catch(() => false)) {
+        thumbPath = p;
+        break;
+      }
+    }
+    if (!thumbPath) continue;
+    for (const fh of comp.fileHashes) {
+      out.push({
+        canonicalBookId: comp.canonicalBookId,
+        fileHash: fh,
+        title: meta.title,
+        localPath: thumbPath,
+      });
+    }
+  }
+  return out;
+}
+
+export async function hasLocalCoverForStorage(bookIdOrCanonical: string): Promise<boolean> {
+  if (!state) return false;
+  const st = requireState();
+  const resolved = resolveComponentInState(bookIdOrCanonical);
+  const ids = new Set<string>([bookIdOrCanonical]);
+  if (resolved.component) {
+    ids.add(resolved.component.canonicalBookId);
+    for (const m of resolved.component.memberBookIds) ids.add(m);
+  }
+  for (const id of ids) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(id)) continue;
+    if (await st.port.exists(abs(coverRelPath(id))).catch(() => false)) return true;
+  }
+  return false;
+}
+
+/** Install a synced cover thumbnail as `state/covers/<canonicalBookId>.cover` only when missing locally. */
+export async function installDownloadedCoverFile(canonicalBookId: string, tempPath: string): Promise<boolean> {
+  if (!state) await initStorage();
+  const st = requireState();
+  if (!/^[A-Za-z0-9_.-]+$/.test(canonicalBookId)) return false;
+  if (await hasLocalCoverForStorage(canonicalBookId)) {
+    await st.port.remove(tempPath).catch(() => {});
+    return false;
+  }
+  let bytes: Uint8Array | undefined;
+  try { bytes = await st.port.readBytes?.(tempPath); } catch { bytes = undefined; }
+  if (!bytes || !bytes.byteLength) {
+    await st.port.remove(tempPath).catch(() => {});
+    return false;
+  }
+  await st.port.writeBytesAtomic?.(abs(coverRelPath(canonicalBookId)), bytes);
+  await st.port.remove(tempPath).catch(() => {});
+  return true;
 }
 
 export async function createPreSyncBackupInStorage(): Promise<{ backupId: string; path: string }> {
