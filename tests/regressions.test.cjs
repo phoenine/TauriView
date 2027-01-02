@@ -291,8 +291,10 @@ test("annotation loads cannot restore state after leaving the book", async () =>
 
 test("AI note save updates the live page even if annotations reload during the write", async () => {
   const pending = deferred();
+  const reload = deferred();
   const added = [], removed = [];
   let renderCountCalls = 0, renderCalls = 0;
+  let loadCalls = 0;
   const handle = {
     addHighlight(h) { added.push(h); },
     removeHighlight(h) { removed.push(h); },
@@ -313,15 +315,17 @@ test("AI note save updates the live page even if annotations reload during the w
   };
   let createInput;
   const context = vm.createContext({
-    exports: {}, bookId: "b1", highlights: [], loadVersion: 0,
+    exports: {}, bookId: "b1", highlights: [], bookmarks: [], loadVersion: 0,
     panel: { hidden: false },
     ctx: { bookId: () => "b1", handle: () => handle },
     createAnnotation: async (_bookId, input) => { createInput = input; await pending.promise; return created; },
     editAnnotation: async () => { throw new Error("should create a new annotation"); },
+    loadAnnotations: () => { loadCalls++; return reload.promise; },
+    loadBookmarks: async () => [],
     renderCount() { renderCountCalls++; },
     render() { renderCalls++; },
   });
-  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight"]), context);
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight", "annLoadFor"]), context);
 
   const saving = context.annSavePassageNote(selection, "解释", "AI 理解");
   // Simulate background relocation/sync reloading a stale snapshot and bumping loadVersion.
@@ -338,13 +342,19 @@ test("AI note save updates the live page even if annotations reload during the w
   assert.deepEqual(removed, []);
   assert.equal(renderCountCalls, 1);
   assert.equal(renderCalls, 1);
-  // Invalidate older in-flight annLoadFor snapshots so they cannot revert this update.
+  // A fresh post-save reload is started and reads the persisted note.
+  assert.equal(loadCalls, 1);
+  reload.resolve([created]);
+  await tick();
+  assert.deepEqual(context.highlights, [created]);
+  assert.deepEqual(added, [created]);
   assert.equal(context.loadVersion, 2);
 });
 
 test("AI note append to an existing highlight refreshes the page after a concurrent reload", async () => {
   const pending = deferred();
   const added = [];
+  let savedHighlight = null;
   const handle = { addHighlight(h) { added.push(h); }, removeHighlight() {} };
   const existing = {
     id: "ann_existing", cfi: "epubcfi(/6/2!/4/2,/1:0,/1:4)", text: "零和博弈", color: "1",
@@ -360,13 +370,16 @@ test("AI note append to an existing highlight refreshes the page after a concurr
       assert.equal(id, "ann_existing");
       assert.deepEqual(Array.from(bases), ["r1"]);
       await pending.promise;
-      return { ...existing, note: patch.note, updatedAt: 2 };
+      savedHighlight = { ...existing, note: patch.note, updatedAt: 2 };
+      return savedHighlight;
     },
     createAnnotation: async () => { throw new Error("should update the existing annotation"); },
+    loadAnnotations: async () => (savedHighlight ? [savedHighlight] : []),
+    loadBookmarks: async () => [],
     renderCount() {},
     render() {},
   });
-  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight"]), context);
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight", "annLoadFor"]), context);
 
   const saving = context.annSavePassageNote({
     bookId: "b1", title: "书", author: "", chapter: "第一章",
@@ -376,6 +389,7 @@ test("AI note append to an existing highlight refreshes the page after a concurr
   context.highlights = [existing];
   pending.resolve();
   await saving;
+  await tick();
 
   assert.equal(context.highlights.length, 1);
   assert.equal(context.highlights[0].note, "原批注\n\nAI 理解：\n解释");
@@ -383,22 +397,120 @@ test("AI note append to an existing highlight refreshes the page after a concurr
   assert.equal(added[0].note, "原批注\n\nAI 理解：\n解释");
 });
 
+test("AI note save overlaps a real annLoadFor and keeps the other reloaded changes", async () => {
+  const saveWait = deferred(), loadWait = deferred();
+  const added = [], removed = [];
+  const handle = {
+    addHighlight(h) { added.push(h); },
+    removeHighlight(h) { removed.push(h); },
+  };
+  const selection = {
+    bookId: "b1", title: "书", author: "", chapter: "第一章", cfi: "cfi", text: "原文", percent: 0,
+    anchor: { chapterHash: "ch", quoteHash: "qh", position: { offset: 0, occurrence: 0, charLength: 2 } },
+  };
+  const created = {
+    id: "ann_1", cfi: "cfi", text: "原文", color: "1",
+    note: "AI 理解：\n解释", createdAt: 1, sync: { pending: false },
+  };
+  const relocated = {
+    id: "ann_old", cfi: "cfi-relocated", text: "旧句", color: "2", note: "旧笔记",
+    createdAt: 1, sync: { pending: false },
+  };
+  let loadCalls = 0;
+  const context = vm.createContext({
+    exports: {}, bookId: "b1", highlights: [], bookmarks: [], loadVersion: 0,
+    panel: { hidden: true },
+    ctx: { bookId: () => "b1", handle: () => handle },
+    createAnnotation: async () => { await saveWait.promise; return created; },
+    editAnnotation: async () => { throw new Error("should create"); },
+    loadAnnotations: () => { loadCalls++; return loadWait.promise; },
+    loadBookmarks: async () => [],
+    renderCount() {},
+    render() {},
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight", "annLoadFor"]), context);
+
+  const saving = context.annSavePassageNote(selection, "解释", "AI 理解");
+  const overlapping = context.annLoadFor("b1");
+  saveWait.resolve();
+  await saving;
+  assert.deepEqual(Array.from(context.highlights, (h) => h.id), ["ann_1"]);
+  // The overlapping load and the post-save refresh both read storage; the
+  // post-save one is a fresh request rather than a discarded in-flight load.
+  assert.equal(loadCalls, 2);
+  loadWait.resolve([created, relocated]);
+  const stale = await overlapping;
+  await tick();
+
+  assert.deepEqual(Array.from(stale), []);
+  assert.deepEqual(Array.from(context.highlights, (h) => h.id), ["ann_1", "ann_old"]);
+  assert.equal(context.highlights[1].cfi, "cfi-relocated");
+  assert.deepEqual(added.map((h) => h.id), ["ann_1", "ann_old"]);
+  assert.deepEqual(removed, []);
+});
+
+test("a stale post-save snapshot cannot remove the just-saved AI note", async () => {
+  const saveWait = deferred(), loadWait = deferred();
+  const added = [], removed = [];
+  const handle = {
+    addHighlight(h) { added.push(h); },
+    removeHighlight(h) { removed.push(h); },
+  };
+  const selection = {
+    bookId: "b1", title: "书", author: "", chapter: "第一章", cfi: "cfi", text: "原文", percent: 0,
+    anchor: { chapterHash: "ch", quoteHash: "qh", position: { offset: 0, occurrence: 0, charLength: 2 } },
+  };
+  const created = {
+    id: "ann_1", cfi: "cfi", text: "原文", color: "1",
+    note: "AI 理解：\n解释", createdAt: 1, sync: { pending: false },
+  };
+  let loadCalls = 0;
+  const context = vm.createContext({
+    exports: {}, bookId: "b1", highlights: [], bookmarks: [], loadVersion: 0,
+    panel: { hidden: true },
+    ctx: { bookId: () => "b1", handle: () => handle },
+    createAnnotation: async () => { await saveWait.promise; return created; },
+    editAnnotation: async () => { throw new Error("should create"); },
+    loadAnnotations: () => { loadCalls++; return loadWait.promise; },
+    loadBookmarks: async () => [],
+    renderCount() {},
+    render() {},
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight", "annLoadFor"]), context);
+
+  const saving = context.annSavePassageNote(selection, "解释", "AI 理解");
+  const overlapping = context.annLoadFor("b1");
+  saveWait.resolve();
+  await saving;
+  assert.equal(loadCalls, 2);
+  loadWait.resolve([]);
+  assert.deepEqual(Array.from(await overlapping), []);
+  await tick();
+
+  assert.deepEqual(Array.from(context.highlights, (h) => h.id), ["ann_1"]);
+  assert.deepEqual(added.map((h) => h.id), ["ann_1"]);
+  assert.deepEqual(removed, []);
+});
+
 test("saving an AI note after switching books persists data without touching the current reader", async () => {
   const pending = deferred();
   let currentBook = "b1";
   const added = [];
+  let loadCalls = 0;
   const handle = { addHighlight(h) { added.push(h); }, removeHighlight() {} };
   const created = { id: "ann_b1", cfi: "cfi", text: "原文", color: "1", note: "AI 理解：\n解释", createdAt: 1, sync: { pending: false } };
   const context = vm.createContext({
-    exports: {}, bookId: "b1", highlights: [], loadVersion: 0,
+    exports: {}, bookId: "b1", highlights: [], bookmarks: [], loadVersion: 0,
     panel: { hidden: false },
     ctx: { bookId: () => currentBook, handle: () => handle },
     createAnnotation: async () => { await pending.promise; return created; },
     editAnnotation: async () => { throw new Error("should create"); },
+    loadAnnotations: async () => { loadCalls++; return []; },
+    loadBookmarks: async () => [],
     renderCount() { throw new Error("must not refresh the new book"); },
     render() { throw new Error("must not redraw the new book panel"); },
   });
-  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight"]), context);
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight", "annLoadFor"]), context);
   const saving = context.annSavePassageNote({
     bookId: "b1", title: "书", author: "", chapter: "第一章", cfi: "cfi", text: "原文", percent: 0,
     anchor: { chapterHash: "ch", quoteHash: "qh", position: { offset: 0, occurrence: 0, charLength: 2 } },
@@ -411,12 +523,14 @@ test("saving an AI note after switching books persists data without touching the
   assert.equal(saved, created);
   assert.deepEqual(context.highlights, []);
   assert.deepEqual(added, []);
+  assert.equal(loadCalls, 0);
 });
 
 test("reloading annotations for the open book repaints only changed highlights on the page", async () => {
   const old = { id: "a", cfi: "cfi-a", text: "原文", color: "1", note: "旧", sync: { pending: false } };
   const same = { id: "b", cfi: "cfi-b", text: "另一处", color: "2", sync: { pending: false } };
   const changed = { ...old, note: "AI 理解：\n新" };
+  let loadedHighlights = [changed, same];
   const added = [], removed = [];
   const handle = {
     addHighlight(h) { added.push(h.id); },
@@ -426,7 +540,7 @@ test("reloading annotations for the open book repaints only changed highlights o
     exports: {}, loadVersion: 0, bookId: "b1", highlights: [old, same], bookmarks: [],
     panel: { hidden: true },
     ctx: { bookId: () => "b1", handle: () => handle },
-    loadAnnotations: async () => [changed, same],
+    loadAnnotations: async () => loadedHighlights,
     loadBookmarks: async () => [],
     renderCount() {},
     render() {},
@@ -434,8 +548,95 @@ test("reloading annotations for the open book repaints only changed highlights o
   run(functions("src/shared/annotations-ui.ts", ["annLoadFor"]), context);
   const loaded = await context.annLoadFor("b1");
   assert.deepEqual(Array.from(loaded, (h) => h.id), ["a", "b"]);
+  // Same CFI edit: addHighlight() unpaints the old mark itself, so no extra remove.
+  assert.deepEqual(removed, []);
+  assert.deepEqual(added, ["a"]);
+  removed.length = 0;
+  added.length = 0;
+  loadedHighlights = [{ ...old, cfi: "cfi-new" }, same];
+  await context.annLoadFor("b1");
+  // Relocated CFI: remove the old CFI before adding the new one.
   assert.deepEqual(removed, ["a"]);
   assert.deepEqual(added, ["a"]);
+  assert.equal(context.highlights[0].cfi, "cfi-new");
+});
+
+test("dictionary supplement shares the live save path and keeps dictionary metadata", async () => {
+  const added = [];
+  let savedHighlight = null, createInput = null;
+  const handle = { addHighlight(h) { added.push(h); }, removeHighlight() {} };
+  const selection = {
+    bookId: "b1", title: "书", author: "", chapter: "第一章", cfi: "cfi", text: "零和博弈", percent: 0,
+    anchor: { chapterHash: "ch", quoteHash: "qh", position: { offset: 0, occurrence: 0, charLength: 4 } },
+  };
+  const dictionary = {
+    word: "零和博弈", name: "现代汉语", version: "1", source: "local",
+    pronunciation: "líng hé bó yì", definition: "双方得失总和为零的博弈。",
+  };
+  const context = vm.createContext({
+    exports: {}, bookId: "b1", highlights: [], bookmarks: [], loadVersion: 0,
+    panel: { hidden: true },
+    ctx: { bookId: () => "b1", handle: () => handle },
+    createAnnotation: async (_bookId, input) => {
+      createInput = input;
+      savedHighlight = {
+        id: "ann_dict", cfi: selection.cfi, text: selection.text, color: input.color,
+        note: input.note, dictionary: input.dictionary, createdAt: 1, sync: { pending: false },
+      };
+      return savedHighlight;
+    },
+    editAnnotation: async () => { throw new Error("should create"); },
+    loadAnnotations: async () => (savedHighlight ? [savedHighlight] : []),
+    loadBookmarks: async () => [],
+    renderCount() {},
+    render() {},
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight", "annLoadFor"]), context);
+
+  const saved = await context.annSavePassageNote(selection, "词条释义", "词典", dictionary);
+  await tick();
+  assert.equal(saved, savedHighlight);
+  assert.equal(createInput.note, "词典：\n词条释义");
+  assert.deepEqual(createInput.dictionary, dictionary);
+  assert.deepEqual(Array.from(context.highlights, (h) => h.id), ["ann_dict"]);
+  assert.deepEqual(added.map((h) => h.id), ["ann_dict"]);
+});
+
+test("note marker positioning ignores marks detached before a scheduled frame", () => {
+  let raf = null, canceled = 0, disconnected = 0, removed = false;
+  const button = {
+    dataset: {}, style: {}, hidden: false, title: "", innerHTML: "",
+    setAttribute() {}, addEventListener() {},
+    remove() { removed = true; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 16, height: 16 }; },
+  };
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() { disconnected++; }
+  }
+  const context = vm.createContext({
+    exports: {},
+    document: { createElement: () => button },
+    MutationObserver: FakeMutationObserver,
+    window: {
+      requestAnimationFrame(callback) { raf = callback; return 7; },
+      cancelAnimationFrame() { canceled++; },
+    },
+  });
+  run(read("src/shared/reader/note-marker.ts"), context);
+  const mark = {
+    element: {},
+    container: { appendChild() {}, getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100 }; } },
+    getClientRects() { throw new Error("detached mark"); },
+  };
+  const cleanup = context.attachNoteMarker(mark, "ann_1", { click() {}, hover() {} });
+  assert.equal(button.hidden, true);
+  raf();
+  assert.equal(button.hidden, true);
+  cleanup();
+  assert.equal(removed, true);
+  assert.equal(disconnected, 1);
+  assert.equal(canceled, 1);
 });
 
 test("annotation filters distinguish plain highlights and notes", async () => {

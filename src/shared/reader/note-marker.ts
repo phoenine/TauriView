@@ -18,12 +18,17 @@ export function attachNoteMarker(mark: HighlightMark, id: string, callbacks: Mar
   let frame = 0;
   const position = () => {
     frame = 0;
-    const end = mark.getClientRects().filter(rect => rect.width > 0 && rect.height > 0).at(-1);
-    button.hidden = !end;
-    if (!end) return;
-    const container = mark.container.getBoundingClientRect();
-    button.style.left = `${Math.max(0, Math.min(end.right - container.left + 1, container.width - 17))}px`;
-    button.style.top = `${Math.max(0, end.top - container.top - 12)}px`;
+    try {
+      const end = mark.getClientRects().filter(rect => rect.width > 0 && rect.height > 0).at(-1);
+      button.hidden = !end;
+      if (!end) return;
+      const container = mark.container.getBoundingClientRect();
+      button.style.left = `${Math.max(0, Math.min(end.right - container.left + 1, container.width - 17))}px`;
+      button.style.top = `${Math.max(0, end.top - container.top - 12)}px`;
+    } catch {
+      // epub.js may unbind a mark while a scheduled rAF is still queued.
+      button.hidden = true;
+    }
   };
   const schedule = () => { if (!frame) frame = window.requestAnimationFrame(position); };
   const preview = () => {

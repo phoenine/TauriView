@@ -157,7 +157,7 @@ export function initAnnotationUI(context: AnnCtx): void {
   wireOnce();
 }
 
-export async function annLoadFor(id: string): Promise<Highlight[]> {
+export async function annLoadFor(id: string, protect?: Highlight): Promise<Highlight[]> {
   const version = ++loadVersion;
   const [loadedHighlights, loadedBookmarks] = await Promise.all([
     loadAnnotations(id), loadBookmarks(id),
@@ -166,24 +166,35 @@ export async function annLoadFor(id: string): Promise<Highlight[]> {
   const previousBookId = bookId;
   const previousHighlights = highlights;
   bookId = id;
-  highlights = loadedHighlights;
+  // If a fresh post-save reload races a stale snapshot that lacks the note
+  // that was just persisted, keep that saved annotation visible.
+  let loaded = loadedHighlights;
+  if (protect && !loadedHighlights.some((h) => h.id === protect.id
+    || (h.sync?.aliases ?? []).includes(protect.id)
+    || (protect.sync?.aliases ?? []).includes(h.id))) {
+    loaded = loadedHighlights.slice();
+    loaded.push(protect);
+  }
+  highlights = loaded;
   bookmarks = loadedBookmarks;
   // Background relocation / sync may reload annotations while the book is open.
   // Keep already-painted page highlights and note markers in sync without
   // touching a reader that was not mounted for this book yet.
-  if (previousBookId === id && typeof ctx !== "undefined") {
+  if (previousBookId === id) {
     const handle = ctx?.handle?.();
     if (handle) {
       const previousById = new Map(previousHighlights.map((h) => [h.id, h]));
-      const nextById = new Map(loadedHighlights.map((h) => [h.id, h]));
+      const nextById = new Map(loaded.map((h) => [h.id, h]));
       const changed = (a: Highlight, b: Highlight): boolean =>
         a.cfi !== b.cfi || a.color !== b.color || (a.note ?? "") !== (b.note ?? "")
         || Boolean(a.sync?.pending) !== Boolean(b.sync?.pending);
       for (const old of previousHighlights) {
         const next = nextById.get(old.id);
-        if (!next || changed(old, next)) handle.removeHighlight(old);
+        // addHighlight() unpaints the same CFI itself; only remove explicitly
+        // when the annotation disappears or moved to another CFI.
+        if (!next || (changed(old, next) && old.cfi !== next.cfi)) handle.removeHighlight(old);
       }
-      for (const next of loadedHighlights) {
+      for (const next of loaded) {
         const old = previousById.get(next.id);
         if (!old || changed(old, next)) handle.addHighlight(next);
       }
@@ -406,14 +417,14 @@ export async function annSavePassageNote(
   // The write is already persisted. If the reader moved to another book while
   // awaiting storage, do not apply this update to the new book's UI.
   if (bookId !== selection.bookId || ctx?.bookId() !== selection.bookId) return saved;
-  // An annLoadFor started before this write may still resolve with an older
-  // snapshot (e.g. background relocation / sync). Invalidate those in-flight
-  // loads so they cannot overwrite or skip this save's live page refresh.
-  ++loadVersion;
   replaceHighlight(saved, existing?.id);
   ctx?.handle()?.addHighlight(saved);
   renderCount();
   if (!panel.hidden) render();
+  // Reloading also invalidates in-flight annLoadFor snapshots that started
+  // before this write, then applies their other updates (relocation / sync)
+  // from fresh storage instead of dropping them.
+  void annLoadFor(selection.bookId, saved).catch(() => {});
   return saved;
 }
 
