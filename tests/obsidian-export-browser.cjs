@@ -26,9 +26,9 @@ const server = spawn(process.execPath, ['--input-type=module', '-e',
     await page.locator('#railNotes').click();
     const button = page.getByRole('button', { name: '导出批注到 Obsidian', exact: true });
     await expect(button).toBeVisible();
-    const title = await page.locator('#viewTitle').boundingBox();
+    const title = await page.locator('#topbar').boundingBox();
     const bounds = await button.boundingBox();
-    assert(bounds.x > 1100 && Math.abs(bounds.y - title.y) < 15, 'export icon belongs at the top right');
+    assert(bounds.x > 1100 && bounds.y >= title.y && bounds.y < title.y + title.height, 'export icon belongs at the top right');
     assert.equal(await button.getAttribute('title'), null, 'use the styled tooltip, not the native tooltip');
     await button.hover();
     await expect(page.locator('#annExportTip')).toBeVisible();
@@ -58,10 +58,10 @@ const server = spawn(process.execPath, ['--input-type=module', '-e',
     await expect(input).toHaveValue('D:\\My Reading Vault');
     await page.locator('#railNotes').click();
     await expect(page.locator('#topbar')).toBeVisible();
-    await expect(page.locator('#viewTitle')).toHaveText('批注');
+    await expect(page.locator('#annPageTitle')).toHaveText('批注与笔记');
     await expect(button).toBeVisible();
     const restored = await button.boundingBox();
-    const toolbar = await page.locator('.ann-toolbar').boundingBox();
+    const toolbar = await page.locator('#annPageTitle').boundingBox();
     assert(restored.x > 1100 && restored.y < toolbar.y, 'settings → annotations restores header and export action');
     await page.locator('#railBooks').click();
     await expect(button).toBeHidden();

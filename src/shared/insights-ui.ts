@@ -290,9 +290,12 @@ export function showInsightView(): void {
   $<HTMLElement>("#libFilterBar").hidden = true;
   const seg = document.getElementById("libFilterSeg");
   if (seg) seg.hidden = true;
-  const viewTitle = $<HTMLElement>("#viewTitle");
-  viewTitle.hidden = false;
-  viewTitle.textContent = "阅读统计";
+  const annTop = document.getElementById("annTopFilters");
+  if (annTop) annTop.hidden = true;
+  const insightTop = document.getElementById("insightTopFilters");
+  if (insightTop) insightTop.hidden = false;
+  const quick = document.getElementById("libQuickCleanBtn");
+  if (quick) quick.hidden = true;
   void setWindowTitle("TauriView");
   for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
   $<HTMLElement>("#railStats").classList.add("active");

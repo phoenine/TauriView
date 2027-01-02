@@ -2118,10 +2118,6 @@ button, input, select {
             <button class="mac-icon-btn" id="btnExpandSidebar" type="button" hidden title="展开侧边栏">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
             </button>
-            <span class="tb-view-title" id="toolbarTitle">最近阅读</span>
-          </div>
-
-          <div class="tb-center">
             <div class="mac-segmented" id="booksFilterSeg" hidden>
               <button class="mac-seg-btn active" data-seg="all" type="button">全部</button>
               <button class="mac-seg-btn" data-seg="reading" type="button">正在阅读</button>
@@ -2910,7 +2906,8 @@ function renderSidebarAndHeader() {
     annotations: "批注与笔记",
     settings: "设置"
   };
-  document.getElementById("toolbarTitle").textContent = titleMap[app.nav];
+  const toolbarTitle = document.getElementById("toolbarTitle");
+  if (toolbarTitle) toolbarTitle.textContent = titleMap[app.nav];
   const inBooks = app.nav === "books";
   document.getElementById("booksFilterSeg").hidden = !inBooks;
   document.getElementById("searchBox").hidden = !(inBooks || app.nav === "home");

@@ -285,7 +285,6 @@ export function showSettings(pane = "general"): void {
   $<HTMLElement>("#libFilterBar").hidden = true;
   const seg = document.getElementById("libFilterSeg");
   if (seg) seg.hidden = true;
-  $<HTMLElement>("#viewTitle").textContent = "设置";
   void setWindowTitle("TauriView");
   for (const b of Array.from(document.querySelectorAll<HTMLElement>("#rail .rail-btn"))) b.classList.remove("active");
   railSettings.classList.add("active");

@@ -465,7 +465,8 @@ test("returning from Settings to shelf restores the missing toolbar/header", () 
     lastListView: "settings",
     // Simulate the state left by showSettings(): full-page settings with hidden topbar.
     topline: { hidden: true },
-    viewTitle: { hidden: true, textContent: "设置" },
+    annTopFilters: { hidden: false },
+    insightTopFilters: { hidden: false },
     annView: { hidden: false },
     settingsView: { hidden: false },
     insightView: { hidden: false },
@@ -493,18 +494,19 @@ test("returning from Settings to shelf restores the missing toolbar/header", () 
 
   ctx.showShelfView("books");
   assert.equal(ctx.topline.hidden, false, "topbar must be visible after leaving Settings via sidebar/smart list");
-  assert.equal(ctx.viewTitle.hidden, false);
+  assert.equal(ctx.libFilterSeg.hidden, false, "library segmented filter lives in the topbar");
+  assert.equal(ctx.annTopFilters.hidden, true);
+  assert.equal(ctx.insightTopFilters.hidden, true);
   assert.equal(ctx.settingsView.hidden, true);
   assert.equal(ctx.libraryView.hidden, false);
   assert.equal(ctx.shelfView, "books");
   assert.equal(renderCalls, 1);
 
-  // Also from home view.
+  // Also from home view (toolbar keeps no page title; content carries 继续阅读/我的书架).
   ctx.topline.hidden = true;
-  ctx.viewTitle.hidden = true;
   ctx.showShelfView("home");
   assert.equal(ctx.topline.hidden, false);
-  assert.equal(ctx.viewTitle.hidden, false);
+  assert.equal(ctx.libFilterSeg.hidden, true);
   assert.equal(ctx.multiMode, false);
   assert.equal(ctx.selectedIds.size, 0);
 

@@ -86,13 +86,38 @@
       <!-- 主区域 -->
       <main id="main">
         <header id="topbar">
-          <h1 id="viewTitle">最近阅读</h1>
-          <div class="lib-filter-seg" id="libFilterSeg" hidden>
-            <button class="lib-seg-btn on" data-filter="all" type="button">全部</button>
-            <button class="lib-seg-btn" data-filter="reading" type="button">正在阅读</button>
-            <button class="lib-seg-btn" data-filter="fav" type="button">收藏</button>
-            <button class="lib-seg-btn" data-filter="downloaded" type="button">本机已下载</button>
-            <button class="lib-seg-btn" data-filter="cloud" type="button">仅云端</button>
+          <div class="topbar-left" id="topbarLeft">
+            <div class="lib-filter-seg" id="libFilterSeg" hidden>
+              <button class="lib-seg-btn on" data-filter="all" type="button">全部</button>
+              <button class="lib-seg-btn" data-filter="reading" type="button">正在阅读</button>
+              <button class="lib-seg-btn" data-filter="fav" type="button">收藏</button>
+              <button class="lib-seg-btn" data-filter="downloaded" type="button">本机已下载</button>
+              <button class="lib-seg-btn" data-filter="cloud" type="button">仅云端</button>
+            </div>
+            <div class="ann-top-filters" id="annTopFilters" hidden>
+              <button class="ann-pick topbar-pick" id="annBookBtn" type="button" title="按书筛选批注">
+                <span id="annBookLabel">全部书籍</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+              </button>
+              <div class="lib-filter-seg ann-kind-seg" id="annKindSeg" role="tablist" aria-label="批注类型">
+                <button class="lib-seg-btn on" data-ann-kind="all" type="button" role="tab" aria-selected="true">全部</button>
+                <button class="lib-seg-btn" data-ann-kind="hl" type="button" role="tab" aria-selected="false">高亮</button>
+                <button class="lib-seg-btn" data-ann-kind="note" type="button" role="tab" aria-selected="false">笔记</button>
+              </div>
+              <button class="tb-btn ann-fav-toggle" id="annFavToggle" type="button" title="只看收藏" aria-label="只看收藏" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.1 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.8l6-.8z"/></svg>
+              </button>
+            </div>
+            <div class="insight-top-filters" id="insightTopFilters" hidden>
+              <button class="filter-pick in-pick topbar-pick" id="inYearBtn" type="button">
+                <span id="inYearLabel">2026</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+              </button>
+              <button class="filter-pick in-pick topbar-pick" id="inScopeBtn" type="button">
+                <span id="inScopeLabel">全部</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+              </button>
+            </div>
           </div>
           <div class="topbar-actions">
             <div id="annExportAction" class="ann-export-action">
@@ -261,17 +286,6 @@
       </div>
 
     <section id="insightView" hidden>
-      <div class="in-toolbar">
-        <button class="filter-pick in-pick" id="inYearBtn" type="button">
-          <span id="inYearLabel">2026</span>
-          <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
-        </button>
-        <button class="filter-pick in-pick" id="inScopeBtn" type="button">
-          <span id="inScopeLabel">全部</span>
-          <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
-        </button>
-      </div>
-
       <h3 class="in-heading">阅读概览</h3>
       <div class="in-cards" id="inSummary"></div>
 
@@ -905,16 +919,13 @@
         <button id="annExportSettings" class="sp-btn" type="button">导出设置</button>
         <button id="annExportDismiss" class="export-feedback-close" type="button" aria-label="关闭导出提示">×</button>
       </div>
-      <div class="ann-toolbar">
-        <button class="ann-pick" id="annBookBtn" type="button">
-          <span id="annBookLabel">全部</span>
-          <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
-        </button>
-        <button class="ann-pick" id="annKindBtn" type="button">
-          <span id="annKindLabel">全部</span>
-          <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
-        </button>
-        <label class="ann-fav"><input type="checkbox" id="annFavOnly" /> 只显示收藏夹</label>
+      <div class="ann-page-head">
+        <div class="ann-title-group">
+          <h1 class="ann-page-title" id="annPageTitle">批注与笔记</h1>
+          <span class="count-pill" id="annCountPill">共 0 条批注</span>
+          <span class="ann-offline-pill">离线完整可读</span>
+        </div>
+        <p class="ann-page-desc">释放本地正文后，所有划线、想法与章节位置仍保留在本机</p>
       </div>
       <div id="annBulkList" class="ann-list"></div>
     </section>

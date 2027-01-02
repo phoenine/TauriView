@@ -2009,11 +2009,121 @@ body.narrow-margin .epub-page { inset: 3%; }
 
 #annView { padding: 6px clamp(24px, 3vw, 44px) 48px; overflow: auto; height: 100%; box-sizing: border-box; }
 #annView > #annExportStatus,
-#annView > .ann-toolbar,
+#annView > .ann-page-head,
 #annView > #annBulkList {
   max-width: 932px;
   margin-left: auto;
   margin-right: auto;
+}
+
+/* Topbar left control slot */
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.topbar-left > [hidden] { display: none !important; }
+.ann-top-filters,
+.insight-top-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.topbar-pick {
+  height: 28px;
+  min-width: 0;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  gap: 6px;
+}
+.topbar-pick > span { max-width: 150px; }
+.topbar-pick svg { width: 15px; height: 15px; }
+
+/* Segmented control for annotation kinds (works on both platforms) */
+.ann-kind-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  gap: 1px;
+}
+.ann-kind-seg .lib-seg-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5.5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ann-kind-seg .lib-seg-btn:hover { color: var(--text); }
+.ann-kind-seg .lib-seg-btn.on {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.ann-fav-toggle.on {
+  color: #e0a526;
+  background: rgba(224, 165, 38, .14);
+}
+
+/* Annotations page heading (single H1; filters live in the toolbar) */
+.ann-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  padding: 4px 0 16px;
+}
+.ann-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ann-page-title {
+  margin: 0;
+  font-family: var(--mac-font-display, inherit);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+  color: var(--text);
+}
+.ann-offline-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-soft);
+  background: var(--accent-bg);
+}
+.ann-page-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* Space cleanup is a library action only */
+#main:has(> #annView:not([hidden])) .quick-clean-btn,
+#main:has(> #insightView:not([hidden])) .quick-clean-btn,
+#main:has(> #readerView:not([hidden])) .quick-clean-btn {
+  display: none !important;
 }
 
 .ann-toolbar {

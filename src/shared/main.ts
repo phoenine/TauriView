@@ -147,8 +147,9 @@ const libraryView = $<HTMLElement>("#libraryView");
 const readerView = $<HTMLElement>("#readerView");
 const settingsView = $<HTMLElement>("#settingsView");
 const insightView = $<HTMLElement>("#insightView");
-const viewTitle = $<HTMLElement>("#viewTitle");
 const topline = $<HTMLElement>("#topbar");
+const annTopFilters = document.getElementById("annTopFilters");
+const insightTopFilters = document.getElementById("insightTopFilters");
 
 const docTitle = $<HTMLElement>("#docTitle");
 const backToText = $<HTMLButtonElement>("#backToText");
@@ -1294,11 +1295,13 @@ function renderShelf(): void {
   if (inBooks) continueSection.hidden = true;
   else renderGoal();
 
-  viewTitle.textContent = inBooks ? "全部图书" : "最近阅读";
-  viewTitle.hidden = false;
+  if (libFilterSeg) libFilterSeg.hidden = !inBooks;
+  if (annTopFilters) annTopFilters.hidden = true;
+  if (insightTopFilters) insightTopFilters.hidden = true;
   shelfHeading.textContent = inBooks ? FILTER_LABEL[shelfFilter] : "我的书架";
   bookCount.textContent = `${books.length} 本`;
   shelfHead.hidden = false;
+  shelfHead.classList.toggle("page-head", inBooks);
 
   grid.innerHTML = "";
   emptyState.hidden = books.length > 0;
@@ -1353,9 +1356,9 @@ const annView = $<HTMLElement>("#annView");
 const annBulkList = $<HTMLElement>("#annBulkList");
 const annBookBtn = $<HTMLButtonElement>("#annBookBtn");
 const annBookLabel = $<HTMLElement>("#annBookLabel");
-const annKindBtn = $<HTMLButtonElement>("#annKindBtn");
-const annKindLabel = $<HTMLElement>("#annKindLabel");
-const annFavOnly = $<HTMLInputElement>("#annFavOnly");
+const annKindSeg = document.getElementById("annKindSeg");
+const annFavToggle = document.getElementById("annFavToggle") as HTMLButtonElement | null;
+const annCountPill = document.getElementById("annCountPill");
 const annExport = $<HTMLButtonElement>("#annExport");
 
 annExport.addEventListener("click", async () => {
@@ -1452,7 +1455,7 @@ function syncAnnBookSelect(groups: AnnGroup[]): void {
   annBookChoices = books.map((b) => ({ id: b.id, title: b.title }));
   if (!annBookChoices.some((b) => b.id === current)) annFilterBook = "";
   const shown = annBookChoices.find((b) => b.id === annFilterBook);
-  annBookLabel.textContent = shown ? shown.title : "全部";
+  annBookLabel.textContent = shown ? shown.title : "全部书籍";
   annBookBtn.hidden = books.length === 0 && groups.length === 0;
 }
 
@@ -1617,9 +1620,27 @@ function targetAnnMasonryCols(bodyEl: HTMLElement): number {
 }
 
 async function renderAnnView(): Promise<void> {
+  topline.hidden = false;
+  if (libFilterSeg) libFilterSeg.hidden = true;
+  if (annTopFilters) annTopFilters.hidden = false;
+  if (insightTopFilters) insightTopFilters.hidden = true;
+  if (libQuickCleanBtn) libQuickCleanBtn.hidden = true;
   cleanupAnnObservers();
   const groups = await collectAnnGroups();
   syncAnnBookSelect(groups);
+  const totalAnn = groups.reduce((sum, g) => sum + g.items.length, 0);
+  if (annCountPill) annCountPill.textContent = `共 ${totalAnn} 条批注`;
+  if (annKindSeg) {
+    for (const btn of Array.from(annKindSeg.querySelectorAll<HTMLElement>("[data-ann-kind]"))) {
+      const on = btn.dataset.annKind === annFilterKind;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-selected", String(on));
+    }
+  }
+  if (annFavToggle) {
+    annFavToggle.classList.toggle("on", annOnlyFav);
+    annFavToggle.setAttribute("aria-pressed", String(annOnlyFav));
+  }
 
   annBulkList.innerHTML = "";
   if (!groups.length) {
@@ -1864,17 +1885,16 @@ function showAnnView(): void {
   homeActions.hidden = true;
   filterBar.hidden = true;
   if (libFilterSeg) libFilterSeg.hidden = true;
-  viewTitle.hidden = false;
-  viewTitle.textContent = "批注与笔记";
+  if (annTopFilters) annTopFilters.hidden = false;
+  if (insightTopFilters) insightTopFilters.hidden = true;
+  if (libQuickCleanBtn) libQuickCleanBtn.hidden = true;
   void setWindowTitle("TauriView");
   void renderAnnView();
 }
 
-const ANN_KIND_LABEL: Record<"all" | "hl" | "note", string> = { all: "全部", hl: "高亮", note: "笔记" };
-
 annBookBtn.addEventListener("click", () => {
   openLibMenu(annBookBtn, [
-    { label: "全部", on: annFilterBook === "", run: () => { annFilterBook = ""; void renderAnnView(); } },
+    { label: "全部书籍", on: annFilterBook === "", run: () => { annFilterBook = ""; void renderAnnView(); } },
     ...annBookChoices.map((b) => ({
       label: b.title,
       on: annFilterBook === b.id,
@@ -1883,22 +1903,18 @@ annBookBtn.addEventListener("click", () => {
   ]);
 });
 
-annKindBtn.addEventListener("click", () => {
-  openLibMenu(
-    annKindBtn,
-    (["all", "hl", "note"] as const).map((k) => ({
-      label: ANN_KIND_LABEL[k],
-      on: annFilterKind === k,
-      run: () => {
-        annFilterKind = k;
-        annKindLabel.textContent = ANN_KIND_LABEL[k];
-        void renderAnnView();
-      },
-    })),
-  );
-});
-annFavOnly.addEventListener("change", () => {
-  annOnlyFav = annFavOnly.checked;
+if (annKindSeg) {
+  for (const btn of Array.from(annKindSeg.querySelectorAll<HTMLElement>("[data-ann-kind]"))) {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.annKind;
+      if (kind !== "all" && kind !== "hl" && kind !== "note") return;
+      annFilterKind = kind;
+      void renderAnnView();
+    });
+  }
+}
+annFavToggle?.addEventListener("click", () => {
+  annOnlyFav = !annOnlyFav;
   void renderAnnView();
 });
 $<HTMLElement>("#railNotes").addEventListener("click", () => showAnnView());
@@ -1908,7 +1924,6 @@ $<HTMLElement>("#railNotes").addEventListener("click", () => showAnnView());
 function showShelfView(view: ShelfView): void {
   shelfView = view;
   topline.hidden = false;
-  viewTitle.hidden = false;
   lastListView = "library";
   annView.hidden = true;
   settingsView.hidden = true;
@@ -1921,6 +1936,8 @@ function showShelfView(view: ShelfView): void {
   homeActions.hidden = view !== "home";
   filterBar.hidden = view !== "books";
   if (libFilterSeg) libFilterSeg.hidden = view !== "books";
+  if (annTopFilters) annTopFilters.hidden = true;
+  if (insightTopFilters) insightTopFilters.hidden = true;
   if (view !== "books") {
     libSearchWrap.hidden = true;
     libQuery = "";

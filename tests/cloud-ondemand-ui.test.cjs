@@ -314,6 +314,13 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
     'id="cloudStatusRibbon"',
     'id="libQuickCleanBtn"',
     'id="heroEyebrow"',
+    'id="topbarLeft"',
+    'id="annTopFilters"',
+    'id="annKindSeg"',
+    'id="annFavToggle"',
+    'id="annPageTitle"',
+    'id="annCountPill"',
+    'id="insightTopFilters"',
     'id="multiDownload"',
     'id="multiEvict"',
     'id="readerLoadingCover"',
@@ -333,7 +340,11 @@ test("cloud on-demand UI markup and source contracts (cards, menus, sheets, filt
   ]) {
     assert.ok(html.includes(id), `index.html must include ${id}`);
   }
-  assert.match(html, /全部<\/button>[\s\S]*正在阅读[\s\S]*收藏[\s\S]*本机已下载[\s\S]*仅云端/);
+  assert.match(html, /id="libFilterSeg"[\s\S]*全部<\/button>[\s\S]*正在阅读[\s\S]*收藏[\s\S]*本机已下载[\s\S]*仅云端/);
+  assert.ok(!html.includes('id="viewTitle"'), "toolbar no longer renders a duplicate page title");
+  assert.ok(!html.includes('class="ann-toolbar"'), "annotation filters moved to the unified toolbar");
+  assert.ok(!html.includes('id="annKindBtn"'), "annotation kind filter uses the topbar segmented control");
+  assert.ok(mainTs.includes("annTopFilters") && mainTs.includes("annKindSeg") && mainTs.includes("annCountPill"));
   assert.ok(html.includes("仅在云端"), "sidebar smart list should use prototype label 仅在云端");
   assert.ok(html.includes("本机书库存储占用"), "settings should include 本机书库存储占用 group");
   assert.ok(html.includes("自动优化本机存储"), "settings should include 自动优化本机存储 group");
