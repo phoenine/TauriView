@@ -4,9 +4,9 @@ Windows 和 macOS 使用一套阅读业务代码。前端与 Rust 端都按职�
 
 | 维护范围 | TypeScript | Rust |
 | --- | --- | --- |
-| 共享业务层 | [src/shared](../src/shared) 包含书架、阅读、排版、搜索、标注、朗读分段和统计 | [src-tauri/src/shared](../src-tauri/src/shared) 包含书库导入、待打开文件队列、AI、词典和 Obsidian 导出 |
+| 共享业务层 | [src/shared](../src/shared) 包含书架、阅读、排版、搜索、标注、朗读分段、语音预加载队列和统计 | [src-tauri/src/shared](../src-tauri/src/shared) 包含书库导入、待打开文件队列、AI、本机语音接口与 WAV 缓存、词典和 Obsidian 导出 |
 | Windows 平台层 | [src/windows](../src/windows) 包含自绘标题栏、缩放、字体候选和 CUDA 听书界面 | [src-tauri/src/windows](../src-tauri/src/windows) 包含 GDI 字体、无边框全屏、语音进程及退出清理 |
-| macOS 平台层 | [src/macos](../src/macos) 包含原生窗口事件、菜单映射、WebKit 兼容和系统朗读 | [src-tauri/src/macos](../src-tauri/src/macos) 包含 Finder 文件事件、系统菜单、CoreText 字体和全屏 |
+| macOS 平台层 | [src/macos](../src/macos) 包含原生窗口事件、菜单映射、WebKit 兼容、系统朗读与本机音频播放 | [src-tauri/src/macos](../src-tauri/src/macos) 包含 Finder 文件事件、系统菜单、CoreText 字体、全屏和 CosyVoice 工程授权与进程管理 |
 
 ## 依赖方向
 

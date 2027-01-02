@@ -1,3 +1,4 @@
+pub mod cosy;
 pub mod drive_sync_bridge;
 
 use std::ffi::c_void;
@@ -32,21 +33,28 @@ pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::Platfor
 }
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.menu(menu).setup(|app| {
-        if let Some(window) = app.get_webview_window("main") {
-            let effects = EffectsBuilder::new()
-                .effect(Effect::Sidebar)
-                .state(EffectState::FollowsWindowActiveState)
-                .radius(12.0)
-                .build();
-            // Best-effort native NSVisualEffectView vibrancy; frontend keeps CSS glass fallback.
-            let _ = window.set_effects(effects);
-        }
-        Ok(())
-    })
+    builder
+        .menu(menu)
+        .manage(cosy::Cosy::default())
+        .manage(crate::local_speech::SpeechCache::default())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                let effects = EffectsBuilder::new()
+                    .effect(Effect::Sidebar)
+                    .state(EffectState::FollowsWindowActiveState)
+                    .radius(12.0)
+                    .build();
+                // Best-effort native NSVisualEffectView vibrancy; frontend keeps CSS glass fallback.
+                let _ = window.set_effects(effects);
+            }
+            Ok(())
+        })
 }
 
 pub fn on_event(app: &AppHandle, event: tauri::RunEvent) {
+    if matches!(event, tauri::RunEvent::Exit) {
+        app.state::<cosy::Cosy>().shutdown();
+    }
     if let tauri::RunEvent::Opened { urls } = event {
         crate::shared::library::open_files(app, urls.into_iter().filter_map(local_path));
     }
