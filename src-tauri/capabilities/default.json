@@ -26,6 +26,8 @@
     "fs:allow-rename",
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
-    { "identifier": "fs:scope", "allow": [{ "path": "$APPDATA/**" }] }
+    { "identifier": "fs:scope", "allow": [{ "path": "$APPDATA/**" }] },
+    "updater:default",
+    "process:allow-restart"
   ]
 }

@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { devListening } from "./scripts/tts-dev-bridge.mjs";
 
@@ -40,8 +40,20 @@ const target = process.env.TAURI_ENV_PLATFORM;
 const desktop = target === "darwin" || target === "macos" ? "macos" :
   target === "windows" || target === "win32" ? "windows" : "browser";
 
+const pkgVersion = (() => {
+  try {
+    const raw = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8"));
+    return typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+})();
+
 export default defineConfig({
-  define: { __DESKTOP_TARGET__: JSON.stringify(desktop) },
+  define: {
+    __DESKTOP_TARGET__: JSON.stringify(desktop),
+    __APP_VERSION__: JSON.stringify(pkgVersion),
+  },
   plugins: [devDictionaries(), devListening()],
   clearScreen: false,
   server: {

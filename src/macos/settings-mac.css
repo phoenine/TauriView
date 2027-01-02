@@ -1,0 +1,444 @@
+/* =====================================================================
+   macOS 原生 System Settings Grouped Inset 设置页风格
+   仅由 src/macos/index.ts 导入，Windows 构建会自动树摇剔除。
+   自动跟随 macOS 系统外观（prefers-color-scheme: light / dark）。
+   ===================================================================== */
+
+html[data-platform="macos"] #settingsView {
+  --mac-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+  --mac-sidebar-bg: #232326;
+  --mac-sidebar-border: rgba(255, 255, 255, .08);
+  --mac-sidebar-hover: rgba(255, 255, 255, .06);
+  --mac-sidebar-active-bg: rgba(20, 184, 166, .18);
+  --mac-sidebar-active-fg: #5eead4;
+
+  --mac-canvas-bg: #1c1c1e;
+  --mac-card-bg: #2c2c2e;
+  --mac-card-subtle: #242426;
+  --mac-card-border: rgba(255, 255, 255, .085);
+  --mac-card-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+  --mac-divider: rgba(255, 255, 255, .08);
+
+  --mac-text: #f5f5f7;
+  --mac-text-2: #c7c7cc;
+  --mac-muted: #98989f;
+
+  --mac-accent: #14b8a6;
+  --mac-accent-hover: #2dd4bf;
+  --mac-accent-fg: #042320;
+  --mac-accent-soft: #5eead4;
+  --mac-accent-bg: rgba(20, 184, 166, .16);
+
+  --mac-ctrl-bg: rgba(255, 255, 255, .09);
+  --mac-ctrl-hover: rgba(255, 255, 255, .15);
+  --mac-ctrl-border: rgba(255, 255, 255, .14);
+  --mac-ctrl-text: #f5f5f7;
+  --mac-option-bg: #2c2c2e;
+
+  --mac-switch-track: rgba(255, 255, 255, .18);
+  --mac-switch-border: rgba(255, 255, 255, .14);
+  --mac-switch-knob: #e5e5ea;
+  --mac-switch-knob-on: #042320;
+
+  --mac-ok-bg: rgba(16, 185, 129, .18);
+  --mac-ok-fg: #6ee7b7;
+  --mac-info-bg: rgba(59, 130, 246, .2);
+  --mac-info-fg: #93c5fd;
+  --mac-warn-bg: rgba(245, 158, 11, .16);
+  --mac-warn-fg: #fcd34d;
+  --mac-warn-border: rgba(245, 158, 11, .32);
+  --mac-err-bg: rgba(239, 68, 68, .14);
+  --mac-err-fg: #fca5a5;
+  --mac-err-border: rgba(239, 68, 68, .3);
+
+  --mac-star-bg: linear-gradient(135deg, rgba(245, 158, 11, .11), rgba(20, 184, 166, .08));
+  --mac-star-border: rgba(251, 191, 36, .25);
+  --mac-star-color: #fbbf24;
+  --mac-code-bg: rgba(255, 255, 255, .07);
+
+  font-family: var(--mac-font);
+  color: var(--mac-text);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  html[data-platform="macos"] #settingsView {
+    --mac-sidebar-bg: #efeff2;
+    --mac-sidebar-border: rgba(0, 0, 0, .075);
+    --mac-sidebar-hover: rgba(0, 0, 0, .05);
+    --mac-sidebar-active-bg: rgba(13, 148, 136, .13);
+    --mac-sidebar-active-fg: #0b7a70;
+
+    --mac-canvas-bg: #f5f5f7;
+    --mac-card-bg: #ffffff;
+    --mac-card-subtle: #f8f9fb;
+    --mac-card-border: rgba(0, 0, 0, .065);
+    --mac-card-shadow: 0 1px 2px rgba(0, 0, 0, .035);
+    --mac-divider: rgba(0, 0, 0, .075);
+
+    --mac-text: #1c1c1e;
+    --mac-text-2: #48484a;
+    --mac-muted: #6e6e73;
+
+    --mac-accent: #0d9488;
+    --mac-accent-hover: #0f766e;
+    --mac-accent-fg: #ffffff;
+    --mac-accent-soft: #0f766e;
+    --mac-accent-bg: rgba(13, 148, 136, .11);
+
+    --mac-ctrl-bg: #ffffff;
+    --mac-ctrl-hover: #f2f2f5;
+    --mac-ctrl-border: rgba(0, 0, 0, .14);
+    --mac-ctrl-text: #1c1c1e;
+    --mac-option-bg: #ffffff;
+
+    --mac-switch-track: rgba(120, 120, 128, .28);
+    --mac-switch-border: transparent;
+    --mac-switch-knob: #ffffff;
+    --mac-switch-knob-on: #ffffff;
+
+    --mac-ok-bg: rgba(16, 185, 129, .12);
+    --mac-ok-fg: #047857;
+    --mac-info-bg: rgba(37, 99, 235, .11);
+    --mac-info-fg: #1d4ed8;
+    --mac-warn-bg: rgba(217, 119, 6, .12);
+    --mac-warn-fg: #b45309;
+    --mac-warn-border: rgba(217, 119, 6, .28);
+    --mac-err-bg: rgba(220, 38, 38, .08);
+    --mac-err-fg: #b91c1c;
+    --mac-err-border: rgba(220, 38, 38, .22);
+
+    --mac-star-bg: linear-gradient(135deg, rgba(245, 158, 11, .08), rgba(13, 148, 136, .06));
+    --mac-star-border: rgba(217, 119, 6, .24);
+    --mac-star-color: #d97706;
+    --mac-code-bg: rgba(0, 0, 0, .05);
+
+    color-scheme: light;
+  }
+}
+
+/* 设置侧边栏 */
+html[data-platform="macos"] #settingsNav {
+  background: var(--mac-sidebar-bg);
+  border-right: 1px solid var(--mac-sidebar-border);
+  padding: 20px 12px;
+}
+
+html[data-platform="macos"] .sn-title {
+  color: var(--mac-text);
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+
+html[data-platform="macos"] .sn-item {
+  height: 38px;
+  border-radius: 8px;
+  color: var(--mac-text-2);
+  font-size: 13.5px;
+}
+html[data-platform="macos"] .sn-item:hover {
+  background: var(--mac-sidebar-hover);
+  color: var(--mac-text);
+}
+html[data-platform="macos"] .sn-item.on {
+  background: var(--mac-sidebar-active-bg);
+  color: var(--mac-sidebar-active-fg);
+  font-weight: 600;
+}
+
+/* 设置主画布 */
+html[data-platform="macos"] #settingsBody {
+  background: var(--mac-canvas-bg);
+  padding: 26px clamp(20px, 3.6vw, 44px) 56px;
+}
+
+html[data-platform="macos"] #settingsBody .sp-pane {
+  max-width: 690px;
+}
+
+html[data-platform="macos"] #settingsBody .sp-heading {
+  color: var(--mac-text);
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -.015em;
+  margin-bottom: 18px;
+}
+
+html[data-platform="macos"] #settingsBody .sp-label {
+  color: var(--mac-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+html[data-platform="macos"] #settingsBody .sp-desc,
+html[data-platform="macos"] #settingsBody .sp-note,
+html[data-platform="macos"] #settingsBody .about-section-label {
+  color: var(--mac-muted);
+}
+
+html[data-platform="macos"] #settingsBody .sp-note code {
+  background: var(--mac-code-bg);
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--mac-text-2);
+}
+
+/* 通用分组行（阅读 / 常规 / AI / 词典 / 听书 / 云同步等面板统一呈现 Grouped Inset 卡片） */
+html[data-platform="macos"] #settingsBody .sp-row {
+  background: var(--mac-card-bg);
+  border-left: 1px solid var(--mac-card-border);
+  border-right: 1px solid var(--mac-card-border);
+  border-bottom: 1px solid var(--mac-divider);
+  padding: 14px 18px;
+  gap: 20px;
+  box-shadow: var(--mac-card-shadow);
+}
+
+html[data-platform="macos"] #settingsBody .sp-row:first-of-type {
+  border-top: 1px solid var(--mac-card-border);
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
+}
+
+html[data-platform="macos"] #settingsBody .sp-row:last-of-type {
+  border-bottom: 1px solid var(--mac-card-border);
+  border-bottom-left-radius: 11px;
+  border-bottom-right-radius: 11px;
+}
+
+html[data-platform="macos"] #settingsBody #dictionaryPacks {
+  margin-bottom: 14px;
+}
+
+/* 控件：下拉框、输入框、按钮、开关 */
+html[data-platform="macos"] #settingsBody .sp-select,
+html[data-platform="macos"] #settingsBody .sp-input {
+  background: var(--mac-ctrl-bg);
+  border: 1px solid var(--mac-ctrl-border);
+  color: var(--mac-ctrl-text);
+  border-radius: 8px;
+}
+html[data-platform="macos"] #settingsBody .sp-select:focus,
+html[data-platform="macos"] #settingsBody .sp-input:focus {
+  outline: 2px solid var(--mac-accent);
+  outline-offset: -1px;
+}
+html[data-platform="macos"] #settingsBody .sp-select option {
+  background: var(--mac-option-bg);
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .sp-input::placeholder {
+  color: var(--mac-muted);
+}
+
+html[data-platform="macos"] #settingsBody .sp-btn {
+  background: var(--mac-ctrl-bg);
+  border: 1px solid var(--mac-ctrl-border);
+  color: var(--mac-ctrl-text);
+  border-radius: 8px;
+  height: 32px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+html[data-platform="macos"] #settingsBody .sp-btn:hover:not(:disabled) {
+  background: var(--mac-ctrl-hover);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.export-save {
+  background: var(--mac-accent);
+  border-color: transparent;
+  color: var(--mac-accent-fg);
+  font-weight: 600;
+}
+html[data-platform="macos"] #settingsBody .sp-btn.export-save:hover:not(:disabled) {
+  background: var(--mac-accent-hover);
+}
+html[data-platform="macos"] #settingsBody .sp-btn.is-copied {
+  background: var(--mac-accent-bg);
+  border-color: var(--mac-accent);
+  color: var(--mac-accent-soft);
+}
+
+html[data-platform="macos"] #settingsBody .sp-switch {
+  width: 44px;
+  height: 24px;
+  background: var(--mac-switch-track);
+  border-color: var(--mac-switch-border);
+}
+html[data-platform="macos"] #settingsBody .sp-switch i {
+  width: 18px;
+  height: 18px;
+  background: var(--mac-switch-knob);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+}
+html[data-platform="macos"] #settingsBody .sp-switch[aria-pressed="true"] {
+  background: var(--mac-accent);
+  border-color: var(--mac-accent);
+}
+html[data-platform="macos"] #settingsBody .sp-switch[aria-pressed="true"] i {
+  background: var(--mac-switch-knob-on);
+}
+
+/* 云同步 / 导出等既有卡片适配 Grouped Inset */
+html[data-platform="macos"] #settingsBody .drive-sync-card,
+html[data-platform="macos"] #settingsBody .export-settings-card,
+html[data-platform="macos"] #settingsBody .drive-sync-item,
+html[data-platform="macos"] #settingsBody .drive-sync-advanced {
+  background: var(--mac-card-bg);
+  border: 1px solid var(--mac-card-border);
+  border-radius: 11px;
+  box-shadow: var(--mac-card-shadow);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-item-text,
+html[data-platform="macos"] #settingsBody .drive-sync-advanced summary,
+html[data-platform="macos"] #settingsBody .export-template-info h4,
+html[data-platform="macos"] #settingsBody .export-template-info > div,
+html[data-platform="macos"] #settingsBody .export-template-info code,
+html[data-platform="macos"] #settingsBody .export-template-info p,
+html[data-platform="macos"] #settingsBody .export-settings-status {
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge {
+  background: var(--mac-code-bg);
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="idle"] {
+  background: var(--mac-ok-bg);
+  color: var(--mac-ok-fg);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="syncing"] {
+  background: var(--mac-info-bg);
+  color: var(--mac-info-fg);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="auth_expired"],
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="quota_exceeded"],
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="disk_full"],
+html[data-platform="macos"] #settingsBody .drive-sync-badge[data-state="error"] {
+  background: var(--mac-err-bg);
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody .drive-sync-progress {
+  background: var(--mac-code-bg);
+}
+html[data-platform="macos"] #settingsBody #setAiStatus {
+  color: var(--mac-accent-soft);
+}
+html[data-platform="macos"] #settingsBody #setAiStatus.error,
+html[data-platform="macos"] #settingsBody .export-settings-status.is-error {
+  color: var(--mac-err-fg);
+}
+
+/* 「关于我」面板卡片与状态覆写 */
+html[data-platform="macos"] #settingsBody .about-card {
+  background: var(--mac-card-bg);
+  border: 1px solid var(--mac-card-border);
+  border-radius: 11px;
+  box-shadow: var(--mac-card-shadow);
+}
+html[data-platform="macos"] #settingsBody .about-app-name,
+html[data-platform="macos"] #settingsBody .about-ver-title,
+html[data-platform="macos"] #settingsBody .about-dl-phase,
+html[data-platform="macos"] #settingsBody .about-ready-title,
+html[data-platform="macos"] #settingsBody .about-star-title {
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .about-bio,
+html[data-platform="macos"] #settingsBody .about-checking-row,
+html[data-platform="macos"] #settingsBody .about-notes-list,
+html[data-platform="macos"] #settingsBody .about-ready-desc,
+html[data-platform="macos"] #settingsBody .about-err-desc,
+html[data-platform="macos"] #settingsBody .about-star-desc {
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .about-pill-ver {
+  background: var(--mac-accent-bg);
+  color: var(--mac-accent-soft);
+}
+html[data-platform="macos"] #settingsBody .about-pill-meta,
+html[data-platform="macos"] #settingsBody .about-repo-link {
+  background: var(--mac-code-bg);
+  color: var(--mac-text-2);
+}
+html[data-platform="macos"] #settingsBody .about-repo-link:hover {
+  background: var(--mac-accent-bg);
+  color: var(--mac-accent-soft);
+}
+html[data-platform="macos"] #settingsBody .about-row + .about-row::before {
+  left: 18px;
+  background: var(--mac-divider);
+}
+html[data-platform="macos"] #settingsBody .about-status-pill.is-ok {
+  background: var(--mac-ok-bg);
+  color: var(--mac-ok-fg);
+}
+html[data-platform="macos"] #settingsBody .about-status-pill.is-info {
+  background: var(--mac-info-bg);
+  color: var(--mac-info-fg);
+}
+html[data-platform="macos"] #settingsBody .about-status-pill.is-accent {
+  background: var(--mac-accent-bg);
+  color: var(--mac-accent-soft);
+}
+html[data-platform="macos"] #settingsBody .about-status-pill.is-err {
+  background: var(--mac-err-bg);
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody .about-update-panel {
+  background: var(--mac-card-subtle);
+  border-color: var(--mac-card-border);
+}
+html[data-platform="macos"] #settingsBody .about-update-panel.is-ready {
+  background: var(--mac-ok-bg);
+  border-color: color-mix(in srgb, var(--mac-ok-fg) 26%, transparent);
+}
+html[data-platform="macos"] #settingsBody .about-update-panel.is-error {
+  background: var(--mac-err-bg);
+  border-color: var(--mac-err-border);
+}
+html[data-platform="macos"] #settingsBody .about-degraded-banner {
+  background: var(--mac-warn-bg);
+  border-color: var(--mac-warn-border);
+  color: var(--mac-warn-fg);
+}
+html[data-platform="macos"] #settingsBody .about-notes-toggle,
+html[data-platform="macos"] #settingsBody .about-inline-notice {
+  color: var(--mac-accent-soft);
+}
+html[data-platform="macos"] #settingsBody .about-notes-list {
+  background: var(--mac-card-bg);
+  border-color: var(--mac-card-border);
+}
+html[data-platform="macos"] #settingsBody .about-dl-track {
+  background: var(--mac-code-bg);
+}
+html[data-platform="macos"] #settingsBody .about-ready-icon {
+  background: var(--mac-ok-fg);
+  color: var(--mac-accent-fg);
+}
+html[data-platform="macos"] #settingsBody .about-err-icon {
+  background: var(--mac-err-fg);
+  color: #ffffff;
+}
+html[data-platform="macos"] #settingsBody .about-err-title {
+  color: var(--mac-err-fg);
+}
+html[data-platform="macos"] #settingsBody .about-star-card {
+  background: var(--mac-star-bg);
+  border-color: var(--mac-star-border);
+}
+html[data-platform="macos"] #settingsBody .about-star-badge {
+  color: var(--mac-star-color);
+}
+html[data-platform="macos"] #settingsBody .about-star-foot {
+  border-top-color: var(--mac-divider);
+}
+html[data-platform="macos"] #settingsBody .about-btn-star {
+  background: var(--mac-card-bg);
+  border-color: var(--mac-star-border);
+  color: var(--mac-text);
+}
+html[data-platform="macos"] #settingsBody .about-btn-star svg {
+  fill: var(--mac-star-color);
+}
+html[data-platform="macos"] #settingsBody .about-btn-star:hover {
+  border-color: var(--mac-star-color);
+}

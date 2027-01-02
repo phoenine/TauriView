@@ -34,6 +34,8 @@ export interface WindowBindings {
 export interface MenuActions {
   open(): Promise<void>;
   settings(): void;
+  about?(): void;
+  checkUpdate?(): void;
   find(): void;
 }
 

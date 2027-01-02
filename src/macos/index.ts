@@ -1,5 +1,6 @@
 import type { DesktopPlatform } from "../contracts";
 import { createListening } from "./listening";
+import "./settings-mac.css";
 
 // 大小写、空格和反斜杠都可能区分不同文件。
 function sourceKey(path: string): string {
@@ -13,6 +14,7 @@ export const macos: DesktopPlatform = {
   sourceKey,
 
   bindWindow({ getWindow, beforeClose, fullscreenChanged }) {
+    document.documentElement.dataset.platform = "macos";
     const hint = document.getElementById("noteMarkdownHint");
     if (hint) hint.textContent = hint.textContent?.replace("Ctrl+Enter", "⌘Enter") ?? "";
     void getWindow().then(async win => {
@@ -35,6 +37,8 @@ export const macos: DesktopPlatform = {
       switch (payload) {
         case "open-book": void actions.open(); break;
         case "settings": actions.settings(); break;
+        case "about": actions.about?.(); break;
+        case "check-update": actions.checkUpdate?.(); break;
         case "find-book": actions.find(); break;
       }
     });

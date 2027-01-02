@@ -1,0 +1,161 @@
+name: Release TauriView
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  verify-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify version matches tag
+        id: meta
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
+            const cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            if (!pkg || pkg !== conf || pkg !== cargo) {
+              throw new Error(`Version mismatch: package.json=${pkg}, tauri.conf.json=${conf}, Cargo.toml=${cargo}`);
+            }
+            const ref = process.env.GITHUB_REF || "";
+            if (ref.startsWith("refs/tags/v")) {
+              const tagVer = ref.slice("refs/tags/v".length);
+              if (tagVer !== pkg) {
+                throw new Error(`Tag v${tagVer} does not match manifest version ${pkg}`);
+              }
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkg}\ntag=v${pkg}\n`);
+          '
+
+  build-macos:
+    needs: verify-version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npm run test:mac
+      - name: Build macOS DMG and updater bundle
+        env:
+          TAURIVIEW_GDRIVE_CLIENT_ID: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_ID }}
+          TAURIVIEW_GDRIVE_CLIENT_SECRET: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_SECRET }}
+          TAURIVIEW_UPDATER_PUBKEY: ${{ secrets.TAURIVIEW_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles app,dmg --config src-tauri/tauri.updater.conf.json --ci
+          else
+            npm run build:mac -- --ci
+          fi
+      - name: Verify application and disk image
+        run: |
+          codesign --verify --deep --strict src-tauri/target/release/bundle/macos/TauriView.app
+          hdiutil verify src-tauri/target/release/bundle/dmg/*.dmg
+      - name: Collect macOS release assets
+        run: |
+          mkdir -p release-macos
+          cp src-tauri/target/release/bundle/dmg/*.dmg release-macos/
+          if [ -f src-tauri/target/release/bundle/macos/TauriView.app.tar.gz ]; then
+            cp src-tauri/target/release/bundle/macos/TauriView.app.tar.gz "release-macos/TauriView_${{ needs.verify-version.outputs.version }}_aarch64.app.tar.gz"
+          fi
+          if [ -f src-tauri/target/release/bundle/macos/TauriView.app.tar.gz.sig ]; then
+            cp src-tauri/target/release/bundle/macos/TauriView.app.tar.gz.sig "release-macos/TauriView_${{ needs.verify-version.outputs.version }}_aarch64.app.tar.gz.sig"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-macos/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    needs: verify-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: |
+          npm run typecheck
+          npm test
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build Windows NSIS installer and updater signature
+        shell: pwsh
+        env:
+          TAURIVIEW_GDRIVE_CLIENT_ID: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_ID }}
+          TAURIVIEW_GDRIVE_CLIENT_SECRET: ${{ secrets.TAURIVIEW_GDRIVE_CLIENT_SECRET }}
+          TAURIVIEW_UPDATER_PUBKEY: ${{ secrets.TAURIVIEW_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            npx tauri build --bundles nsis --config src-tauri/tauri.updater.conf.json
+          } else {
+            npx tauri build --bundles nsis
+          }
+          npm run fix:installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.exe.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [verify-version, build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Build unified latest.json manifest
+        run: |
+          node scripts/build-latest-json.mjs \
+            --version "${{ needs.verify-version.outputs.version }}" \
+            --tag "${{ needs.verify-version.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --dir release-assets \
+            --out release-assets/latest.json
+          ls -la release-assets
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

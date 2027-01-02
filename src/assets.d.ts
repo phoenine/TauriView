@@ -4,3 +4,4 @@ declare module "*.html?raw" {
 }
 
 declare const __DESKTOP_TARGET__: "macos" | "windows" | "browser";
+declare const __APP_VERSION__: string;

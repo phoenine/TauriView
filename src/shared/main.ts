@@ -7,7 +7,11 @@ import {
   getDriveSyncEngine,
   initDriveSync,
 } from "./drive-sync";
-import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive } from "./listening/ui";
+import {
+  scheduleStartupUpdateCheck,
+  triggerManualUpdateCheck,
+} from "./about/ui";
+import { initListeningUI, listenFrom, closeListeningMenu, isListeningActive, stopListening } from "./listening/ui";
 import { initWindowChrome, setWindowTitle, isFullscreen, exitFullscreen } from "./window-chrome";
 import { openLibMenu, closeLibMenu, isLibMenuOpen } from "./lib-menu";
 import { showInsightView, refreshInsightIfVisible } from "./insights-ui";
@@ -2326,11 +2330,13 @@ function hideMigrationOverlay(immediate = false): void {
 async function boot(): Promise<void> {
   // 提前同步纸色浮层变量，迁移遮罩在首帧就使用当前主题配色
   applyChrome();
-  initWindowChrome({ onBeforeClose: async () => {
+  const prepareBeforeCloseOrRestart = async (): Promise<void> => {
+    await stopListening().catch(() => {});
     flushActiveSession();
     await flushStorage();
     await flushDriveSyncBeforeClose();
-  } });
+  };
+  initWindowChrome({ onBeforeClose: prepareBeforeCloseOrRestart });
   initTocUI({
     bookId: () => currentId,
     handle: () => handle as Partial<EpubHandle> | null,
@@ -2344,6 +2350,7 @@ async function boot(): Promise<void> {
     handle: () => handle as Partial<EpubHandle> | null,
     onPopoverOpen: () => closeReaderSheets(settingsPop),
     onGoalChange: () => renderGoal(),
+    prepareBeforeRestart: prepareBeforeCloseOrRestart,
   });
 
   let migrationProgressShown = false;
@@ -2473,6 +2480,15 @@ async function boot(): Promise<void> {
         if (!readerView.hidden) closeReader();
         showSettings();
       },
+      about() {
+        if (!readerView.hidden) closeReader();
+        showSettings("about");
+      },
+      checkUpdate() {
+        if (!readerView.hidden) closeReader();
+        showSettings("about");
+        triggerManualUpdateCheck();
+      },
       find() {
         if (!readerView.hidden && handle && "search" in handle) {
           if (searchPanel.hidden) toggleSearch();
@@ -2487,6 +2503,8 @@ async function boot(): Promise<void> {
     });
     await drain();
   }
+
+  scheduleStartupUpdateCheck(() => prefs.autoCheckUpdate);
 }
 
 void boot().catch(error => {

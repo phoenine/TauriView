@@ -1207,23 +1207,19 @@
        4. 支持点星（Star）引导卡片
        ===================================================================== */
     .star-card {
-      margin-top: 16px;
+      margin-top: 18px;
       padding: 18px 20px;
       border-radius: var(--card-radius);
       background: var(--star-card-bg);
       border: 1px solid var(--star-card-border);
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 14px;
     }
-    .star-left {
+    .star-top {
       display: flex;
       align-items: flex-start;
       gap: 13px;
-      flex: 1 1 280px;
-      min-width: 0;
     }
     .star-badge {
       width: 38px;
@@ -1251,31 +1247,51 @@
       line-height: 1.6;
       color: var(--text-2);
     }
+    .star-repo-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-top: 12px;
+      border-top: 1px solid var(--divider);
+    }
+    .star-repo-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      background: var(--code-bg);
+      color: var(--text-2);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background .14s ease, color .14s ease;
+    }
+    .star-repo-link:hover {
+      background: var(--accent-bg);
+      color: var(--accent-soft);
+    }
+    .star-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
     .btn-star {
       background: var(--card-bg);
       border: 1px solid var(--star-card-border);
       color: var(--text);
       font-weight: 600;
-      height: 36px;
-      padding: 0 15px;
+      height: 34px;
+      padding: 0 14px;
     }
     .btn-star svg { color: var(--star-color); fill: currentColor; }
     .btn-star:hover {
       border-color: var(--star-color);
       background: var(--card-bg);
-    }
-
-    /* 底部版权轻脚注 */
-    .about-foot {
-      margin-top: 18px;
-      padding: 0 4px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 11.5px;
-      color: var(--muted);
     }
 
     /* 轻提示 Toast */
@@ -1458,7 +1474,6 @@
         <div class="sp-pane">
           <div class="sp-head">
             <h1 class="sp-heading">关于我</h1>
-            <span class="sp-subhead" id="styleCaption">macOS Grouped Inset · 浅色外观</span>
           </div>
 
           <!-- 1. 顶部 App 身份卡片 -->
@@ -1484,13 +1499,6 @@
                 <h2 class="identity-name">TauriView</h2>
                 <span class="pill pill-version" id="appVersionBadge">v0.1.0</span>
                 <span class="pill pill-meta">MIT 开源</span>
-              </div>
-              <div class="identity-env" id="runtimeEnvRow">
-                <span id="envOsArch">macOS 15.3 · Apple Silicon</span>
-                <span class="env-sep">·</span>
-                <span id="envEngine">WKWebView</span>
-                <span class="env-sep">·</span>
-                <span>Tauri 2 + epub.js / pdf.js</span>
               </div>
               <p class="identity-bio">
                 由独立开发者 phoenine 打造与维护的本地优先 EPUB / PDF 阅读器。无广告、无订阅、无书架上限，阅读、批注与离线词典均在本机完成（可选开启 Google Drive 云同步或接入 AI 服务）。
@@ -1613,78 +1621,38 @@
             </div>
           </section>
 
-          <!-- 3. 开源与反馈分组 -->
-          <div class="about-section-label">开源与反馈</div>
-          <section class="about-card" aria-label="GitHub 与问题反馈">
-            <div class="about-row">
-              <div class="row-text">
-                <div class="row-label">GitHub 项目主页</div>
-                <div class="mono-url">https://github.com/phoenine/TauriView</div>
-              </div>
-              <div class="row-actions">
-                <button class="btn" id="copyRepoBtn" type="button">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                  <span id="copyRepoLabel">复制链接</span>
-                </button>
-                <button class="btn" id="openRepoBtn" type="button">打开主页 ↗</button>
-              </div>
-            </div>
-
-            <div class="about-row">
-              <div class="row-text">
-                <div class="row-label">上报 Issue / 反馈问题</div>
-                <div class="row-desc">自动预填版本号与系统环境模板，绝不包含书名、本地路径或任何个人数据</div>
-              </div>
-              <div class="row-actions">
-                <button class="btn" id="previewIssueBtn" type="button" aria-expanded="false">预览预填模板</button>
-                <button class="btn" id="openIssueBtn" type="button">上报 Issue ↗</button>
-              </div>
-            </div>
-
-            <!-- 可展开的 Issue 预填内容预览 -->
-            <div class="issue-preview" id="issuePreviewBox" hidden>
-              <div class="issue-preview-head">
-                <span>将通过白名单外链打开并预填以下内容</span>
-                <span class="issue-privacy-tag">已脱敏 · 无个人隐私</span>
-              </div>
-              <div class="issue-url-box" id="issueUrlPreview"></div>
-              <pre class="issue-body-pre" id="issueBodyPreview"></pre>
-            </div>
-
-            <div class="about-row">
-              <div class="row-text">
-                <div class="row-label">开源协议</div>
-                <div class="row-desc">MIT License · Copyright (c) 2026 phoenine · 自由使用、修改与分发</div>
-              </div>
-              <div class="row-actions">
-                <button class="btn" id="openLicenseBtn" type="button">查看 LICENSE ↗</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- 4. 支持点星（Star）卡片 -->
-          <section class="star-card" aria-label="支持作者与点星">
-            <div class="star-left">
+          <!-- 3. 开源与支持合并卡片（GitHub 地址 + 上报 Issue + 点亮 Star） -->
+          <section class="star-card" aria-label="支持作者与开源反馈">
+            <div class="star-top">
               <div class="star-badge" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
               </div>
               <div>
                 <div class="star-title">喜欢 TauriView？</div>
                 <div class="star-desc">
-                  这是一个用业余时间慢慢打磨的个人开源项目。如果它陪你读完了几本好书，欢迎去 GitHub 点一颗 Star 支持作者。
+                  这是一个用业余时间慢慢打磨的个人开源项目。如果它陪你读完了几本好书，欢迎去 GitHub 点一颗 Star 支持作者；遇到问题或有建议也可以直接提交 Issue（自动附带版本号与系统环境，不含书名与隐私数据）。
                 </div>
               </div>
             </div>
-            <button class="btn btn-star" id="starRepoBtn" type="button">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
-              <span>去 GitHub 点亮 Star ↗</span>
-            </button>
+            <div class="star-repo-row">
+              <div class="star-actions">
+                <button class="star-repo-link" id="openRepoBtn" type="button" title="在浏览器打开 GitHub 仓库">
+                  <span>https://github.com/phoenine/TauriView ↗</span>
+                </button>
+                <button class="btn" id="copyRepoBtn" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span id="copyRepoLabel">复制链接</span>
+                </button>
+              </div>
+              <div class="star-actions">
+                <button class="btn" id="openIssueBtn" type="button">上报 Issue ↗</button>
+                <button class="btn btn-star" id="starRepoBtn" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.5l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95z"/></svg>
+                  <span>去 GitHub 点亮 Star ↗</span>
+                </button>
+              </div>
+            </div>
           </section>
-
-          <footer class="about-foot">
-            <span>外链仅放行 github.com/phoenine/TauriView · 更新包强制签名校验</span>
-            <span id="footChannelMeta">更新通道：Tauri 自动更新</span>
-          </footer>
         </div>
       </main>
     </div>
@@ -1752,9 +1720,6 @@
         stateSeg: $("stateSeg"),
         themeSeg: $("themeSeg"),
         degradedToggle: $("degradedToggle"),
-        styleCaption: $("styleCaption"),
-        envOsArch: $("envOsArch"),
-        envEngine: $("envEngine"),
         railUpdateDot: $("railUpdateDot"),
         navUpdateDot: $("navUpdateDot"),
         updateStatusPill: $("updateStatusPill"),
@@ -1787,14 +1752,8 @@
         copyRepoBtn: $("copyRepoBtn"),
         copyRepoLabel: $("copyRepoLabel"),
         openRepoBtn: $("openRepoBtn"),
-        previewIssueBtn: $("previewIssueBtn"),
         openIssueBtn: $("openIssueBtn"),
-        issuePreviewBox: $("issuePreviewBox"),
-        issueUrlPreview: $("issueUrlPreview"),
-        issueBodyPreview: $("issueBodyPreview"),
-        openLicenseBtn: $("openLicenseBtn"),
         starRepoBtn: $("starRepoBtn"),
-        footChannelMeta: $("footChannelMeta"),
         protoToast: $("protoToast"),
       };
 
@@ -1849,22 +1808,12 @@
       function renderProfile() {
         const p = PROFILES[state.appearance];
         document.documentElement.dataset.appearance = state.appearance;
-        els.styleCaption.textContent = p.caption;
-        els.envOsArch.textContent = p.osLabel;
-        els.envEngine.textContent = p.engine;
         els.newVerMeta.textContent = "2026-12-28 发布 · " + p.pkgSizeMb.toFixed(1) + " MB";
-        els.footChannelMeta.textContent = state.degraded
-          ? "更新通道：GitHub Releases API（降级手动下载）"
-          : "更新通道：Tauri 自动更新（latest.json + minisign）";
 
         els.readyDesc.textContent =
           state.appearance === "win-dark"
             ? "TauriView v" + NEW_VER + " 安装包已通过 minisign 签名校验。点击重启前会自动停止听书并刷盘阅读进度与批注，再交由 NSIS 安全覆盖安装。"
             : "TauriView v" + NEW_VER + " 已通过 minisign 签名校验。重启前将自动停止朗读并执行数据落盘（阅读进度、批注与同步队列零丢失）。";
-
-        const issue = buildIssuePayload();
-        els.issueUrlPreview.textContent = issue.url;
-        els.issueBodyPreview.textContent = issue.body;
 
         for (const btn of els.themeSeg.querySelectorAll("button")) {
           btn.classList.toggle("on", btn.dataset.theme === state.appearance);
@@ -2120,26 +2069,10 @@
       els.openReleasesErrBtn.addEventListener("click", () => {
         showToast("经 Rust 白名单打开：" + RELEASES_URL);
       });
-      els.openLicenseBtn.addEventListener("click", () => {
-        showToast("经 Rust 白名单打开：" + LICENSE_URL);
-      });
 
-      // 预览 / 打开预填 Issue 链接
-      els.previewIssueBtn.addEventListener("click", () => {
-        state.issuePreviewOpen = !state.issuePreviewOpen;
-        els.issuePreviewBox.hidden = !state.issuePreviewOpen;
-        els.previewIssueBtn.setAttribute("aria-expanded", String(state.issuePreviewOpen));
-        els.previewIssueBtn.textContent = state.issuePreviewOpen ? "收起预填模板" : "预览预填模板";
-      });
-
+      // 打开预填 Issue 链接
       els.openIssueBtn.addEventListener("click", () => {
         const issue = buildIssuePayload();
-        if (!state.issuePreviewOpen) {
-          state.issuePreviewOpen = true;
-          els.issuePreviewBox.hidden = false;
-          els.previewIssueBtn.setAttribute("aria-expanded", "true");
-          els.previewIssueBtn.textContent = "收起预填模板";
-        }
         showToast("已生成脱敏 Issue 链接（" + issue.url.length + " 字符）并在浏览器打开", 2800);
       });
 
@@ -2162,12 +2095,6 @@
       if (q.get("degraded") === "1") {
         state.degraded = true;
         els.degradedToggle.checked = true;
-      }
-      if (q.get("issue") === "1") {
-        state.issuePreviewOpen = true;
-        els.issuePreviewBox.hidden = false;
-        els.previewIssueBtn.setAttribute("aria-expanded", "true");
-        els.previewIssueBtn.textContent = "收起预填模板";
       }
 
       // 初始化

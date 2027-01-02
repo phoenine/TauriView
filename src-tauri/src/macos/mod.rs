@@ -1,4 +1,5 @@
 pub mod drive_sync_bridge;
+pub mod system_bridge;
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -9,6 +10,10 @@ use tauri::{
 
 pub fn drive_sync_bridge() -> Arc<dyn crate::shared::drive_sync::bridge::PlatformDriveBridge> {
     Arc::new(drive_sync_bridge::MacOsDriveBridge::new())
+}
+
+pub fn system_bridge() -> Arc<dyn crate::shared::system_bridge::PlatformSystemBridge> {
+    Arc::new(system_bridge::MacOsSystemBridge::new())
 }
 
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -33,11 +38,15 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // Retain the native Edit, Services, Window and View menu actions.
     let menu = Menu::default(app)?;
     let items = menu.items()?;
+    let about = MenuItem::with_id(app, "about", "关于我", true, None::<&str>)?;
+    let check_update = MenuItem::with_id(app, "check-update", "检查更新…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, Some("Cmd+Comma"))?;
     let open = MenuItem::with_id(app, "open-book", "打开电子书…", true, Some("Cmd+O"))?;
     let find = MenuItem::with_id(app, "find-book", "在书中查找…", true, Some("Cmd+F"))?;
     if let Some(sub) = items.first().and_then(|i| i.as_submenu()) {
-        sub.insert(&settings, 2)?;
+        sub.insert(&about, 1)?;
+        sub.insert(&check_update, 2)?;
+        sub.insert(&settings, 3)?;
     }
     for item in &items {
         if let Some(sub) = item.as_submenu() {
@@ -50,7 +59,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     }
     app.on_menu_event(|app, event| {
         let id = event.id().as_ref();
-        if matches!(id, "open-book" | "find-book" | "settings") {
+        if matches!(id, "open-book" | "find-book" | "settings" | "about" | "check-update") {
             let _ = app.emit("reader-menu", id);
         }
     });
