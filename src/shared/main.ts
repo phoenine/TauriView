@@ -18,6 +18,7 @@ import {
   toggleExpandedAnnBook,
   pickShortestColumn,
   nextAnnBatch,
+  shortChapterLabel,
 } from "./ann-layout";
 import { initTocUI, refreshTocCache, persistTocMap, chapterPath, toggleToc } from "./toc-ui";
 import { initSearchUI, toggleSearch } from "./search-ui";
@@ -1078,20 +1079,6 @@ function buildAnnRow(book: BookMeta, a: Highlight): HTMLElement {
   const content = document.createElement("div");
   content.className = "ann-content";
 
-  // macOS 卡片顶栏（Windows 默认隐藏，保持原有单列行布局）
-  const cardBar = document.createElement("div");
-  cardBar.className = "ann-card-bar";
-  const cardBook = document.createElement("span");
-  cardBook.className = "ann-card-book";
-  cardBook.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2 2 0 0 1 2 2v14.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 0 2 20.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v14.5a1.5 1.5 0 0 1 1.5-1.5h6a2.5 2.5 0 0 1 2.5 2.5z"/></svg>';
-  const cardBookTitle = document.createElement("span");
-  cardBookTitle.textContent = book.title;
-  cardBook.appendChild(cardBookTitle);
-  const cardTag = document.createElement("span");
-  cardTag.className = `ann-card-tag${hasNote ? "" : " pure"}`;
-  cardTag.textContent = a.sync?.conflict ? "冲突" : a.note?.trim() ? "批注" : "划线";
-  cardBar.append(cardBook, cardTag);
-
   const rowHead = document.createElement("div");
   rowHead.className = "ann-row-head";
 
@@ -1101,9 +1088,11 @@ function buildAnnRow(book: BookMeta, a: Highlight): HTMLElement {
   if (a.sync?.pending) badges.push(`待定位·${pendingReasonLabel(a.sync.pendingReason)}`);
   if (a.sync?.conflict) badges.push(a.sync.conflict.kind === "delete-vs-edit" ? "删除冲突" : "笔记冲突");
   else if ((a.sync?.noteVersions?.length ?? 0) > 1) badges.push(`${a.sync!.noteVersions!.length} 个版本`);
-  const pathText = `${chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`}${badges.length ? ` · ${badges.join(" / ")}` : ""}`;
-  path.textContent = pathText;
-  path.title = pathText;
+  const fullChapter = chapterLabelOf(book, a) || `${Math.round((a.percent ?? 0) * 100)}%`;
+  const leafChapter = shortChapterLabel(fullChapter) || fullChapter;
+  const suffix = badges.length ? ` · ${badges.join(" / ")}` : "";
+  path.textContent = `${leafChapter}${suffix}`;
+  path.title = `${fullChapter}${suffix}`;
 
   const rowMeta = document.createElement("div");
   rowMeta.className = "ann-row-meta";
@@ -1144,7 +1133,7 @@ function buildAnnRow(book: BookMeta, a: Highlight): HTMLElement {
   const text = document.createElement("div");
   text.className = "ann-text";
   text.textContent = a.text;
-  content.append(cardBar, rowHead, text);
+  content.append(rowHead, text);
 
   if (a.sync?.conflict) {
     const conflictBox = document.createElement("div");
@@ -1267,23 +1256,12 @@ async function renderAnnView(): Promise<void> {
     dates.textContent = `${items.length} 条批注 · 最近更新 ${fmtTime(latestAt)}`;
     meta.append(titleRow, dates);
 
-    const openBtn = document.createElement("button");
-    openBtn.className = "ab-open";
-    openBtn.type = "button";
-    openBtn.title = "在阅读器中打开这本书";
-    openBtn.textContent = "打开";
-    openBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      lastListView = "ann";
-      void openBook(book.id);
-    });
-
     const toggle = document.createElement("span");
     toggle.className = "ab-toggle";
     toggle.setAttribute("aria-hidden", "true");
     toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 14.6 12 10l4.6 4.6 1.4-1.4-6-6-6 6z"/></svg>';
 
-    head.append(cover, meta, openBtn, toggle);
+    head.append(cover, meta, toggle);
     head.addEventListener("click", () => activateGroup(book.id));
     head.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {

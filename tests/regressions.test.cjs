@@ -617,10 +617,12 @@ test("macOS appearance resolver, drag regions, fullscreen layering and sage them
   assert.match(nativeCss, /\.ab-body[\s\S]*?--ann-masonry-cols:\s*2/);
   assert.match(nativeCss, /\.ann-masonry-cols\[data-cols="2"\][\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(nativeCss, /\.ann-book\.collapsed \.ab-body[\s\S]*?display:\s*none/);
-  assert.match(nativeCss, /--mac-ann-card-bg:\s*#fdf3f2/);
-  assert.match(nativeCss, /--mac-ann-note-ink:\s*#bf4337/);
-  assert.match(nativeCss, /\.ann-card-bar[\s\S]*?grid-row:\s*1/);
+  assert.match(nativeCss, /--mac-ann-canvas:\s*#f5f5f7/);
+  assert.match(nativeCss, /--mac-ann-card-bg:\s*#ffffff/);
+  assert.match(nativeCss, /--mac-ann-note-ink:\s*#b44332/);
   assert.match(nativeCss, /\.ann-note:not\(\.ann-note-conflict\)::before[\s\S]*?content:\s*"✦"/);
+  assert.ok(!nativeCss.includes(".ab-open"), "redundant .ab-open button CSS should be removed");
+  assert.ok(!nativeCss.includes(".ann-card-bar"), "redundant .ann-card-bar CSS should be removed");
   assert.match(nativeCss, /#macSidebarExpand[\s\S]*?position:\s*fixed[\s\S]*?left:\s*var\(--mac-traffic-safe\)/);
   assert.match(nativeCss, /body\.mac-sidebar-collapsed #settingsNav[\s\S]*?padding-top:\s*calc\(var\(--mac-titlebar-h\) \+ 6px\)/);
   assert.match(nativeCss, /body\.reading #macSidebarExpand[\s\S]*?display:\s*none !important/);
@@ -704,7 +706,16 @@ test("annotations accordion defaults to recent read book, toggles exclusively, l
     toggleExpandedAnnBook,
     nextAnnBatch,
     distributeShortestColumn,
+    shortChapterLabel,
   } = annCtx.exports;
+
+  // Leaf chapter label formatter
+  assert.equal(shortChapterLabel("第一部分 财富 PART ONE WEALTH › 第一章 积累财富 › 保持耐心"), "保持耐心");
+  assert.equal(shortChapterLabel("第一部分 > 财富 / 打造专长 · 保持耐心"), "保持耐心");
+  assert.equal(shortChapterLabel("第2章，第84页"), "第2章，第84页");
+  assert.equal(shortChapterLabel("第一章 › 保持耐心 ›  "), "保持耐心");
+  assert.equal(shortChapterLabel("   "), "");
+  assert.equal(shortChapterLabel(""), "");
 
   assert.equal(ANN_BATCH_SIZE, 24);
   // Default: expand most recently read book if present in groups
@@ -763,9 +774,11 @@ test("annotations accordion defaults to recent read book, toggles exclusively, l
   assert.deepEqual(Array.from(secondPass.columns[0], (x) => x.id), ["next1"]);
   assert.deepEqual(Array.from(secondPass.columns[1], (x) => x.id), ["next2"]);
 
-  // Source contract: header click toggles accordion (does not openBook); only .ab-open opens the book
+  // Source contract: header click toggles accordion (no openBook button, no redundant card header bar)
   const mainTs = read("src/shared/main.ts");
   assert.match(mainTs, /head\.addEventListener\("click", \(\) => activateGroup\(book\.id\)\)/);
-  assert.match(mainTs, /openBtn\.addEventListener\("click", \(e\) => \{\s*e\.stopPropagation\(\);\s*lastListView = "ann";\s*void openBook\(book\.id\);/);
+  assert.ok(!mainTs.includes("ab-open"), "redundant .ab-open button must not exist in main.ts");
+  assert.ok(!mainTs.includes("ann-card-bar"), "redundant .ann-card-bar must not exist in main.ts");
+  assert.match(mainTs, /shortChapterLabel\(fullChapter\)/);
   assert.match(mainTs, /if \(initiallyExpanded\) ensureExpandedMounted\(\);/);
 });

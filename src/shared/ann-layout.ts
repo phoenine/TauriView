@@ -41,6 +41,20 @@ export function toggleExpandedAnnBook(currentExpandedId: string | null, clickedB
   return currentExpandedId === clickedBookId ? null : clickedBookId;
 }
 
+/**
+ * Extract only the final meaningful section label from a hierarchical chapter path.
+ * Splits on ›, >, /, · (and full-width slash), trimming whitespace and skipping empty segments.
+ */
+export function shortChapterLabel(path: string): string {
+  const raw = (path ?? "").trim();
+  if (!raw) return "";
+  const parts = raw
+    .split(/[›>／/·]/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : raw;
+}
+
 /** Pick the index of the shortest column (ties break left-to-right). */
 export function pickShortestColumn(heights: readonly number[]): number {
   let best = 0;
