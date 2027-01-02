@@ -1184,7 +1184,7 @@ async function renderAnnView(): Promise<void> {
 
       if (a.sync?.conflict) {
         const conflictBox = document.createElement("div");
-        conflictBox.className = "ann-note";
+        conflictBox.className = "ann-note ann-note-conflict";
         const label = document.createElement("b");
         label.textContent = a.sync.conflict.kind === "delete-vs-edit" ? "冲突：另一端已删除，仍保留本端修改" : "冲突：笔记存在多个版本";
         conflictBox.appendChild(label);

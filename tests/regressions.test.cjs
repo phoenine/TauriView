@@ -612,6 +612,11 @@ test("macOS appearance resolver, drag regions, fullscreen layering and sage them
   assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.toc-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
   assert.match(nativeCss, /body\.fullscreen\.fs-bar-show \.marks-sheet[\s\S]*?top:\s*var\(--mac-titlebar-h\)/);
   assert.match(nativeCss, /#annView > #annBulkList[\s\S]*?max-width:\s*1352px/);
+  assert.match(nativeCss, /\.ab-body[\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(nativeCss, /\.ann-book\.collapsed \.ab-body[\s\S]*?display:\s*none/);
+  assert.match(nativeCss, /--mac-ann-card-bg:\s*#fdf3f2/);
+  assert.match(nativeCss, /--mac-ann-note-ink:\s*#bf4337/);
+  assert.match(nativeCss, /\.ann-note:not\(\.ann-note-conflict\)::before[\s\S]*?content:\s*"✦"/);
   for (const sel of [".empty-title", ".export-template-info h4", ".export-feedback-copy strong", ".back-to-text", "#macSpeechStatus.error"]) {
     assert.ok(nativeCss.includes(sel), `missing light-mode contrast override for ${sel}`);
   }
