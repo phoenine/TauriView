@@ -312,6 +312,57 @@ window.addEventListener("load", async () => {
     document.getElementById("hlDelete").click();
     await until(() => document.getElementById("hlBar").hidden && !document.querySelector("#viewer .tv-highlight rect"),
       "deleting highlight from toolbar failed");
+    // Regression: saving an AI explanation to a note must show the new note on
+    // the current page right away, in the annotation panel, and after reopening.
+    const aiRange = found.doc.createRange();
+    aiRange.setStart(found.text, 0);
+    aiRange.setEnd(found.text, 12);
+    found.doc.getSelection().removeAllRanges();
+    found.doc.getSelection().addRange(aiRange);
+    found.doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await until(() => !document.getElementById("hlBar").hidden, "selection toolbar did not open for AI note test");
+    const aiFetch = window.fetch;
+    try {
+      window.fetch = async (url, options) => {
+        if (String(url) !== "http://127.0.0.1:1234/v1/chat/completions") return aiFetch(url, options);
+        return Response.json({ choices: [{ message: { content: "AI解释反馈" } }] });
+      };
+      document.getElementById("hlAi").click();
+      await until(() => document.getElementById("aiBody").textContent.includes("AI解释反馈"),
+        "AI explanation did not load for the AI note test");
+      const toNote = document.getElementById("aiToNote");
+      toNote.click();
+      await until(() => toNote.textContent === "已补充", "AI explanation was not saved to annotation");
+      await until(() => {
+        const mark = document.querySelector("#viewer .tv-highlight");
+        const rect = mark?.querySelector("rect")?.getBoundingClientRect();
+        return Boolean(mark?.dataset.id && rect && rect.width > 0 && rect.height > 0);
+      }, "AI annotation highlight not shown on the page");
+      const aiHighlightId = document.querySelector("#viewer .tv-highlight").dataset.id;
+      const visibleMarker = id => {
+        const marker = [...document.querySelectorAll(".tv-note-marker")].find(b => b.dataset.id === id);
+        const rect = marker?.getBoundingClientRect();
+        return Boolean(marker && !marker.hidden && rect && rect.width > 0 && rect.height > 0);
+      };
+      await until(() => visibleMarker(aiHighlightId), "AI annotation note marker not shown on the page");
+      document.getElementById("aiClose").click();
+      document.getElementById("annBtn").click();
+      await until(() => !annPanel.hidden && [...annPanel.querySelectorAll(".mark-note")]
+        .some(note => note.textContent.includes("AI解释反馈")), "AI annotation missing from the annotation panel");
+      document.getElementById("annClose").click();
+      await until(() => annPanel.hidden, "annotation panel did not close after checking the AI note");
+      window.__tauriview.showLibrary();
+      await until(() => !document.getElementById("libraryView").hidden, "library did not show after closing the AI note book");
+      await window.__tauriview.openBook(bookId, target);
+      await until(() => {
+        const f = bodyTextNode();
+        return Boolean(f) && document.getElementById("readerLoading")?.hidden === true &&
+          f.doc.__tvDeselectBound === true;
+      }, "reopened chapter not ready after saving the AI note");
+      await until(() => visibleMarker(aiHighlightId), "persisted AI annotation note marker missing after reopening the book");
+    } finally {
+      window.fetch = aiFetch;
+    }
     // Start in a multi-paragraph chapter, independent of the cover's text.
     localStorage.setItem("tauriview.mac.speech." + bookId, target);
     window.__TAURI_INTERNALS__ = speechBridge;

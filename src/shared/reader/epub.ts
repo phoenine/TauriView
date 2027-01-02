@@ -913,7 +913,11 @@ async function openText(
 
   const applied = new Map<string, Highlight>();
   const noteMarkers = new Map<string, () => void>();
-  const removeNoteMarker = (cfi: string) => { noteMarkers.get(cfi)?.(); noteMarkers.delete(cfi); };
+  const removeNoteMarker = (cfi: string) => {
+    const cleanup = noteMarkers.get(cfi);
+    noteMarkers.delete(cfi);
+    try { cleanup?.(); } catch (error) { console.warn("移除批注标记失败", error); }
+  };
   /** 听书高亮：直接给段落加 class（epub.js 的 annotations.highlight 只接受范围 CFI，
       我们分段拿到的是点 CFI，传进去会被静默忽略） */
 
@@ -1067,6 +1071,7 @@ async function openText(
       const attach = (mark: any) => {
         removeNoteMarker(h.cfi);
         if (!mark?.element) return;
+        const markElement = mark.element as Element;
         const cleanups: Array<() => void> = [];
         if (h.note?.trim()) {
           cleanups.push(attachNoteMarker(mark, h.id, {
@@ -1079,11 +1084,13 @@ async function openText(
             if (r) opts.onHighlightHover?.({ id: h.id, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
           };
           const onLeave = () => opts.onHighlightHover?.(null);
-          mark.element.addEventListener("mouseenter", onEnter);
-          mark.element.addEventListener("mouseleave", onLeave);
+          markElement.addEventListener("mouseenter", onEnter);
+          markElement.addEventListener("mouseleave", onLeave);
           cleanups.push(() => {
-            mark.element.removeEventListener("mouseenter", onEnter);
-            mark.element.removeEventListener("mouseleave", onLeave);
+            // epub.js unbinds the mark before emitting detach, so do not read
+            // mark.element here; keep the element captured at attach time.
+            markElement.removeEventListener("mouseenter", onEnter);
+            markElement.removeEventListener("mouseleave", onLeave);
           });
         }
         if (cleanups.length) noteMarkers.set(h.cfi, () => { for (const fn of cleanups) fn(); });

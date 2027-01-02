@@ -163,9 +163,32 @@ export async function annLoadFor(id: string): Promise<Highlight[]> {
     loadAnnotations(id), loadBookmarks(id),
   ]);
   if (version !== loadVersion) return [];
+  const previousBookId = bookId;
+  const previousHighlights = highlights;
   bookId = id;
   highlights = loadedHighlights;
   bookmarks = loadedBookmarks;
+  // Background relocation / sync may reload annotations while the book is open.
+  // Keep already-painted page highlights and note markers in sync without
+  // touching a reader that was not mounted for this book yet.
+  if (previousBookId === id && typeof ctx !== "undefined") {
+    const handle = ctx?.handle?.();
+    if (handle) {
+      const previousById = new Map(previousHighlights.map((h) => [h.id, h]));
+      const nextById = new Map(loadedHighlights.map((h) => [h.id, h]));
+      const changed = (a: Highlight, b: Highlight): boolean =>
+        a.cfi !== b.cfi || a.color !== b.color || (a.note ?? "") !== (b.note ?? "")
+        || Boolean(a.sync?.pending) !== Boolean(b.sync?.pending);
+      for (const old of previousHighlights) {
+        const next = nextById.get(old.id);
+        if (!next || changed(old, next)) handle.removeHighlight(old);
+      }
+      for (const next of loadedHighlights) {
+        const old = previousById.get(next.id);
+        if (!old || changed(old, next)) handle.addHighlight(next);
+      }
+    }
+  }
   renderCount();
   if (!panel.hidden) render();
   return highlights;
@@ -346,6 +369,52 @@ function reasonLabel(reason?: string): string {
 function percentOf(cfi: string, fallback?: number): number {
   const live = ctx?.handle()?.percentFor?.(cfi);
   return typeof live === "number" && live > 0 ? live : (fallback ?? 0);
+}
+
+/** 保存 AI 理解 / 词典补充到当前批注，并把结果立即同步到页面与面板。 */
+export async function annSavePassageNote(
+  selection: ReadingAnchor,
+  output: string,
+  label: string,
+  dictionary?: DictionarySnapshot,
+): Promise<Highlight> {
+  if (bookId !== selection.bookId || ctx?.bookId() !== selection.bookId) {
+    throw new Error("已切换图书，请回到原书后重试。");
+  }
+  const selectionAnchor = (selection as any).anchor as Anchor | undefined;
+  const existing = highlights.find((h) => h.cfi === selection.cfi || Boolean(selectionAnchor && h.sync?.anchor
+    && h.sync.anchor.chapterHash === selectionAnchor.chapterHash
+    && h.sync.anchor.quoteHash === selectionAnchor.quoteHash
+    && JSON.stringify(h.sync.anchor.position) === JSON.stringify(selectionAnchor.position)));
+  const suffix = `${label}：\n` + output;
+  let saved: Highlight;
+  if (existing) {
+    const nextNote = existing.note ? existing.note + "\n\n" + suffix : suffix;
+    saved = await editAnnotation(selection.bookId, existing.id, {
+      note: nextNote,
+      ...(dictionary ? { dictionary } : {}),
+    }, baseRevIdsFor(existing));
+  } else {
+    if (!selectionAnchor) throw new Error("无法保存同步批注：选区锚点缺失，请重新选择文本。");
+    saved = await createAnnotation(selection.bookId, {
+      anchor: selectionAnchor,
+      color: "1",
+      note: suffix,
+      ...(dictionary ? { dictionary } : {}),
+    });
+  }
+  // The write is already persisted. If the reader moved to another book while
+  // awaiting storage, do not apply this update to the new book's UI.
+  if (bookId !== selection.bookId || ctx?.bookId() !== selection.bookId) return saved;
+  // An annLoadFor started before this write may still resolve with an older
+  // snapshot (e.g. background relocation / sync). Invalidate those in-flight
+  // loads so they cannot overwrite or skip this save's live page refresh.
+  ++loadVersion;
+  replaceHighlight(saved, existing?.id);
+  ctx?.handle()?.addHighlight(saved);
+  renderCount();
+  if (!panel.hidden) render();
+  return saved;
 }
 
 async function createHighlight(color: string, note?: string): Promise<Highlight | null> {
@@ -969,45 +1038,12 @@ function wireOnce(): void {
   });
 
   /* AI 理解：原选区快照独立于之后的选择和翻页。 */
-  const savePassageNote = async (selection: ReadingAnchor, output: string, label: string, dictionary?: DictionarySnapshot) => {
-    if (bookId !== selection.bookId || ctx?.bookId() !== selection.bookId) {
-      throw new Error("已切换图书，请回到原书后重试。");
-    }
-    const version = loadVersion;
-    const selectionAnchor = (selection as any).anchor as Anchor | undefined;
-    const existing = highlights.find((h) => h.cfi === selection.cfi || Boolean(selectionAnchor && h.sync?.anchor
-      && h.sync.anchor.chapterHash === selectionAnchor.chapterHash
-      && h.sync.anchor.quoteHash === selectionAnchor.quoteHash
-      && JSON.stringify(h.sync.anchor.position) === JSON.stringify(selectionAnchor.position)));
-    const suffix = `${label}：\n` + output;
-    if (existing) {
-      const nextNote = existing.note ? existing.note + "\n\n" + suffix : suffix;
-      const updated = await editAnnotation(selection.bookId, existing.id, {
-        note: nextNote,
-        ...(dictionary ? { dictionary } : {}),
-      }, baseRevIdsFor(existing));
-      if (version !== loadVersion) return;
-      replaceHighlight(updated, existing.id);
-      ctx?.handle()?.addHighlight(updated);
-    } else {
-      if (!selectionAnchor) throw new Error("无法保存同步批注：选区锚点缺失，请重新选择文本。");
-      const created = await createAnnotation(selection.bookId, {
-        anchor: selectionAnchor,
-        color: "1",
-        note: suffix,
-        ...(dictionary ? { dictionary } : {}),
-      });
-      if (version !== loadVersion) return;
-      highlights.push(created);
-      ctx?.handle()?.addHighlight(created);
-    }
-    renderCount();
-    if (!panel.hidden) render();
-  };
-  initReadingAi((selection, output) => savePassageNote(selection, output, "AI 理解"), () => ctx?.openAiSettings());
-  initDictionary((selection, dictionary) => savePassageNote(selection,
-    `${dictionary.word}\n${dictionary.pronunciation}\n${dictionary.definition}\n来源：${dictionary.name}${dictionary.version ? " · " + dictionary.version : ""}${dictionary.pronunciationSource ? "；拼音：" + dictionary.pronunciationSource : ""}`,
-    "词典", dictionary), () => ctx?.openDictionarySettings());
+  initReadingAi(async (selection, output) => { await annSavePassageNote(selection, output, "AI 理解"); }, () => ctx?.openAiSettings());
+  initDictionary(async (selection, dictionary) => {
+    await annSavePassageNote(selection,
+      `${dictionary.word}\n${dictionary.pronunciation}\n${dictionary.definition}\n来源：${dictionary.name}${dictionary.version ? " · " + dictionary.version : ""}${dictionary.pronunciationSource ? "；拼音：" + dictionary.pronunciationSource : ""}`,
+      "词典", dictionary);
+  }, () => ctx?.openDictionarySettings());
   $("#hlAi").addEventListener("click", (e) => {
     e.stopPropagation();
     if (!pending || !bookId) return;

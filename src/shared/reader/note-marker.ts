@@ -39,5 +39,8 @@ export function attachNoteMarker(mark: HighlightMark, id: string, callbacks: Mar
   const observer = new MutationObserver(schedule);
   observer.observe(mark.element, { childList: true, subtree: true, attributes: true, attributeFilter: ['x', 'y', 'width', 'height'] });
   position();
+  // The mark may be attached before the paginated layout has measurable rects;
+  // retry on the next frame so the marker cannot stay hidden after a repaint.
+  schedule();
   return () => { observer.disconnect(); window.cancelAnimationFrame(frame); button.remove(); };
 }

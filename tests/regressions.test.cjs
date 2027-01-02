@@ -289,6 +289,155 @@ test("annotation loads cannot restore state after leaving the book", async () =>
   assert.equal(context.highlights.length, 0);
 });
 
+test("AI note save updates the live page even if annotations reload during the write", async () => {
+  const pending = deferred();
+  const added = [], removed = [];
+  let renderCountCalls = 0, renderCalls = 0;
+  const handle = {
+    addHighlight(h) { added.push(h); },
+    removeHighlight(h) { removed.push(h); },
+  };
+  const selection = {
+    bookId: "b1", title: "书", author: "", chapter: "第一章",
+    cfi: "epubcfi(/6/2!/4/2,/1:0,/1:4)", text: "零和博弈", percent: 0.2,
+    anchor: {
+      chapterHash: "ch", quoteHash: "qh", quote: "零和博弈",
+      position: { offset: 0, occurrence: 0, charLength: 4 },
+      originCfi: "epubcfi(/6/2!/4/2,/1:0,/1:4)",
+    },
+  };
+  const created = {
+    id: "ann_1", cfi: selection.cfi, text: "零和博弈", color: "1",
+    note: "AI 理解：\n解释", createdAt: 1, updatedAt: 1,
+    sync: { anchor: selection.anchor, pending: false, noteVersions: [{ revId: "r1" }] },
+  };
+  let createInput;
+  const context = vm.createContext({
+    exports: {}, bookId: "b1", highlights: [], loadVersion: 0,
+    panel: { hidden: false },
+    ctx: { bookId: () => "b1", handle: () => handle },
+    createAnnotation: async (_bookId, input) => { createInput = input; await pending.promise; return created; },
+    editAnnotation: async () => { throw new Error("should create a new annotation"); },
+    renderCount() { renderCountCalls++; },
+    render() { renderCalls++; },
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight"]), context);
+
+  const saving = context.annSavePassageNote(selection, "解释", "AI 理解");
+  // Simulate background relocation/sync reloading a stale snapshot and bumping loadVersion.
+  context.loadVersion++;
+  context.highlights = [];
+  pending.resolve();
+  const saved = await saving;
+
+  assert.equal(saved, created);
+  assert.equal(createInput.anchor, selection.anchor);
+  assert.equal(createInput.note, "AI 理解：\n解释");
+  assert.deepEqual(context.highlights, [created]);
+  assert.deepEqual(added, [created]);
+  assert.deepEqual(removed, []);
+  assert.equal(renderCountCalls, 1);
+  assert.equal(renderCalls, 1);
+  // Invalidate older in-flight annLoadFor snapshots so they cannot revert this update.
+  assert.equal(context.loadVersion, 2);
+});
+
+test("AI note append to an existing highlight refreshes the page after a concurrent reload", async () => {
+  const pending = deferred();
+  const added = [];
+  const handle = { addHighlight(h) { added.push(h); }, removeHighlight() {} };
+  const existing = {
+    id: "ann_existing", cfi: "epubcfi(/6/2!/4/2,/1:0,/1:4)", text: "零和博弈", color: "1",
+    note: "原批注", createdAt: 1, updatedAt: 1,
+    sync: { anchor: {}, pending: false, noteVersions: [{ revId: "r1" }] },
+  };
+  const context = vm.createContext({
+    exports: {}, bookId: "b1", highlights: [existing], loadVersion: 0,
+    panel: { hidden: true },
+    ctx: { bookId: () => "b1", handle: () => handle },
+    editAnnotation: async (bookId, id, patch, bases) => {
+      assert.equal(bookId, "b1");
+      assert.equal(id, "ann_existing");
+      assert.deepEqual(Array.from(bases), ["r1"]);
+      await pending.promise;
+      return { ...existing, note: patch.note, updatedAt: 2 };
+    },
+    createAnnotation: async () => { throw new Error("should update the existing annotation"); },
+    renderCount() {},
+    render() {},
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight"]), context);
+
+  const saving = context.annSavePassageNote({
+    bookId: "b1", title: "书", author: "", chapter: "第一章",
+    cfi: existing.cfi, text: existing.text, percent: 0.2,
+  }, "解释", "AI 理解");
+  context.loadVersion++;
+  context.highlights = [existing];
+  pending.resolve();
+  await saving;
+
+  assert.equal(context.highlights.length, 1);
+  assert.equal(context.highlights[0].note, "原批注\n\nAI 理解：\n解释");
+  assert.equal(added.length, 1);
+  assert.equal(added[0].note, "原批注\n\nAI 理解：\n解释");
+});
+
+test("saving an AI note after switching books persists data without touching the current reader", async () => {
+  const pending = deferred();
+  let currentBook = "b1";
+  const added = [];
+  const handle = { addHighlight(h) { added.push(h); }, removeHighlight() {} };
+  const created = { id: "ann_b1", cfi: "cfi", text: "原文", color: "1", note: "AI 理解：\n解释", createdAt: 1, sync: { pending: false } };
+  const context = vm.createContext({
+    exports: {}, bookId: "b1", highlights: [], loadVersion: 0,
+    panel: { hidden: false },
+    ctx: { bookId: () => currentBook, handle: () => handle },
+    createAnnotation: async () => { await pending.promise; return created; },
+    editAnnotation: async () => { throw new Error("should create"); },
+    renderCount() { throw new Error("must not refresh the new book"); },
+    render() { throw new Error("must not redraw the new book panel"); },
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annSavePassageNote", "baseRevIdsFor", "replaceHighlight"]), context);
+  const saving = context.annSavePassageNote({
+    bookId: "b1", title: "书", author: "", chapter: "第一章", cfi: "cfi", text: "原文", percent: 0,
+    anchor: { chapterHash: "ch", quoteHash: "qh", position: { offset: 0, occurrence: 0, charLength: 2 } },
+  }, "解释", "AI 理解");
+  currentBook = "b2";
+  context.bookId = "b2";
+  context.highlights = [];
+  pending.resolve();
+  const saved = await saving;
+  assert.equal(saved, created);
+  assert.deepEqual(context.highlights, []);
+  assert.deepEqual(added, []);
+});
+
+test("reloading annotations for the open book repaints only changed highlights on the page", async () => {
+  const old = { id: "a", cfi: "cfi-a", text: "原文", color: "1", note: "旧", sync: { pending: false } };
+  const same = { id: "b", cfi: "cfi-b", text: "另一处", color: "2", sync: { pending: false } };
+  const changed = { ...old, note: "AI 理解：\n新" };
+  const added = [], removed = [];
+  const handle = {
+    addHighlight(h) { added.push(h.id); },
+    removeHighlight(h) { removed.push(h.id); },
+  };
+  const context = vm.createContext({
+    exports: {}, loadVersion: 0, bookId: "b1", highlights: [old, same], bookmarks: [],
+    panel: { hidden: true },
+    ctx: { bookId: () => "b1", handle: () => handle },
+    loadAnnotations: async () => [changed, same],
+    loadBookmarks: async () => [],
+    renderCount() {},
+    render() {},
+  });
+  run(functions("src/shared/annotations-ui.ts", ["annLoadFor"]), context);
+  const loaded = await context.annLoadFor("b1");
+  assert.deepEqual(Array.from(loaded, (h) => h.id), ["a", "b"]);
+  assert.deepEqual(removed, ["a"]);
+  assert.deepEqual(added, ["a"]);
+});
+
 test("annotation filters distinguish plain highlights and notes", async () => {
   const context = vm.createContext({
     annOnlyFav: false, annFilterBook: "", annFilterKind: "hl",
